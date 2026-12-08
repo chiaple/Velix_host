@@ -5,6 +5,7 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QImage>
 #include <QJsonArray>
 #include <QLabel>
 #include <QMenu>
@@ -15,12 +16,15 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 #include "analysis/model3dmath.h"
 #include "data/channelstore.h"
 #include "ui/helptext.h"
+#include "ui/model3dgpurenderer.h"
 #include "ui/plotstyle.h"
 #include "ui/theme.h"
 
@@ -204,8 +208,8 @@ protected:
     }
 
 private:
-    // 3D：转子是一段圆柱(铁芯 + 一圈磁钢 + 轴)，绕 Z 轴按 rotorAngle 转；定子画成前后两圈。
-    // 用软件投影(Model3D)，面按远近排好从远到近画，背面不画；指针画在前端面上
+    // 3D：转子刚体网格按极对数缓存，优先由 QRhi 显卡管线离屏渲染；显卡不可用时回退复用多边形缓冲的软件光栅。
+    // 静止帧直接复用缓存图像；定子前/后圈与指针仍用 QPainter 绘制以保留遮挡关系
     void draw3D(QPainter &painter, double rotorAngle, int pairs, double side, const QPointF &center)
     {
         using namespace Model3D;
@@ -214,71 +218,11 @@ private:
         const Camera camera = cameraFor(24.0, 20.0, 5.0);
         const double focal = side * 0.42 * 5.0;
         const double statorR = 1.0, rotorR = 0.78, coreR = rotorR * 0.84, halfLength = 0.42;
-        const Vec3 light = normalized(Vec3{-0.4, 0.8, 0.6});
 
-        struct Face
-        {
-            QPolygonF polygon;
-            double depth = 0.0;
-            QColor color;
-        };
-        std::vector<Face> faces;
         auto point = [](double radius, double degrees, double z) {
             const double a = qDegreesToRadians(degrees);
             return Vec3{radius * std::cos(a), radius * std::sin(a), z};
         };
-        auto add = [&](const std::vector<Vec3> &corners, const QColor &base) {
-            if (corners.size() < 3)
-                return;
-            const Vec3 normal = normalized(cross(corners[1] - corners[0], corners[2] - corners[0]));
-            Vec3 centroid;
-            for (const Vec3 &c : corners)
-                centroid = centroid + c * (1.0 / double(corners.size()));
-            if (dot(normal, camera.position - centroid) <= 0.0)
-                return;  // 背面
-            Face face;
-            double depth = 0.0;
-            for (const Vec3 &c : corners) {
-                double x = 0, y = 0, z = 0;
-                if (!project(camera, c, focal, center.x(), center.y(), &x, &y, &z))
-                    return;
-                face.polygon << QPointF(x, y);
-                depth += z;
-            }
-            face.depth = depth / double(corners.size());
-            const double shade = 0.5 + 0.5 * std::max(0.0, dot(normal, light));
-            face.color = QColor::fromRgbF(float(base.redF() * shade), float(base.greenF() * shade), float(base.blueF() * shade));
-            faces.push_back(face);
-        };
-        // 圆柱的一段：外表面(朝外)、两个端面；from / to 是角度(度)，outer / inner 是半径
-        auto sector = [&](double from, double to, double inner, double outer, double zBack, double zFront, const QColor &base,
-                          int steps) {
-            const double step = (to - from) / steps;
-            for (int i = 0; i < steps; ++i) {
-                const double a0 = from + i * step, a1 = a0 + step;
-                add({point(outer, a0, zBack), point(outer, a1, zBack), point(outer, a1, zFront), point(outer, a0, zFront)}, base);
-                if (inner > 0.0)
-                    add({point(inner, a1, zBack), point(inner, a0, zBack), point(inner, a0, zFront), point(inner, a1, zFront)}, base);
-                add({point(inner, a0, zFront), point(outer, a0, zFront), point(outer, a1, zFront), point(inner, a1, zFront)}, base);
-                add({point(inner, a1, zBack), point(outer, a1, zBack), point(outer, a0, zBack), point(inner, a0, zBack)}, base);
-            }
-            // 两个侧壁(磁钢的边)
-            add({point(inner, from, zBack), point(inner, from, zFront), point(outer, from, zFront), point(outer, from, zBack)}, base);
-            add({point(outer, to, zBack), point(outer, to, zFront), point(inner, to, zFront), point(inner, to, zBack)}, base);
-        };
-
-        const QColor core = color("strongBorder");
-        sector(0.0, 360.0, 0.0, coreR, -halfLength, halfLength, core, 48);
-        sector(0.0, 360.0, 0.0, 0.08, -halfLength - 0.35, halfLength + 0.35, color("disabledText"), 12);  // 轴
-        const double pitch = 180.0 / pairs;
-        for (int k = 0; k < 2 * pairs; ++k) {
-            const double mid = rotorAngle + k * pitch;
-            const double half = pitch * 0.42;
-            sector(mid - half, mid + half, coreR, rotorR, -halfLength, halfLength,
-                   color(k % 2 == 0 ? "rotorNorth" : "rotorSouth"), std::max(2, int(pitch / 8)));
-        }
-
-        // 定子：后面那圈先画(被转子挡住)，前面那圈和刻度最后画
         auto ring = [&](double z) {
             QPolygonF polygon;
             for (int deg = 0; deg <= 360; deg += 6) {
@@ -288,16 +232,156 @@ private:
             }
             return polygon;
         };
+
+        // 后定子环先画（被转子遮挡）
         const double pen = qMax(1.2, side * 0.006);
         painter.setPen(QPen(color("border"), pen));
         painter.setBrush(Qt::NoBrush);
         painter.drawPolyline(ring(-halfLength - 0.05));
 
-        std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) { return a.depth > b.depth; });
-        for (const Face &face : faces) {
-            painter.setPen(QPen(face.color, 0.8));  // 同色描一圈：抗锯齿的小面之间不露出细缝
-            painter.setBrush(face.color);
-            painter.drawPolygon(face.polygon);
+        const QColor coreColor = color("strongBorder");
+        const QColor shaftColor = color("disabledText");
+        const QColor northColor = color("rotorNorth");
+        const QColor southColor = color("rotorSouth");
+
+        if (!m_gpuRenderer)
+            m_gpuRenderer = std::make_unique<Model3DGpuRenderer>();
+        const bool gpuAvailable = m_gpuRenderer->ensureAvailable();
+        const qreal dpr = devicePixelRatioF();
+        const QSize pixelSize(qMax(1, int(std::lround(width() * dpr))),
+                              qMax(1, int(std::lround(height() * dpr))));
+
+        const RotorKey key{pixelSize, dpr, side, rotorAngle, pairs, coreColor.rgb(),
+                           shaftColor.rgb(), northColor.rgb(), southColor.rgb(), gpuAvailable};
+
+        bool rotorDrawn = false;
+        if (m_rotorCacheValid && m_rotorKey == key && !m_rotorCache.isNull()) {
+            painter.drawImage(0, 0, m_rotorCache);
+            rotorDrawn = true;
+        } else if (gpuAvailable) {
+            if (m_gpuMeshPairs != pairs) {
+                buildRotorMesh(pairs, rotorR, coreR, halfLength);
+                ++m_gpuMeshRevision;
+                m_gpuMesh.revision = m_gpuMeshRevision;
+                m_gpuRenderer->setMesh(m_gpuMesh);
+                m_gpuMeshPairs = pairs;
+            }
+            Model3DGpuRenderer::RenderParams params;
+            params.pixelSize = pixelSize;
+            params.camera = camera;
+            params.focalPixels = focal * dpr;
+            params.roll = -rotorAngle;
+            params.pitch = 0.0;
+            params.yaw = 0.0;
+            params.doubleSided = false;
+            params.partColors = {{coreColor, shaftColor, northColor, southColor, coreColor}};
+            params.edgeColor = Qt::transparent;
+            if (m_gpuRenderer->render(params, &m_rotorCache)) {
+                m_rotorCache.setDevicePixelRatio(dpr);
+                m_rotorKey = key;
+                m_rotorCacheValid = true;
+                painter.drawImage(0, 0, m_rotorCache);
+                rotorDrawn = true;
+            }
+        }
+
+        if (!rotorDrawn) {
+            const Vec3 light = normalized(Vec3{-0.4, 0.8, 0.6});
+            m_cpuFaceCount = 0;
+            auto add = [&](const Vec3 &c0, const Vec3 &c1, const Vec3 &c2, const Vec3 &c3,
+                           bool isQuad, const QColor &base) {
+                const int nCorners = isQuad ? 4 : 3;
+                const Vec3 corners[4] = {c0, c1, c2, c3};
+                const Vec3 normal = normalized(cross(c1 - c0, c2 - c0));
+                Vec3 centroid;
+                for (int i = 0; i < nCorners; ++i)
+                    centroid = centroid + corners[i];
+                centroid = centroid * (1.0 / double(nCorners));
+                if (dot(normal, camera.position - centroid) <= 0.0)
+                    return;
+                if (m_cpuFaceCount >= m_cpuFaces.size())
+                    m_cpuFaces.emplace_back();
+                CpuFace &face = m_cpuFaces[m_cpuFaceCount];
+                face.polygon.resize(nCorners);
+                double depth = 0.0;
+                for (int i = 0; i < nCorners; ++i) {
+                    double x = 0, y = 0, z = 0;
+                    if (!project(camera, corners[i], focal, center.x(), center.y(), &x, &y, &z))
+                        return;
+                    face.polygon[i] = QPointF(x, y);
+                    depth += z;
+                }
+                face.depth = depth / double(nCorners);
+                const double shade = 0.5 + 0.5 * std::max(0.0, dot(normal, light));
+                face.color = QColor::fromRgbF(float(base.redF() * shade), float(base.greenF() * shade),
+                                              float(base.blueF() * shade));
+                ++m_cpuFaceCount;
+            };
+            auto sector = [&](double from, double to, double inner, double outer, double zBack, double zFront,
+                              const QColor &base, int steps) {
+                const double step = (to - from) / steps;
+                for (int i = 0; i < steps; ++i) {
+                    const double a0 = from + i * step, a1 = a0 + step;
+                    add(point(outer, a0, zBack), point(outer, a1, zBack),
+                        point(outer, a1, zFront), point(outer, a0, zFront), true, base);
+                    if (inner > 0.0) {
+                        add(point(inner, a1, zBack), point(inner, a0, zBack),
+                            point(inner, a0, zFront), point(inner, a1, zFront), true, base);
+                        add(point(inner, a0, zFront), point(outer, a0, zFront),
+                            point(outer, a1, zFront), point(inner, a1, zFront), true, base);
+                        add(point(inner, a1, zBack), point(outer, a1, zBack),
+                            point(outer, a0, zBack), point(inner, a0, zBack), true, base);
+                    } else {
+                        add(Vec3{0.0, 0.0, zFront}, point(outer, a0, zFront),
+                            point(outer, a1, zFront), Vec3{}, false, base);
+                        add(Vec3{0.0, 0.0, zBack}, point(outer, a1, zBack),
+                            point(outer, a0, zBack), Vec3{}, false, base);
+                    }
+                }
+                if (inner > 0.0) {
+                    add(point(outer, from, zBack), point(outer, from, zFront),
+                        point(inner, from, zFront), point(inner, from, zBack), true, base);
+                    add(point(inner, to, zBack), point(inner, to, zFront),
+                        point(outer, to, zFront), point(outer, to, zBack), true, base);
+                }
+            };
+
+            sector(0.0, 360.0, 0.0, coreR, -halfLength, halfLength, coreColor, 48);
+            sector(0.0, 360.0, 0.0, 0.08, -halfLength - 0.35, halfLength + 0.35, shaftColor, 12);
+            const double pitch = 180.0 / pairs;
+            for (int k = 0; k < 2 * pairs; ++k) {
+                const double mid = rotorAngle + k * pitch;
+                const double half = pitch * 0.42;
+                sector(mid - half, mid + half, coreR, rotorR, -halfLength, halfLength,
+                       k % 2 == 0 ? northColor : southColor, std::max(2, int(pitch / 8)));
+            }
+
+            m_faceOrder.resize(m_cpuFaceCount);
+            for (size_t i = 0; i < m_cpuFaceCount; ++i)
+                m_faceOrder[i] = i;
+            std::sort(m_faceOrder.begin(), m_faceOrder.end(),
+                      [&](size_t a, size_t b) { return m_cpuFaces[a].depth > m_cpuFaces[b].depth; });
+
+            if (m_rotorCache.isNull() || m_rotorCache.size() != pixelSize
+                || m_rotorCache.format() != QImage::Format_ARGB32_Premultiplied) {
+                m_rotorCache = QImage(pixelSize, QImage::Format_ARGB32_Premultiplied);
+            }
+            m_rotorCache.setDevicePixelRatio(dpr);
+            m_rotorCache.fill(Qt::transparent);
+            QPainter cachePainter(&m_rotorCache);
+            cachePainter.setRenderHint(QPainter::Antialiasing);
+            for (size_t idx : m_faceOrder) {
+                const CpuFace &face = m_cpuFaces[idx];
+                cachePainter.setPen(QPen(face.color, 0.8));
+                cachePainter.setBrush(face.color);
+                cachePainter.drawPolygon(face.polygon);
+            }
+            cachePainter.end();
+            RotorKey cpuKey = key;
+            cpuKey.gpu = false;
+            m_rotorKey = cpuKey;
+            m_rotorCacheValid = true;
+            painter.drawImage(0, 0, m_rotorCache);
         }
 
         const double front = halfLength + 0.05;
@@ -334,7 +418,110 @@ private:
         needle(s.measured, true);
     }
 
+    void buildRotorMesh(int pairs, double rotorR, double coreR, double halfLength)
+    {
+        using namespace Model3D;
+        m_gpuMesh.triangles.clear();
+        m_gpuMesh.edges.clear();
+        auto point = [](double radius, double degrees, double z) {
+            const double a = qDegreesToRadians(degrees);
+            return Vec3{radius * std::cos(a), radius * std::sin(a), z};
+        };
+        auto emitTri = [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, float part) {
+            const Vec3 n = normalized(cross(b - a, c - a));
+            auto pushV = [&](const Vec3 &p) {
+                m_gpuMesh.triangles.push_back(Model3DGpuRenderer::Vertex{
+                    float(p.x), float(p.y), float(p.z),
+                    float(n.x), float(n.y), float(n.z), part});
+            };
+            pushV(a);
+            pushV(b);
+            pushV(c);
+        };
+        auto emitQuad = [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, const Vec3 &d, float part) {
+            emitTri(a, b, c, part);
+            emitTri(a, c, d, part);
+        };
+        auto sector = [&](double from, double to, double inner, double outer, double zBack, double zFront,
+                          float part, int steps) {
+            const double step = (to - from) / steps;
+            for (int i = 0; i < steps; ++i) {
+                const double a0 = from + i * step, a1 = a0 + step;
+                emitQuad(point(outer, a0, zBack), point(outer, a1, zBack),
+                         point(outer, a1, zFront), point(outer, a0, zFront), part);
+                if (inner > 0.0) {
+                    emitQuad(point(inner, a1, zBack), point(inner, a0, zBack),
+                             point(inner, a0, zFront), point(inner, a1, zFront), part);
+                    emitQuad(point(inner, a0, zFront), point(outer, a0, zFront),
+                             point(outer, a1, zFront), point(inner, a1, zFront), part);
+                    emitQuad(point(inner, a1, zBack), point(outer, a1, zBack),
+                             point(outer, a0, zBack), point(inner, a0, zBack), part);
+                } else {
+                    emitTri(Vec3{0.0, 0.0, zFront}, point(outer, a0, zFront),
+                            point(outer, a1, zFront), part);
+                    emitTri(Vec3{0.0, 0.0, zBack}, point(outer, a1, zBack),
+                            point(outer, a0, zBack), part);
+                }
+            }
+            if (inner > 0.0) {
+                emitQuad(point(outer, from, zBack), point(outer, from, zFront),
+                         point(inner, from, zFront), point(inner, from, zBack), part);
+                emitQuad(point(inner, to, zBack), point(inner, to, zFront),
+                         point(outer, to, zFront), point(outer, to, zBack), part);
+            }
+        };
+
+        sector(0.0, 360.0, 0.0, coreR, -halfLength, halfLength, 0.0f, 48);
+        sector(0.0, 360.0, 0.0, 0.08, -halfLength - 0.35, halfLength + 0.35, 1.0f, 12);
+        const double pitch = 180.0 / pairs;
+        for (int k = 0; k < 2 * pairs; ++k) {
+            const double mid = k * pitch;
+            const double half = pitch * 0.42;
+            sector(mid - half, mid + half, coreR, rotorR, -halfLength, halfLength,
+                   k % 2 == 0 ? 2.0f : 3.0f, std::max(2, int(pitch / 8)));
+        }
+    }
+
+    struct CpuFace
+    {
+        QPolygonF polygon;
+        double depth = 0.0;
+        QColor color;
+    };
+
+    struct RotorKey
+    {
+        QSize pixelSize;
+        qreal dpr = 1.0;
+        double side = 0.0;
+        double rotorAngle = 0.0;
+        int pairs = 1;
+        QRgb coreRgb = 0;
+        QRgb shaftRgb = 0;
+        QRgb northRgb = 0;
+        QRgb southRgb = 0;
+        bool gpu = false;
+
+        bool operator==(const RotorKey &o) const
+        {
+            return pixelSize == o.pixelSize && dpr == o.dpr && side == o.side
+                   && rotorAngle == o.rotorAngle && pairs == o.pairs
+                   && coreRgb == o.coreRgb && shaftRgb == o.shaftRgb
+                   && northRgb == o.northRgb && southRgb == o.southRgb && gpu == o.gpu;
+        }
+    };
+
     RotorTile *m_tile;
+    std::unique_ptr<Model3DGpuRenderer> m_gpuRenderer;
+    Model3DGpuRenderer::MeshData m_gpuMesh;
+    int m_gpuMeshPairs = -1;
+    quint64 m_gpuMeshRevision = 0;
+    QImage m_rotorCache;
+    RotorKey m_rotorKey;
+    bool m_rotorCacheValid = false;
+    std::vector<CpuFace> m_cpuFaces;
+    size_t m_cpuFaceCount = 0;
+    std::vector<size_t> m_faceOrder;
 };
 
 RotorTile::RotorTile(const QString &title, ChannelStore *store, QWidget *parent)

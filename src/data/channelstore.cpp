@@ -67,6 +67,27 @@ void ChannelStore::appendFrames(const QList<QList<float>> &frames)
     }
 }
 
+void ChannelStore::appendFlatFrames(const float *data, int frameCount, int channels)
+{
+    if (!data || frameCount <= 0 || channels <= 0)
+        return;
+    emit actualInputStarting();
+    ensureChannels(int(qMin<qsizetype>(channels, kMaxChannels)));
+    const int actualCount = actualChannelCount();
+    const int copyCols = qMin(actualCount, channels);
+    for (int i = 0; i < copyCols; ++i)
+        m_channels[size_t(m_actualIndices[size_t(i)])].samples.pushStrided(data + i, frameCount, channels);
+    for (int i = copyCols; i < actualCount; ++i)
+        m_channels[size_t(m_actualIndices[size_t(i)])].samples.pushConstant(kNaN, frameCount);
+    if (int(m_channels.size()) > actualCount) {
+        for (Channel &channel : m_channels) {
+            if (channel.virtualChannel)
+                channel.samples.pushConstant(channel.staticChannel ? channel.heldValue : kNaN, frameCount);
+        }
+    }
+    m_totalFrames += frameCount;
+}
+
 void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
 {
     if (!meta.isEmpty())

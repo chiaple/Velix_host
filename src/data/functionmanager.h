@@ -97,6 +97,7 @@ public:
 
 public slots:
     void processFrames(const QList<QList<float>> &frames);
+    void processFlatFrames(const float *data, int frameCount, int channels);
 
 signals:
     // 一批帧及对应的 function 输出都已写好；通道发送可逐帧读取完整值。

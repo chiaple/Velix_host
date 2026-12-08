@@ -1097,12 +1097,16 @@ qt_add_executable(tst_rotor tests/tst_rotor.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/rotortile.cpp src/ui/rotortile.h
+    src/ui/model3dgpurenderer.cpp src/ui/model3dgpurenderer.h
     src/ui/statictile.cpp src/ui/statictile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
 )
-target_link_libraries(tst_rotor PRIVATE velixcore Qt6::Widgets Qt6::Test)
+target_link_libraries(tst_rotor PRIVATE velixcore Qt6::Widgets Qt6::GuiPrivate Qt6::Test)
 qt_add_resources(tst_rotor "rotor_test_colors" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
+qt_add_resources(tst_rotor "rotor_test_shaders" PREFIX "/" BASE assets FILES
+    assets/shaders/model3d.vert.qsb
+    assets/shaders/model3d.frag.qsb)
 add_test(NAME tst_rotor COMMAND tst_rotor)
 qt_add_executable(tst_frameinspector tests/tst_frameinspector.cpp
     src/ui/tile.cpp src/ui/tile.h
@@ -1430,6 +1434,22 @@ qt_add_resources(tst_model3d "test_model3d_shaders" PREFIX "/" BASE assets FILES
     assets/shaders/model3d.frag.qsb)
 add_test(NAME tst_model3d COMMAND tst_model3d)
 
+qt_add_executable(tst_renderperf tests/tst_renderperf.cpp
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
+    src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
+    src/ui/channelchecklist.cpp src/ui/channelchecklist.h
+    src/ui/smoothing.cpp src/ui/smoothing.h
+    src/ui/waterfalltile.cpp src/ui/waterfalltile.h
+    src/ui/trajectorytile.cpp src/ui/trajectorytile.h
+    src/ui/xytile.cpp src/ui/xytile.h
+    src/ui/heatmaptile.cpp src/ui/heatmaptile.h
+    src/ui/particletile.cpp src/ui/particletile.h)
+target_link_libraries(tst_renderperf PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
+qt_add_resources(tst_renderperf "test_renderperf_colors" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
+add_test(NAME tst_renderperf COMMAND tst_renderperf)
+
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
@@ -1438,5 +1458,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile tst_serialassistant tst_model3d
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile tst_serialassistant tst_model3d tst_renderperf
                       PROPERTIES WIN32_EXECUTABLE FALSE)

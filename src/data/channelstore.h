@@ -106,6 +106,7 @@ public:
     int findChannel(const QString &key) const;
 
     void appendFrames(const QList<QList<float>> &frames);
+    void appendFlatFrames(const float *data, int frameCount, int channels);
     void applyMeta(const QList<ChannelMeta> &meta);
     // 设备上次用 #CH 发的通道名、单位(按第几路)。存进布局，重开软件、连上时错过了那一行，
     // 新建的设备通道先用它(还是以设备再发的 #CH 为准，用户改的名字优先)。CSV、自定义协议的通道名不算

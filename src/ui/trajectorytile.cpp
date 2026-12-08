@@ -11,6 +11,7 @@
 #include <QKeyEvent>
 #include <QFormLayout>
 #include <QGraphicsOpacityEffect>
+#include <QImage>
 #include <QMenu>
 #include <QGridLayout>
 #include <QLabel>
@@ -153,14 +154,14 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.fillRect(rect(), PlotStyle::background());
         stepAnimation();
         stepFitAnimation();
 
         const ChannelStore::Channel *xInfo = channelInfo(xChannel);
         const ChannelStore::Channel *yInfo = channelInfo(yChannel);
         if (!xInfo || !yInfo) {
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.fillRect(rect(), PlotStyle::background());
             drawHint(painter, tr("没有数据 · 右键设置通道"));
             return;
         }
@@ -177,6 +178,8 @@ protected:
         const qsizetype count = std::min({range.count, xInfo->samples.size() - range.first,
                                           yInfo->samples.size() - range.first});
         if (count < 1) {
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.fillRect(rect(), PlotStyle::background());
             drawHint(painter, tr("没有数据 · 右键设置通道"));
             return;
         }
@@ -187,106 +190,49 @@ protected:
                                && range.first > 0 && count > 1;
         const double shift = timeShift ? range.fraction : 0.0;
         const qsizetype extra = timeShift ? 1 : 0;
-        m_timeFraction = shift;
         const qsizetype xStart = range.first - extra;
         const qsizetype yStart = range.first - extra;
-        std::vector<Model3D::Vec3> points;
-        points.reserve(size_t(count + extra));
-        double xMin = std::numeric_limits<double>::max();
-        double xMax = std::numeric_limits<double>::lowest();
-        double yMin = std::numeric_limits<double>::max();
-        double yMax = std::numeric_limits<double>::lowest();
-        for (qsizetype i = 0; i < count + extra; ++i) {
-            const float x = xInfo->samples.at(xStart + i);
-            const float y = yInfo->samples.at(yStart + i);
-            const double time = count > 1 ? (double(i - extra) + shift) / double(count - 1) : 1.0;
-            if (std::isfinite(x) && std::isfinite(y)) {
-                points.push_back({double(x), double(y), time * 2.0 - 1.0});
-                xMin = std::min(xMin, double(x));
-                xMax = std::max(xMax, double(x));
-                yMin = std::min(yMin, double(y));
-                yMax = std::max(yMax, double(y));
-            } else {
-                points.push_back({std::numeric_limits<double>::quiet_NaN(),
-                                  std::numeric_limits<double>::quiet_NaN(), 0.0});
-            }
-        }
-        if (xMin > xMax || yMin > yMax) {
-            drawHint(painter, tr("没有数据 · 右键设置通道"));
-            return;
-        }
-
-        // 和波形一样把两次重画间隔截到 50ms：卡了一阵再回来时不会因为间隔太长直接跳到位
-        const qint64 elapsed = m_paintClock.isValid()
-                                   ? std::min<qint64>(50, m_paintClock.restart())
-                                   : 16;
-        auto padRange = [](double low, double high, double *targetLow, double *targetHigh) {
-            if (high - low < 1e-9) {
-                low -= 0.5;
-                high += 0.5;
-            }
-            const double padding = (high - low) * 0.08;
-            *targetLow = low - padding;
-            *targetHigh = high + padding;
-        };
-        double xLow = 0;
-        double xHigh = 1;
-        double yLow = 0;
-        double yHigh = 1;
-        padRange(xMin, xMax, &xLow, &xHigh);
-        padRange(yMin, yMax, &yLow, &yHigh);
-        const bool xMoving = m_xSmoother.step(xLow, xHigh, elapsed);
-        const bool yMoving = m_ySmoother.step(yLow, yHigh, elapsed);
-        // 记录平滑器还在不在动：暂停/没新数据时，刷新定时器靠它继续排下一帧
-        m_autoAnimating = xMoving || (yMoving && !m_yManual);
-        xLow = m_xSmoother.low();
-        xHigh = m_xSmoother.high();
-        yLow = m_ySmoother.low();
-        yHigh = m_ySmoother.high();
-        if (viewTarget == ViewTarget::Time && m_yManual) {
-            // 滚轮缩放还在过渡：往目标靠一步，还没到就让刷新定时器接着排下一帧
-            if (m_yZoom.isActive() && m_yZoom.step(m_yManualLow, m_yManualHigh, double(std::min<qint64>(elapsed, 50))))
-                m_autoAnimating = true;
-            yLow = m_yManualLow;
-            yHigh = m_yManualHigh;
-        }
-        m_yViewLow = yLow;
-        m_yViewHigh = yHigh;
-        if (!(xHigh > xLow) || !(yHigh > yLow))
-            return;
+        const qsizetype totalSamples = count + extra;
 
         const QPointF center(width() / 2.0, height() / 2.0);
         const Model3D::Camera camera = Model3D::cameraFor(cameraYaw, cameraPitch, cameraDistance,
                                                           Model3D::Vec3{0, 0, 0});
 
-        // 焦距按“默认 3D 姿态”算一次固定值，而不是每帧按当前角度重算。
-        // 否则拖动旋转时盒子投影范围一变，焦距跟着变，看起来就像在缩放。
-        const Model3D::Camera fitCamera = Model3D::cameraFor(35.0, 20.0, 7.0,
-                                                             Model3D::Vec3{0, 0, 0});
-        double minX = std::numeric_limits<double>::max();
-        double maxX = std::numeric_limits<double>::lowest();
-        double minY = std::numeric_limits<double>::max();
-        double maxY = std::numeric_limits<double>::lowest();
-        for (const double x : {-1.0, 1.0}) {
-            for (const double y : {-1.0, 1.0}) {
-                for (const double z : {-1.0, 1.0}) {
-                    const Model3D::Vec3 relative = Model3D::Vec3{x, y, z} - fitCamera.position;
-                    const double depth = Model3D::dot(relative, fitCamera.forward);
-                    if (depth <= 0.05)
-                        continue;
-                    const double nx = Model3D::dot(relative, fitCamera.right) / depth;
-                    const double ny = Model3D::dot(relative, fitCamera.up) / depth;
-                    minX = std::min(minX, nx);
-                    maxX = std::max(maxX, nx);
-                    minY = std::min(minY, ny);
-                    maxY = std::max(maxY, ny);
+        // 焦距按"默认 3D 姿态"只算一次固定值，而不是每帧按当前角度重算。
+        struct FitSpan
+        {
+            double x;
+            double y;
+        };
+        static const FitSpan kFitSpan = []() -> FitSpan {
+            const Model3D::Camera fitCamera = Model3D::cameraFor(35.0, 20.0, 7.0,
+                                                                 Model3D::Vec3{0, 0, 0});
+            double minX = std::numeric_limits<double>::max();
+            double maxX = std::numeric_limits<double>::lowest();
+            double minY = std::numeric_limits<double>::max();
+            double maxY = std::numeric_limits<double>::lowest();
+            for (const double x : {-1.0, 1.0}) {
+                for (const double y : {-1.0, 1.0}) {
+                    for (const double z : {-1.0, 1.0}) {
+                        const Model3D::Vec3 relative = Model3D::Vec3{x, y, z} - fitCamera.position;
+                        const double depth = Model3D::dot(relative, fitCamera.forward);
+                        if (depth <= 0.05)
+                            continue;
+                        const double nx = Model3D::dot(relative, fitCamera.right) / depth;
+                        const double ny = Model3D::dot(relative, fitCamera.up) / depth;
+                        minX = std::min(minX, nx);
+                        maxX = std::max(maxX, nx);
+                        minY = std::min(minY, ny);
+                        maxY = std::max(maxY, ny);
+                    }
                 }
             }
-        }
-        const double spanX = std::max(maxX - minX, 1e-6);
-        const double spanY = std::max(maxY - minY, 1e-6);
-        const double focalX = width() * 0.93 / spanX * m_perspectiveZoom;
-        const double focalY = height() * 0.93 / spanY * m_perspectiveZoom;
+            return {std::max(maxX - minX, 1e-6), std::max(maxY - minY, 1e-6)};
+        }();
+        const double focalX = width() * 0.93 / kFitSpan.x * m_perspectiveZoom;
+        const double focalY = height() * 0.93 / kFitSpan.y * m_perspectiveZoom;
+        const double orthoScaleX = width() * 0.46 * m_orthoZoom;
+        const double orthoScaleY = height() * 0.46 * m_orthoZoom;
 
         auto project = [&](const Model3D::Vec3 &point, QPointF *screen) {
             const Model3D::Vec3 relative = point - camera.position;
@@ -294,471 +240,714 @@ protected:
             if (depth <= 0.05)
                 return false;
 
-            // 透视位置 + 正交位置按 m_orthoMix 混合。这样从 3D 转到正视时
-            // 不会在最后一帧突然从透视换成正交，看起来是一路“压平”过去。
             const double right = Model3D::dot(relative, camera.right);
             const double up = Model3D::dot(relative, camera.up);
-            const double x = center.x() + right / depth * focalX;
-            const double y = center.y() - up / depth * focalY;
-            const double ox = center.x() + right * width() * 0.46 * m_orthoZoom;
-            const double oy = center.y() - up * height() * 0.46 * m_orthoZoom;
+            const double invDepth = 1.0 / depth;
+            const double x = center.x() + right * invDepth * focalX;
+            const double y = center.y() - up * invDepth * focalY;
+            const double ox = center.x() + right * orthoScaleX;
+            const double oy = center.y() - up * orthoScaleY;
             *screen = QPointF(x + (ox - x) * m_orthoMix, y + (oy - y) * m_orthoMix);
             return true;
         };
-        auto normalized = [&](const Model3D::Vec3 &point) {
-            const double x = (point.x - xLow) / (xHigh - xLow) * 2.0 - 1.0;
-            const double y = (point.y - yLow) / (yHigh - yLow) * 2.0 - 1.0;
-            return Model3D::Vec3{x, y, point.z};
-        };
 
-        // 网格 / 坐标框 / 坐标轴。3D 透视和两个正交视角画法不同
-        auto drawLine = [&](const Model3D::Vec3 &a, const Model3D::Vec3 &b, const QColor &color,
-                            double width) {
-            QPointF pa;
-            QPointF pb;
-            if (!project(a, &pa) || !project(b, &pb))
-                return;
-            painter.setPen(QPen(color, width));
-            painter.drawLine(pa, pb);
-        };
-
-        QColor grid = PlotStyle::grid();
-        grid.setAlpha(140);
-        QColor box = PlotStyle::grid();
-        box.setAlpha(70);
-        const QColor axisColor = PlotStyle::axisText();
-        const double ground = -1.0;
-
-        QFont font = painter.font();
-        font.setPixelSize(qBound(8, int(height() * 0.032), 11));
-        painter.setFont(font);
-        auto drawArrow = [&](const Model3D::Vec3 &from, const Model3D::Vec3 &to,
-                             const QColor &color) {
-            QPointF a;
-            QPointF b;
-            if (!project(from, &a) || !project(to, &b))
-                return;
-            painter.setPen(QPen(color, 1.6));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawLine(a, b);
-            const QPointF delta = b - a;
-            if (delta.manhattanLength() < 8.0)
-                return;
-            const double angle = std::atan2(-delta.y(), delta.x());
-            constexpr double size = 8.0;
-            constexpr double spread = 0.45;
-            QPointF p1 = b - QPointF(std::cos(angle - spread) * size,
-                                     -std::sin(angle - spread) * size);
-            QPointF p2 = b - QPointF(std::cos(angle + spread) * size,
-                                     -std::sin(angle + spread) * size);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(color);
-            painter.drawPolygon(QPolygonF{b, p1, p2});
-        };
-
-        auto drawLabel = [&](const Model3D::Vec3 &point, const QString &text, const QColor &color,
-                             const QPointF &offset) {
-            QPointF screen;
-            if (!project(point, &screen))
-                return;
-            const QFontMetricsF metrics(painter.font());
-            const double textWidth = metrics.horizontalAdvance(text);
-            const double textHeight = metrics.height();
-            QPointF position = screen + offset;
-            position.setX(qBound(2.0, position.x(), std::max(2.0, width() - textWidth - 2.0)));
-            position.setY(qBound(textHeight, position.y(), std::max(textHeight, height() - 2.0)));
-            painter.setPen(color);
-            painter.drawText(position, text);
-        };
-
-        // 三个面的网格：地面(X-时间)、后墙(X-Y)、侧墙(时间-Y)。
-        // 转成正视时后墙/侧墙正好变成 2D 网格，不用在动画结束时突然换一套画法
-        for (int i = 0; i <= 4; ++i) {
-            const double v = -1.0 + i * 0.5;
-            drawLine({-1, ground, v}, {1, ground, v}, grid, 1.0);
-            drawLine({v, ground, -1}, {v, ground, 1}, grid, 1.0);
-        }
-        QColor wall = PlotStyle::grid();
-        wall.setAlpha(65);
-        for (int i = 0; i <= 4; ++i) {
-            const double v = -1.0 + i * 0.5;
-            // 后墙 z=-1：X-Y
-            drawLine({v, -1, -1}, {v, 1, -1}, wall, 1.0);
-            drawLine({-1, v, -1}, {1, v, -1}, wall, 1.0);
-            // 侧墙 x=-1：时间-Y
-            drawLine({-1, -1, v}, {-1, 1, v}, wall, 1.0);
-            drawLine({-1, v, -1}, {-1, v, 1}, wall, 1.0);
-        }
-
-        // 框线
-        for (const double x : {-1.0, 1.0}) {
-            for (const double y : {-1.0, 1.0})
-                drawLine({x, y, -1}, {x, y, 1}, box, 1.0);
-            for (const double z : {-1.0, 1.0})
-                drawLine({x, -1, z}, {x, 1, z}, box, 1.0);
-        }
-        for (const double z : {-1.0, 1.0}) {
-            for (const double y : {-1.0, 1.0})
-                drawLine({-1, y, z}, {1, y, z}, box, 1.0);
-        }
-
-        // 坐标轴和标签。正对某根轴看时，那根轴会缩成一个点，标签也淡出，
-        // 避免 XY 视角里还挂着一个“时间”标签
-        auto faded = [&](QColor color, const Model3D::Vec3 &axis) {
-            const double align = std::abs(Model3D::dot(axis, camera.forward));
-            const double fade = qBound(0.0, (align - 0.72) / 0.28, 1.0) * m_orthoMix;
-            color.setAlphaF(color.alphaF() * (1.0 - fade));
-            return color;
-        };
-        const Model3D::Vec3 xAxis{1, 0, 0};
-        const Model3D::Vec3 yAxis{0, 1, 0};
-        const Model3D::Vec3 timeAxis{0, 0, 1};
-        const QColor xAxisColor = faded(axisColor, xAxis);
-        const QColor yAxisColor = faded(axisColor, yAxis);
-        const QColor timeAxisColor = faded(axisColor, timeAxis);
-        const QColor xLabelColor = faded(xInfo->color, xAxis);
-        const QColor yLabelColor = faded(yInfo->color, yAxis);
-        const QColor timeLabelColor = faded(PlotStyle::manualText(), timeAxis);
-
-        // 三根轴交于同一个原点：X=0、Y=0、时间=0。
-        // 0 在量程里就放在 0 的位置；数据全正/全负时贴到最近的边界
-        const double xOrigin = qBound(-1.0, (0.0 - xLow) / (xHigh - xLow) * 2.0 - 1.0, 1.0);
-        const double yOrigin = qBound(-1.0, (0.0 - yLow) / (yHigh - yLow) * 2.0 - 1.0, 1.0);
-        const bool zeroVisible = xLow <= 0.0 && xHigh >= 0.0 && yLow <= 0.0 && yHigh >= 0.0;
-
-        drawArrow({xOrigin, yOrigin, -1}, {1, yOrigin, -1}, xAxisColor);
-        drawArrow({xOrigin, yOrigin, -1}, {xOrigin, 1, -1}, yAxisColor);
-        drawArrow({xOrigin, yOrigin, -1}, {xOrigin, yOrigin, 1}, timeAxisColor);
-
-        // 这段轨迹跨了多长时间：设了 Δt 按 Δt 算(跟波形横轴一样)，没设用实测帧率，都没有就写帧数
-        const double duration = (m_window && m_window->hasFrameInterval())
-                                    ? m_window->secondsOfFrame(double(count - 1))
-                                : (m_rateMeter && m_rateMeter->rate() > 1.0)
-                                    ? double(count - 1) / m_rateMeter->rate()
-                                    : -1.0;
+        const qreal dpr = devicePixelRatioF();
+        const bool hasInterval = m_window && m_window->hasFrameInterval();
+        const double rateOrDt = hasInterval ? m_window->secondsOfFrame(1.0)
+                                            : (m_rateMeter ? m_rateMeter->rate() : 0.0);
+        const double duration = hasInterval ? m_window->secondsOfFrame(double(count - 1))
+                                            : (rateOrDt > 1.0 ? double(count - 1) / rateOrDt : -1.0);
         const QString newestText = duration >= 0.0 ? tr("%1 s").arg(duration, 0, 'f', 2)
                                                    : tr("%1 帧").arg(count - 1);
-        drawLabel({1.08, yOrigin, -1}, tr("X"), xLabelColor, QPointF(2, 2));
-        drawLabel({xOrigin, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
-        // 时间轴的标签带上这段轨迹跨了多长时间(跟 X、Y 轴末端标最大值一样)
-        drawLabel({xOrigin, yOrigin, 1.0}, tr("时间 %1").arg(newestText), timeLabelColor, QPointF(8, 14));  // 放在箭头外侧，不压箭头
-        if (viewTarget != ViewTarget::Time) {
-            drawLabel({1.02, yOrigin - 0.08, -1}, formatAxisValue(xMax), xAxisColor, QPointF(0, 8));
-            drawLabel({xOrigin - 0.08, 1.02, -1}, formatAxisValue(yMax), yAxisColor, QPointF(-30, -4));
-        }
-        if (zeroVisible)
-            drawLabel({xOrigin, yOrigin, -1}, tr("0"), xAxisColor, QPointF(-10, 2));
+        const quint64 xRev = xInfo->samples.rangeRevision(xStart, totalSamples);
+        const quint64 yRev = yInfo->samples.rangeRevision(yStart, totalSamples);
 
+        SceneKey key;
+        key.size = size();
+        key.dpr = dpr;
+        key.xChannel = xChannel;
+        key.yChannel = yChannel;
+        key.xName = xInfo->name;
+        key.yName = yInfo->name;
+        key.xColor = xInfo->color.rgb();
+        key.yColor = yInfo->color.rgb();
+        key.bgColor = PlotStyle::background().rgb();
+        key.gridColor = PlotStyle::grid().rgb();
+        key.axisColor = PlotStyle::axisText().rgb();
+        key.trailColor = PlotStyle::manualText().rgb();
+        key.totalFrames = m_store->totalFrames();
+        key.rewriteRevision = m_store->rewriteRevision();
+        key.rangeFirst = range.first;
+        key.rangeCount = count;
+        key.rangeFirstFrame = range.firstFrameNumber;
+        key.fraction = shift;
+        key.xRev = xRev;
+        key.yRev = yRev;
+        key.viewTarget = int(viewTarget);
+        key.yaw = cameraYaw;
+        key.pitch = cameraPitch;
+        key.distance = cameraDistance;
+        key.orthoMix = m_orthoMix;
+        key.orthoZoom = m_orthoZoom;
+        key.perspZoom = m_perspectiveZoom;
+        key.yManual = m_yManual;
+        key.yManualLow = m_yManual ? m_yManualLow : 0.0;
+        key.yManualHigh = m_yManual ? m_yManualHigh : 0.0;
+        key.newestText = newestText;
+        key.hasInterval = hasInterval;
+        key.dt = hasInterval ? rateOrDt : 0.0;
 
-        // 轨迹：X/Y 归一化到 [-1,1]，时间已经是 [-1,1]
-        std::vector<QPointF> screenPoints(points.size());
-        std::vector<bool> visible(points.size(), false);
-        for (size_t i = 0; i < points.size(); ++i) {
-            if (!std::isfinite(points[i].x))
-                continue;
-            visible[i] = project(normalized(points[i]), &screenPoints[i]);
-        }
+        bool cacheHit = m_sceneValid && !m_autoAnimating && !m_animating && !m_fitAnimating
+                        && !(viewTarget == ViewTarget::Time && m_yManual && m_yZoom.isActive())
+                        && key == m_sceneKey;
 
-        // 三个面上的投影：地面(X-时间)、后墙(X-Y，就是李萨如图)、侧墙(时间-Y，就是 Y 的波形)。
-        // 只在 3D 透视下有意义：时间/XY 正交视角里正对着其中一面，投影跟轨迹重合，淡出不画。
-        // 没有值的帧断开，不把两段连起来
-        if (m_orthoMix < 0.995) {
-            auto drawProjection = [&](const std::function<Model3D::Vec3(const Model3D::Vec3 &)> &onto) {
-                QPainterPath path;
-                bool penDown = false;
-                QPointF last;
-                for (size_t i = 0; i < points.size(); ++i) {
-                    if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y)) {
-                        penDown = false;
-                        continue;
-                    }
-                    QPointF p;
-                    if (!project(onto(normalized(points[i])), &p)) {
-                        penDown = false;
-                        continue;
-                    }
-                    if (!penDown) {
-                        path.moveTo(p);
-                        penDown = true;
-                    } else if (std::abs(p.x() - last.x()) + std::abs(p.y() - last.y()) >= 0.5) {
-                        path.lineTo(p);  // 跟上一点几乎重合的跳过，点多时路径段数少很多
+        double xOrigin = m_cachedXOrigin;
+        double yLow = m_yViewLow;
+        double yHigh = m_yViewHigh;
+        m_timeFraction = shift;
+
+        if (!cacheHit) {
+            m_points.clear();
+            double xMin = std::numeric_limits<double>::max();
+            double xMax = std::numeric_limits<double>::lowest();
+            double yMin = std::numeric_limits<double>::max();
+            double yMax = std::numeric_limits<double>::lowest();
+            const double invCountM1 = count > 1 ? 1.0 / double(count - 1) : 0.0;
+            constexpr qsizetype kMaxProjectedPoints = 12000;
+            if (totalSamples <= kMaxProjectedPoints) {
+                m_points.reserve(size_t(totalSamples));
+                for (qsizetype i = 0; i < totalSamples; ++i) {
+                    const float x = xInfo->samples.at(xStart + i);
+                    const float y = yInfo->samples.at(yStart + i);
+                    const double time = count > 1 ? (double(i - extra) + shift) * invCountM1 : 1.0;
+                    if (std::isfinite(x) && std::isfinite(y)) {
+                        m_points.push_back({double(x), double(y), time * 2.0 - 1.0});
+                        xMin = std::min(xMin, double(x));
+                        xMax = std::max(xMax, double(x));
+                        yMin = std::min(yMin, double(y));
+                        yMax = std::max(yMax, double(y));
                     } else {
+                        m_points.push_back({std::numeric_limits<double>::quiet_NaN(),
+                                            std::numeric_limits<double>::quiet_NaN(), 0.0});
+                    }
+                }
+            } else {
+                // 超过 12000 点时按桶保留每段 X/Y 极值与端点，一次扫描兼得全局范围与峰值保真
+                constexpr int kBuckets = 3000;
+                m_points.reserve(size_t(kBuckets * 4 + 4));
+                const double nanVal = std::numeric_limits<double>::quiet_NaN();
+                for (int b = 0; b < kBuckets; ++b) {
+                    const qsizetype bStart = (qsizetype(b) * totalSamples) / kBuckets;
+                    const qsizetype bEnd = (qsizetype(b + 1) * totalSamples) / kBuckets;
+                    if (bStart >= bEnd)
+                        continue;
+                    qsizetype minXi = -1, maxXi = -1, minYi = -1, maxYi = -1, lastFi = -1;
+                    double bMinX = std::numeric_limits<double>::max();
+                    double bMaxX = std::numeric_limits<double>::lowest();
+                    double bMinY = std::numeric_limits<double>::max();
+                    double bMaxY = std::numeric_limits<double>::lowest();
+                    double minXx = 0, minXy = 0, maxXx = 0, maxXy = 0;
+                    double minYx = 0, minYy = 0, maxYx = 0, maxYy = 0;
+                    double lastFx = 0, lastFy = 0;
+                    qsizetype firstNaN = -1;
+                    for (qsizetype i = bStart; i < bEnd; ++i) {
+                        const double vx = double(xInfo->samples.at(xStart + i));
+                        const double vy = double(yInfo->samples.at(yStart + i));
+                        if (!std::isfinite(vx) || !std::isfinite(vy)) {
+                            if (firstNaN < 0)
+                                firstNaN = i;
+                            continue;
+                        }
+                        xMin = std::min(xMin, vx);
+                        xMax = std::max(xMax, vx);
+                        yMin = std::min(yMin, vy);
+                        yMax = std::max(yMax, vy);
+                        lastFi = i; lastFx = vx; lastFy = vy;
+                        if (minXi < 0 || vx < bMinX) { bMinX = vx; minXi = i; minXx = vx; minXy = vy; }
+                        if (maxXi < 0 || vx > bMaxX) { bMaxX = vx; maxXi = i; maxXx = vx; maxXy = vy; }
+                        if (minYi < 0 || vy < bMinY) { bMinY = vy; minYi = i; minYx = vx; minYy = vy; }
+                        if (maxYi < 0 || vy > bMaxY) { bMaxY = vy; maxYi = i; maxYx = vx; maxYy = vy; }
+                    }
+                    if (minXi < 0) {
+                        m_points.push_back({nanVal, nanVal, 0.0});
                         continue;
                     }
-                    last = p;
+                    struct Entry { qsizetype i; double x; double y; };
+                    std::array<Entry, 4> entries{{{minXi, minXx, minXy}, {maxXi, maxXx, maxXy},
+                                                  {minYi, minYx, minYy}, {maxYi, maxYx, maxYy}}};
+                    std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) { return a.i < b.i; });
+                    qsizetype prevIdx = -1;
+                    bool gapEmitted = false;
+                    for (const Entry &e : entries) {
+                        if (e.i == prevIdx)
+                            continue;
+                        if (firstNaN >= 0 && !gapEmitted && e.i > firstNaN) {
+                            m_points.push_back({nanVal, nanVal, 0.0});
+                            gapEmitted = true;
+                        }
+                        const double time = count > 1 ? (double(e.i - extra) + shift) * invCountM1 : 1.0;
+                        m_points.push_back({e.x, e.y, time * 2.0 - 1.0});
+                        prevIdx = e.i;
+                    }
+                    if (b == kBuckets - 1 && lastFi > prevIdx) {
+                        if (firstNaN >= 0 && !gapEmitted && lastFi > firstNaN) {
+                            m_points.push_back({nanVal, nanVal, 0.0});
+                            gapEmitted = true;
+                        }
+                        const double time = count > 1 ? (double(lastFi - extra) + shift) * invCountM1 : 1.0;
+                        m_points.push_back({lastFx, lastFy, time * 2.0 - 1.0});
+                    }
+                    if (firstNaN >= 0 && !gapEmitted)
+                        m_points.push_back({nanVal, nanVal, 0.0});
                 }
-                painter.drawPath(path);
+            }
+            if (xMin > xMax || yMin > yMax) {
+                m_sceneValid = false;
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.fillRect(rect(), PlotStyle::background());
+                drawHint(painter, tr("没有数据 · 右键设置通道"));
+                return;
+            }
+
+            // 和波形一样把两次重画间隔截到 50ms：卡了一阵再回来时不会因为间隔太长直接跳到位
+            const qint64 elapsed = m_paintClock.isValid()
+                                       ? std::min<qint64>(50, m_paintClock.restart())
+                                       : 16;
+            auto padRange = [](double low, double high, double *targetLow, double *targetHigh) {
+                if (high - low < 1e-9) {
+                    low -= 0.5;
+                    high += 0.5;
+                }
+                const double padding = (high - low) * 0.08;
+                *targetLow = low - padding;
+                *targetHigh = high + padding;
             };
-            QColor shadowColor = PlotStyle::axisText();
-            shadowColor.setAlphaF(45.0 / 255.0 * (1.0 - m_orthoMix));
-            painter.setPen(QPen(shadowColor, 1.0));
-            painter.setBrush(Qt::NoBrush);
-            drawProjection([&](const Model3D::Vec3 &n) { return Model3D::Vec3{n.x, ground, n.z}; });  // 地面
-            drawProjection([](const Model3D::Vec3 &n) { return Model3D::Vec3{n.x, n.y, -1.0}; });    // 后墙
-            drawProjection([](const Model3D::Vec3 &n) { return Model3D::Vec3{-1.0, n.y, n.z}; });    // 侧墙
-        }
-
-        // 点比屏幕像素多很多时，相邻投影点可能落在同一像素上；
-        // 跳过几乎重合的点，减少 QPainter 路径段数（尖峰依然会画出来）
-        std::array<QPainterPath, kTrailBuckets> paths;
-        QPointF lastPoint;
-        bool lastValid = false;
-        for (size_t i = 0; i < points.size(); ++i) {
-            if (!visible[i]) {
-                lastValid = false;
-                continue;
+            double xLow = 0;
+            double xHigh = 1;
+            double targetYLow = 0;
+            double targetYHigh = 1;
+            padRange(xMin, xMax, &xLow, &xHigh);
+            padRange(yMin, yMax, &targetYLow, &targetYHigh);
+            const bool xMoving = m_xSmoother.step(xLow, xHigh, elapsed);
+            const bool yMoving = m_ySmoother.step(targetYLow, targetYHigh, elapsed);
+            m_autoAnimating = xMoving || (yMoving && !m_yManual);
+            xLow = m_xSmoother.low();
+            xHigh = m_xSmoother.high();
+            yLow = m_ySmoother.low();
+            yHigh = m_ySmoother.high();
+            if (viewTarget == ViewTarget::Time && m_yManual) {
+                if (m_yZoom.isActive() && m_yZoom.step(m_yManualLow, m_yManualHigh, double(std::min<qint64>(elapsed, 50))))
+                    m_autoAnimating = true;
+                yLow = m_yManualLow;
+                yHigh = m_yManualHigh;
             }
-            if (!lastValid) {
-                lastPoint = screenPoints[i];
-                lastValid = true;
-                continue;
+            m_yViewLow = yLow;
+            m_yViewHigh = yHigh;
+            if (!(xHigh > xLow) || !(yHigh > yLow))
+                return;
+
+            const QSize pixelSize(std::max(1, int(std::lround(width() * dpr))),
+                                  std::max(1, int(std::lround(height() * dpr))));
+            if (m_sceneCache.isNull() || m_sceneCache.size() != pixelSize
+                || m_sceneCache.format() != QImage::Format_RGB32) {
+                m_sceneCache = QImage(pixelSize, QImage::Format_RGB32);
             }
-            if ((screenPoints[i] - lastPoint).manhattanLength() < 0.45)
-                continue;
-            const int age = int(points.size() - 1 - i);
-            const int bucket = std::min(kTrailBuckets - 1,
-                                        age * kTrailBuckets / qMax(1, int(points.size())));
-            paths[bucket].moveTo(lastPoint);
-            paths[bucket].lineTo(screenPoints[i]);
-            lastPoint = screenPoints[i];
-        }
+            m_sceneCache.setDevicePixelRatio(dpr);
+            m_sceneCache.fill(PlotStyle::background());
 
-        // 挪了零头时，两头各多出一点点(补的前一帧、挪出右边的最后一帧)：按时间轴两头裁掉
-        painter.save();
-        if (timeShift) {
-            QPointF a;
-            QPointF b;
-            if (project({0.0, 0.0, -1.0}, &a) && project({0.0, 0.0, 1.0}, &b))
-                painter.setClipRect(QRectF(std::min(a.x(), b.x()), 0.0, std::abs(b.x() - a.x()), double(height())));
-        }
-        QColor trail = PlotStyle::manualText();
-        for (int bucket = kTrailBuckets - 1; bucket >= 0; --bucket) {
-            if (paths[bucket].isEmpty())
-                continue;
-            trail.setAlpha(30 + (kTrailBuckets - 1 - bucket) * 15);
-            painter.setPen(QPen(trail, 1.8));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(paths[bucket]);
-        }
+            QPainter scenePainter(&m_sceneCache);
+            scenePainter.setRenderHint(QPainter::Antialiasing);
 
-        for (qsizetype i = qsizetype(points.size()) - 1; i >= 0; --i) {
-            if (!visible[size_t(i)])
-                continue;
-            QColor glow = PlotStyle::manualText();
-            glow.setAlpha(60);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(glow);
-            painter.drawEllipse(screenPoints[size_t(i)], 7, 7);
-            glow.setAlpha(240);
-            painter.setBrush(glow);
-            painter.drawEllipse(screenPoints[size_t(i)], 3, 3);
-            break;
-        }
-        painter.restore();
+            auto drawLine = [&](const Model3D::Vec3 &a, const Model3D::Vec3 &b, const QColor &color,
+                                double w) {
+                QPointF pa;
+                QPointF pb;
+                if (!project(a, &pa) || !project(b, &pb))
+                    return;
+                scenePainter.setPen(QPen(color, w));
+                scenePainter.drawLine(pa, pb);
+            };
 
-        if (viewTarget == ViewTarget::Time && count > 1) {
-            const double previousOpacity = painter.opacity();
-            painter.setOpacity(previousOpacity * qBound(0.0, m_orthoMix, 1.0));
-            QPointF timeStart;
-            QPointF timeEnd;
-            if (project({xOrigin, ground, -1.0}, &timeStart)
-                && project({xOrigin, ground, 1.0}, &timeEnd)) {
-                m_timeStart = timeStart;
-                m_timeEnd = timeEnd;
-                m_timeFirstFrame = range.firstFrameNumber;
-                m_timeCount = count;
-                QPointF timeTop;
-                QPointF timeBottom;
-                if (project({xOrigin, 1.0, 0.0}, &timeTop)
-                    && project({xOrigin, -1.0, 0.0}, &timeBottom)) {
-                    m_timeTopY = timeTop.y();
-                    m_timeBottomY = timeBottom.y();
+            QColor grid = PlotStyle::grid();
+            grid.setAlpha(140);
+            QColor box = PlotStyle::grid();
+            box.setAlpha(70);
+            const QColor axisColor = PlotStyle::axisText();
+            const double ground = -1.0;
+
+            QFont font = scenePainter.font();
+            font.setPixelSize(qBound(8, int(height() * 0.032), 11));
+            scenePainter.setFont(font);
+            auto drawArrow = [&](const Model3D::Vec3 &from, const Model3D::Vec3 &to,
+                                 const QColor &color) {
+                QPointF a;
+                QPointF b;
+                if (!project(from, &a) || !project(to, &b))
+                    return;
+                scenePainter.setPen(QPen(color, 1.6));
+                scenePainter.setBrush(Qt::NoBrush);
+                scenePainter.drawLine(a, b);
+                const QPointF delta = b - a;
+                if (delta.manhattanLength() < 8.0)
+                    return;
+                const double angle = std::atan2(-delta.y(), delta.x());
+                constexpr double size = 8.0;
+                constexpr double spread = 0.45;
+                QPointF p1 = b - QPointF(std::cos(angle - spread) * size,
+                                         -std::sin(angle - spread) * size);
+                QPointF p2 = b - QPointF(std::cos(angle + spread) * size,
+                                         -std::sin(angle + spread) * size);
+                scenePainter.setPen(Qt::NoPen);
+                scenePainter.setBrush(color);
+                scenePainter.drawPolygon(QPolygonF{b, p1, p2});
+            };
+
+            const QFontMetricsF labelMetrics(scenePainter.font());
+            auto drawLabel = [&](const Model3D::Vec3 &point, const QString &text, const QColor &color,
+                                 const QPointF &offset) {
+                QPointF screen;
+                if (!project(point, &screen))
+                    return;
+                const double textWidth = labelMetrics.horizontalAdvance(text);
+                const double textHeight = labelMetrics.height();
+                QPointF position = screen + offset;
+                position.setX(qBound(2.0, position.x(), std::max(2.0, width() - textWidth - 2.0)));
+                position.setY(qBound(textHeight, position.y(), std::max(textHeight, height() - 2.0)));
+                scenePainter.setPen(color);
+                scenePainter.drawText(position, text);
+            };
+
+            for (int i = 0; i <= 4; ++i) {
+                const double v = -1.0 + i * 0.5;
+                drawLine({-1, ground, v}, {1, ground, v}, grid, 1.0);
+                drawLine({v, ground, -1}, {v, ground, 1}, grid, 1.0);
+            }
+            QColor wall = PlotStyle::grid();
+            wall.setAlpha(65);
+            for (int i = 0; i <= 4; ++i) {
+                const double v = -1.0 + i * 0.5;
+                drawLine({v, -1, -1}, {v, 1, -1}, wall, 1.0);
+                drawLine({-1, v, -1}, {1, v, -1}, wall, 1.0);
+                drawLine({-1, -1, v}, {-1, 1, v}, wall, 1.0);
+                drawLine({-1, v, -1}, {-1, v, 1}, wall, 1.0);
+            }
+
+            for (const double x : {-1.0, 1.0}) {
+                for (const double y : {-1.0, 1.0})
+                    drawLine({x, y, -1}, {x, y, 1}, box, 1.0);
+                for (const double z : {-1.0, 1.0})
+                    drawLine({x, -1, z}, {x, 1, z}, box, 1.0);
+            }
+            for (const double z : {-1.0, 1.0}) {
+                for (const double y : {-1.0, 1.0})
+                    drawLine({-1, y, z}, {1, y, z}, box, 1.0);
+            }
+
+            auto faded = [&](QColor color, const Model3D::Vec3 &axis) {
+                const double align = std::abs(Model3D::dot(axis, camera.forward));
+                const double fade = qBound(0.0, (align - 0.72) / 0.28, 1.0) * m_orthoMix;
+                color.setAlphaF(color.alphaF() * (1.0 - fade));
+                return color;
+            };
+            const Model3D::Vec3 xAxis{1, 0, 0};
+            const Model3D::Vec3 yAxis{0, 1, 0};
+            const Model3D::Vec3 timeAxis{0, 0, 1};
+            const QColor xAxisColor = faded(axisColor, xAxis);
+            const QColor yAxisColor = faded(axisColor, yAxis);
+            const QColor timeAxisColor = faded(axisColor, timeAxis);
+            const QColor xLabelColor = faded(xInfo->color, xAxis);
+            const QColor yLabelColor = faded(yInfo->color, yAxis);
+            const QColor timeLabelColor = faded(PlotStyle::manualText(), timeAxis);
+
+            xOrigin = qBound(-1.0, (0.0 - xLow) / (xHigh - xLow) * 2.0 - 1.0, 1.0);
+            const double yOrigin = qBound(-1.0, (0.0 - yLow) / (yHigh - yLow) * 2.0 - 1.0, 1.0);
+            const bool zeroVisible = xLow <= 0.0 && xHigh >= 0.0 && yLow <= 0.0 && yHigh >= 0.0;
+            m_cachedXOrigin = xOrigin;
+
+            drawArrow({xOrigin, yOrigin, -1}, {1, yOrigin, -1}, xAxisColor);
+            drawArrow({xOrigin, yOrigin, -1}, {xOrigin, 1, -1}, yAxisColor);
+            drawArrow({xOrigin, yOrigin, -1}, {xOrigin, yOrigin, 1}, timeAxisColor);
+
+            drawLabel({1.08, yOrigin, -1}, tr("X"), xLabelColor, QPointF(2, 2));
+            drawLabel({xOrigin, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
+            drawLabel({xOrigin, yOrigin, 1.0}, tr("时间 %1").arg(newestText), timeLabelColor, QPointF(8, 14));
+            if (viewTarget != ViewTarget::Time) {
+                drawLabel({1.02, yOrigin - 0.08, -1}, formatAxisValue(xMax), xAxisColor, QPointF(0, 8));
+                drawLabel({xOrigin - 0.08, 1.02, -1}, formatAxisValue(yMax), yAxisColor, QPointF(-30, -4));
+            }
+            if (zeroVisible)
+                drawLabel({xOrigin, yOrigin, -1}, tr("0"), xAxisColor, QPointF(-10, 2));
+
+            // 单遍归一化 + 投影：主轨迹与 3 个面投影一次算完
+            const size_t nPts = m_points.size();
+            m_screenPoints.resize(nPts);
+            m_visible.assign(nPts, 0);
+
+            const double xScale = 2.0 / (xHigh - xLow);
+            const double xBias = -1.0 - xLow * xScale;
+            const double yScale = 2.0 / (yHigh - yLow);
+            const double yBias = -1.0 - yLow * yScale;
+
+            const double fx = camera.forward.x, fy = camera.forward.y, fz = camera.forward.z;
+            const double rx = camera.right.x, ry = camera.right.y, rz = camera.right.z;
+            const double ux = camera.up.x, uy = camera.up.y, uz = camera.up.z;
+            const double baseD = -Model3D::dot(camera.position, camera.forward);
+            const double baseR = -Model3D::dot(camera.position, camera.right);
+            const double baseU = -Model3D::dot(camera.position, camera.up);
+
+            const double floorBaseD = baseD + ground * fy, floorBaseR = baseR + ground * ry, floorBaseU = baseU + ground * uy;
+            const double backBaseD = baseD - fz, backBaseR = baseR - rz, backBaseU = baseU - uz;
+            const double sideBaseD = baseD - fx, sideBaseR = baseR - rx, sideBaseU = baseU - ux;
+
+            const bool drawShadows = m_orthoMix < 0.995;
+            auto evalScreen = [&](double depth, double rightVal, double upVal, QPointF *out) -> bool {
+                if (depth <= 0.05)
+                    return false;
+                const double invDepth = 1.0 / depth;
+                const double px = center.x() + rightVal * invDepth * focalX;
+                const double py = center.y() - upVal * invDepth * focalY;
+                const double ox = center.x() + rightVal * orthoScaleX;
+                const double oy = center.y() - upVal * orthoScaleY;
+                out->setX(px + (ox - px) * m_orthoMix);
+                out->setY(py + (oy - py) * m_orthoMix);
+                return true;
+            };
+
+            std::array<QPainterPath, 3> shadowPaths;
+            std::array<bool, 3> shadowDown{{false, false, false}};
+            std::array<QPointF, 3> shadowLast;
+
+            for (size_t i = 0; i < nPts; ++i) {
+                const Model3D::Vec3 &pt = m_points[i];
+                if (!std::isfinite(pt.x)) {
+                    shadowDown = {{false, false, false}};
+                    continue;
                 }
-                m_timeValid = true;
+                const double nx = pt.x * xScale + xBias;
+                const double ny = pt.y * yScale + yBias;
+                const double nz = pt.z;
 
-                const double alpha = qBound(0.0, m_orthoMix, 1.0);
-                QColor tickColor = PlotStyle::axisText();
-                tickColor.setAlphaF(alpha);
-                QFont tickFont = painter.font();
-                tickFont.setPixelSize(9);
-                painter.setFont(tickFont);
-                const QFontMetricsF metrics(tickFont);
+                const double txD = nx * fx, tyD = ny * fy, tzD = nz * fz;
+                const double txR = nx * rx, tyR = ny * ry, tzR = nz * rz;
+                const double txU = nx * ux, tyU = ny * uy, tzU = nz * uz;
 
-                // 横轴刻度，和波形横轴一样：设了 Δt 按时间写(0、10 ms、20 ms……)，没设写帧号。
-                // 往回拖了零头时刻度跟着挪
-                const qint64 first = range.firstFrameNumber;
-                const qint64 last = first + count - 1;
-                std::vector<std::pair<double, QString>> ticks;  // (帧号，可以带小数；文字)
-                if (m_window && m_window->hasFrameInterval()) {
-                    const double dt = m_window->secondsOfFrame(1.0);
-                    const double tStep = PlotStyle::niceStep(double(count) * dt, 5);
-                    for (double t = std::ceil(double(first) * dt / tStep) * tStep; t <= double(last) * dt + tStep * 1e-9;
-                         t += tStep)
-                        ticks.emplace_back(t / dt, FrameTime::format(t, tStep));
-                } else {
-                    const qint64 frameStep = qMax<qint64>(
-                        1, qint64(std::llround(PlotStyle::niceStep(double(count), 5))));
-                    for (qint64 frame = ((first + frameStep - 1) / frameStep) * frameStep; frame <= last;
-                         frame += frameStep)
-                        ticks.emplace_back(double(frame), QString::number(frame));
-                }
-                for (const auto &[frame, text] : ticks) {
-                    const double fraction = (frame - double(first) + shift) / double(count - 1);
-                    if (fraction > 1.0 + 1e-9)
-                        continue;  // 挪出右边了
-                    const double x = timeStart.x() + fraction * (timeEnd.x() - timeStart.x());
-                    const double w = metrics.horizontalAdvance(text);
-                    const double tx = qBound(2.0, x - w / 2.0, std::max(2.0, width() - w - 2.0));
-                    const double ty = qMin(height() - 14.0, timeStart.y() + 4.0);
-                    painter.setPen(tickColor);
-                    painter.drawText(QRectF(tx, ty, w + 1, 12), Qt::AlignLeft | Qt::AlignTop, text);
+                QPointF screenPt;
+                if (evalScreen(baseD + txD + tyD + tzD, baseR + txR + tyR + tzR, baseU + txU + tyU + tzU, &screenPt)) {
+                    m_screenPoints[i] = screenPt;
+                    m_visible[i] = 1;
                 }
 
-                // Y：数值刻度
-                const double yStep = PlotStyle::niceStep(yHigh - yLow, 5);
-                if (yStep > 0) {
-                    for (double value = std::ceil(yLow / yStep) * yStep; value <= yHigh; value += yStep) {
-                        const double norm = (value - yLow) / (yHigh - yLow) * 2.0 - 1.0;
+                if (drawShadows) {
+                    const double sd[3] = {floorBaseD + txD + tzD, backBaseD + txD + tyD, sideBaseD + tyD + tzD};
+                    const double sr[3] = {floorBaseR + txR + tzR, backBaseR + txR + tyR, sideBaseR + tyR + tzR};
+                    const double su[3] = {floorBaseU + txU + tzU, backBaseU + txU + tyU, sideBaseU + tyU + tzU};
+                    for (int s = 0; s < 3; ++s) {
                         QPointF p;
-                        if (!project({xOrigin, norm, -1.0}, &p))
+                        if (!evalScreen(sd[s], sr[s], su[s], &p)) {
+                            shadowDown[s] = false;
                             continue;
-                        const QString text = formatAxisValue(value);
+                        }
+                        if (!shadowDown[s]) {
+                            shadowPaths[s].moveTo(p);
+                            shadowDown[s] = true;
+                            shadowLast[s] = p;
+                        } else if (std::abs(p.x() - shadowLast[s].x()) + std::abs(p.y() - shadowLast[s].y()) >= 0.5) {
+                            shadowPaths[s].lineTo(p);
+                            shadowLast[s] = p;
+                        }
+                    }
+                }
+            }
+
+            if (drawShadows) {
+                QColor shadowColor = PlotStyle::axisText();
+                shadowColor.setAlphaF(45.0 / 255.0 * (1.0 - m_orthoMix));
+                scenePainter.setPen(QPen(shadowColor, 1.0));
+                scenePainter.setBrush(Qt::NoBrush);
+                for (int s = 0; s < 3; ++s) {
+                    if (!shadowPaths[s].isEmpty())
+                        scenePainter.drawPath(shadowPaths[s]);
+                }
+            }
+
+            // 同透明度桶内保持连续折线，减少子路径切换
+            std::array<QPainterPath, kTrailBuckets> paths;
+            QPointF lastPoint;
+            bool lastValid = false;
+            int prevBucket = -1;
+            const int nPtsInt = qMax(1, int(nPts));
+            for (size_t i = 0; i < nPts; ++i) {
+                if (!m_visible[i]) {
+                    lastValid = false;
+                    prevBucket = -1;
+                    continue;
+                }
+                if (!lastValid) {
+                    lastPoint = m_screenPoints[i];
+                    lastValid = true;
+                    prevBucket = -1;
+                    continue;
+                }
+                const QPointF &curPt = m_screenPoints[i];
+                if (std::abs(curPt.x() - lastPoint.x()) + std::abs(curPt.y() - lastPoint.y()) < 0.45)
+                    continue;
+                const int age = int(nPts - 1 - i);
+                const int bucket = std::min(kTrailBuckets - 1, age * kTrailBuckets / nPtsInt);
+                if (prevBucket != bucket) {
+                    paths[bucket].moveTo(lastPoint);
+                    prevBucket = bucket;
+                }
+                paths[bucket].lineTo(curPt);
+                lastPoint = curPt;
+            }
+
+            scenePainter.save();
+            if (timeShift) {
+                QPointF a;
+                QPointF b;
+                if (project({0.0, 0.0, -1.0}, &a) && project({0.0, 0.0, 1.0}, &b))
+                    scenePainter.setClipRect(QRectF(std::min(a.x(), b.x()), 0.0, std::abs(b.x() - a.x()), double(height())));
+            }
+            QColor trail = PlotStyle::manualText();
+            for (int bucket = kTrailBuckets - 1; bucket >= 0; --bucket) {
+                if (paths[bucket].isEmpty())
+                    continue;
+                trail.setAlpha(30 + (kTrailBuckets - 1 - bucket) * 15);
+                scenePainter.setPen(QPen(trail, 1.8));
+                scenePainter.setBrush(Qt::NoBrush);
+                scenePainter.drawPath(paths[bucket]);
+            }
+
+            for (qsizetype i = qsizetype(nPts) - 1; i >= 0; --i) {
+                if (!m_visible[size_t(i)])
+                    continue;
+                QColor glow = PlotStyle::manualText();
+                glow.setAlpha(60);
+                scenePainter.setPen(Qt::NoPen);
+                scenePainter.setBrush(glow);
+                scenePainter.drawEllipse(m_screenPoints[size_t(i)], 7, 7);
+                glow.setAlpha(240);
+                scenePainter.setBrush(glow);
+                scenePainter.drawEllipse(m_screenPoints[size_t(i)], 3, 3);
+                break;
+            }
+            scenePainter.restore();
+
+            if (viewTarget == ViewTarget::Time && count > 1) {
+                const double alpha = qBound(0.0, m_orthoMix, 1.0);
+                const double previousOpacity = scenePainter.opacity();
+                scenePainter.setOpacity(previousOpacity * alpha);
+                QPointF timeStart;
+                QPointF timeEnd;
+                if (project({xOrigin, ground, -1.0}, &timeStart)
+                    && project({xOrigin, ground, 1.0}, &timeEnd)) {
+                    m_timeStart = timeStart;
+                    m_timeEnd = timeEnd;
+                    m_timeFirstFrame = range.firstFrameNumber;
+                    m_timeCount = count;
+                    QPointF timeTop;
+                    QPointF timeBottom;
+                    if (project({xOrigin, 1.0, 0.0}, &timeTop)
+                        && project({xOrigin, -1.0, 0.0}, &timeBottom)) {
+                        m_timeTopY = timeTop.y();
+                        m_timeBottomY = timeBottom.y();
+                    }
+                    m_timeValid = true;
+
+                    QColor tickColor = PlotStyle::axisText();
+                    tickColor.setAlphaF(alpha);
+                    QFont tickFont = scenePainter.font();
+                    tickFont.setPixelSize(9);
+                    scenePainter.setFont(tickFont);
+                    const QFontMetricsF metrics(tickFont);
+
+                    const qint64 first = range.firstFrameNumber;
+                    const qint64 last = first + count - 1;
+                    std::vector<std::pair<double, QString>> ticks;
+                    if (m_window && m_window->hasFrameInterval()) {
+                        const double dt = m_window->secondsOfFrame(1.0);
+                        const double tStep = PlotStyle::niceStep(double(count) * dt, 5);
+                        for (double t = std::ceil(double(first) * dt / tStep) * tStep; t <= double(last) * dt + tStep * 1e-9;
+                             t += tStep)
+                            ticks.emplace_back(t / dt, FrameTime::format(t, tStep));
+                    } else {
+                        const qint64 frameStep = qMax<qint64>(
+                            1, qint64(std::llround(PlotStyle::niceStep(double(count), 5))));
+                        for (qint64 frame = ((first + frameStep - 1) / frameStep) * frameStep; frame <= last;
+                             frame += frameStep)
+                            ticks.emplace_back(double(frame), QString::number(frame));
+                    }
+                    for (const auto &[frame, text] : ticks) {
+                        const double fraction = (frame - double(first) + shift) / double(count - 1);
+                        if (fraction > 1.0 + 1e-9)
+                            continue;
+                        const double x = timeStart.x() + fraction * (timeEnd.x() - timeStart.x());
                         const double w = metrics.horizontalAdvance(text);
-                        const double tx = qMax(2.0, timeStart.x() - 6.0 - w);
-                        const double ty = qBound(metrics.height(), p.y(), height() - 2.0);
-                        painter.setPen(tickColor);
-                        painter.drawText(QRectF(tx, ty - metrics.height() / 2.0, w + 1, metrics.height()),
-                                         Qt::AlignRight | Qt::AlignVCenter, text);
-                    }
-                }
-
-                // A / B 测量游标：竖线 + 底部拖拽把手（和波形控件一样）
-                if (m_window && m_window->cursorsShown()) {
-                    QColor cursorColor = PlotStyle::measureCursor();
-                    cursorColor.setAlphaF(alpha);
-                    const qint64 frames[2] = {m_window->cursorFrame(TimeWindow::CursorA),
-                                              m_window->cursorFrame(TimeWindow::CursorB)};
-                    const QString names[2] = {QStringLiteral("A"), QStringLiteral("B")};
-                    for (int i = 0; i < 2; ++i) {
-                        if (frames[i] < first || frames[i] > last)
-                            continue;
-                        const double fraction = (double(frames[i] - first) + shift) / double(count - 1);
-                        if (fraction > 1.0)
-                            continue;
-                        const double z = -1.0 + fraction * 2.0;
-                        QPointF top;
-                        QPointF bottom;
-                        if (!project({xOrigin, 1.0, z}, &top)
-                            || !project({xOrigin, -1.0, z}, &bottom))
-                            continue;
-                        QColor color = cursorColor;
-                        if (i != int(m_activeCursor))
-                            color.setAlphaF(color.alphaF() * 0.5f);
-                        painter.setPen(QPen(color, 0));
-                        painter.drawLine(top, bottom);
-
-                        const QRectF handle(bottom.x() - 9, bottom.y() - metrics.height() - 6,
-                                            18, metrics.height() + 2);
-                        painter.setPen(Qt::NoPen);
-                        painter.setBrush(color);
-                        painter.drawRoundedRect(handle, 3, 3);
-                        painter.setPen(PlotStyle::background());
-                        painter.drawText(handle, Qt::AlignCenter, names[i]);
+                        const double tx = qBound(2.0, x - w / 2.0, std::max(2.0, width() - w - 2.0));
+                        const double ty = qMin(height() - 14.0, timeStart.y() + 4.0);
+                        scenePainter.setPen(tickColor);
+                        scenePainter.drawText(QRectF(tx, ty, w + 1, 12), Qt::AlignLeft | Qt::AlignTop, text);
                     }
 
-                    // 右上角读数表：帧 / A / B / B−A，X 和 Y 两个通道各一行
-                    struct Row
-                    {
-                        QColor color;
-                        std::array<QString, 4> cells;
-                    };
-                    std::vector<Row> rows;
-                    auto header = [&](int i) {
-                        if (frames[i] < first)
-                            return QStringLiteral("◀ ") + names[i];
-                        if (frames[i] > last)
-                            return names[i] + QStringLiteral(" ▶");
-                        return names[i];
-                    };
-                    rows.push_back({QColor(),
-                                    {QString(), header(0), header(1), QStringLiteral("B − A")}});
-                    rows.push_back({QColor(),
-                                    {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
-                                     PlotValue::formatDelta(double(frames[0]), double(frames[1]))}});
-                    for (const int channel : {xChannel, yChannel}) {
-                        if (channel < 0 || channel >= m_store->count())
-                            continue;
-                        const float a = m_store->valueAt(channel, frames[0]);
-                        const float b = m_store->valueAt(channel, frames[1]);
-                        rows.push_back({m_store->channel(channel).color,
-                                        {m_store->channel(channel).name,
-                                         PlotValue::formatValue(a), PlotValue::formatValue(b),
-                                         PlotValue::formatDelta(a, b)}});
-                    }
-
-                    const double swatch = metrics.height() * 0.6;
-                    double widths[4] = {0, 0, 0, 0};
-                    for (const Row &row : rows) {
-                        for (int col = 0; col < 4; ++col) {
-                            double w = metrics.horizontalAdvance(row.cells[col]);
-                            if (col == 0 && row.color.isValid())
-                                w += swatch + 4;
-                            widths[col] = std::max(widths[col], w);
+                    const double yStep = PlotStyle::niceStep(yHigh - yLow, 5);
+                    if (yStep > 0) {
+                        for (double value = std::ceil(yLow / yStep) * yStep; value <= yHigh; value += yStep) {
+                            const double norm = (value - yLow) / (yHigh - yLow) * 2.0 - 1.0;
+                            QPointF p;
+                            if (!project({xOrigin, norm, -1.0}, &p))
+                                continue;
+                            const QString text = formatAxisValue(value);
+                            const double w = metrics.horizontalAdvance(text);
+                            const double tx = qMax(2.0, timeStart.x() - 6.0 - w);
+                            const double ty = qBound(metrics.height(), p.y(), height() - 2.0);
+                            scenePainter.setPen(tickColor);
+                            scenePainter.drawText(QRectF(tx, ty - metrics.height() / 2.0, w + 1, metrics.height()),
+                                                  Qt::AlignRight | Qt::AlignVCenter, text);
                         }
                     }
-                    constexpr double kPad = 6.0;
-                    constexpr double kGap = 14.0;
-                    const double lineHeight = metrics.height() + 2;
-                    const double tableWidth =
-                        widths[0] + widths[1] + widths[2] + widths[3] + 3 * kGap + 2 * kPad;
-                    const QRectF table(qMax(2.0, this->width() - tableWidth - 6), 44, tableWidth,
-                                       lineHeight * double(rows.size()) + 2 * kPad - 2);
-                    painter.setPen(Qt::NoPen);
-                    painter.setBrush(PlotStyle::overlayBackground());
-                    painter.drawRoundedRect(table, 4, 4);
-
-                    double y = table.top() + kPad;
-                    for (size_t r = 0; r < rows.size(); ++r) {
-                        const Row &row = rows[r];
-                        double x = table.left() + kPad;
-                        for (int col = 0; col < 4; ++col) {
-                            QRectF cell(x, y, widths[col], lineHeight);
-                            if (col == 0 && row.color.isValid()) {
-                                painter.setPen(Qt::NoPen);
-                                painter.setBrush(row.color);
-                                painter.drawRoundedRect(
-                                    QRectF(x, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
-                                cell.setLeft(x + swatch + 4);
-                            }
-                            painter.setPen(r == 0 || col == 3 ? PlotStyle::legendText()
-                                                              : PlotStyle::axisText());
-                            painter.drawText(cell,
-                                             (col == 0 ? Qt::AlignLeft : Qt::AlignRight)
-                                                 | Qt::AlignVCenter,
-                                             row.cells[col]);
-                            x += widths[col] + kGap;
-                        }
-                        y += lineHeight;
+                    if (m_yManual) {
+                        const QString text = tr("纵轴手动 · 双击恢复自动");
+                        const double tagWidth = metrics.horizontalAdvance(text) + 14;
+                        const QRectF tag(this->width() - tagWidth - 8, this->height() - 38,
+                                         tagWidth, metrics.height() + 6);
+                        scenePainter.setPen(Qt::NoPen);
+                        scenePainter.setBrush(PlotStyle::overlayBackground());
+                        scenePainter.drawRoundedRect(tag, 4, 4);
+                        scenePainter.setPen(PlotStyle::manualText());
+                        scenePainter.drawText(tag, Qt::AlignCenter, text);
                     }
+                } else {
+                    m_timeValid = false;
                 }
-
-                if (m_yManual) {
-                    const QString text = tr("纵轴手动 · 双击恢复自动");
-                    const double tagWidth = metrics.horizontalAdvance(text) + 14;
-                    const QRectF tag(this->width() - tagWidth - 8, this->height() - 38,
-                                     tagWidth, metrics.height() + 6);
-                    painter.setPen(Qt::NoPen);
-                    painter.setBrush(PlotStyle::overlayBackground());
-                    painter.drawRoundedRect(tag, 4, 4);
-                    painter.setPen(PlotStyle::manualText());
-                    painter.drawText(tag, Qt::AlignCenter, text);
-                }
+                scenePainter.setOpacity(previousOpacity);
             } else {
                 m_timeValid = false;
             }
+            scenePainter.end();
+            m_sceneKey = key;
+            m_sceneValid = true;
+        }
+
+        painter.drawImage(0, 0, m_sceneCache);
+        painter.setRenderHint(QPainter::Antialiasing);
+
+        // 动态叠加层（A/B 测量游标、读数表与十字准星）：直接画在缓存场景图之上
+        if (viewTarget == ViewTarget::Time && count > 1 && m_timeValid && m_window && m_window->cursorsShown()) {
+            const double alpha = qBound(0.0, m_orthoMix, 1.0);
+            const double previousOpacity = painter.opacity();
+            painter.setOpacity(previousOpacity * alpha);
+            QFont tickFont = painter.font();
+            tickFont.setPixelSize(9);
+            painter.setFont(tickFont);
+            const QFontMetricsF metrics(tickFont);
+            const qint64 first = range.firstFrameNumber;
+            const qint64 last = first + count - 1;
+            QColor cursorColor = PlotStyle::measureCursor();
+            cursorColor.setAlphaF(alpha);
+            const qint64 frames[2] = {m_window->cursorFrame(TimeWindow::CursorA),
+                                      m_window->cursorFrame(TimeWindow::CursorB)};
+            const QString names[2] = {QStringLiteral("A"), QStringLiteral("B")};
+            for (int i = 0; i < 2; ++i) {
+                if (frames[i] < first || frames[i] > last)
+                    continue;
+                const double fraction = (double(frames[i] - first) + shift) / double(count - 1);
+                if (fraction > 1.0)
+                    continue;
+                const double z = -1.0 + fraction * 2.0;
+                QPointF top;
+                QPointF bottom;
+                if (!project({xOrigin, 1.0, z}, &top)
+                    || !project({xOrigin, -1.0, z}, &bottom))
+                    continue;
+                QColor color = cursorColor;
+                if (i != int(m_activeCursor))
+                    color.setAlphaF(color.alphaF() * 0.5f);
+                painter.setPen(QPen(color, 0));
+                painter.drawLine(top, bottom);
+
+                const QRectF handle(bottom.x() - 9, bottom.y() - metrics.height() - 6,
+                                    18, metrics.height() + 2);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(color);
+                painter.drawRoundedRect(handle, 3, 3);
+                painter.setPen(PlotStyle::background());
+                painter.drawText(handle, Qt::AlignCenter, names[i]);
+            }
+
+            struct Row
+            {
+                QColor color;
+                std::array<QString, 4> cells;
+            };
+            std::vector<Row> rows;
+            auto header = [&](int i) {
+                if (frames[i] < first)
+                    return QStringLiteral("◀ ") + names[i];
+                if (frames[i] > last)
+                    return names[i] + QStringLiteral(" ▶");
+                return names[i];
+            };
+            rows.push_back({QColor(),
+                            {QString(), header(0), header(1), QStringLiteral("B − A")}});
+            rows.push_back({QColor(),
+                            {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
+                             PlotValue::formatDelta(double(frames[0]), double(frames[1]))}});
+            for (const int channel : {xChannel, yChannel}) {
+                if (channel < 0 || channel >= m_store->count())
+                    continue;
+                const float a = m_store->valueAt(channel, frames[0]);
+                const float b = m_store->valueAt(channel, frames[1]);
+                rows.push_back({m_store->channel(channel).color,
+                                {m_store->channel(channel).name,
+                                 PlotValue::formatValue(a), PlotValue::formatValue(b),
+                                 PlotValue::formatDelta(a, b)}});
+            }
+
+            const double swatch = metrics.height() * 0.6;
+            double widths[4] = {0, 0, 0, 0};
+            for (const Row &row : rows) {
+                for (int col = 0; col < 4; ++col) {
+                    double w = metrics.horizontalAdvance(row.cells[col]);
+                    if (col == 0 && row.color.isValid())
+                        w += swatch + 4;
+                    widths[col] = std::max(widths[col], w);
+                }
+            }
+            constexpr double kPad = 6.0;
+            constexpr double kGap = 14.0;
+            const double lineHeight = metrics.height() + 2;
+            const double tableWidth =
+                widths[0] + widths[1] + widths[2] + widths[3] + 3 * kGap + 2 * kPad;
+            const QRectF table(qMax(2.0, this->width() - tableWidth - 6), 44, tableWidth,
+                               lineHeight * double(rows.size()) + 2 * kPad - 2);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(PlotStyle::overlayBackground());
+            painter.drawRoundedRect(table, 4, 4);
+
+            double y = table.top() + kPad;
+            for (size_t r = 0; r < rows.size(); ++r) {
+                const Row &row = rows[r];
+                double x = table.left() + kPad;
+                for (int col = 0; col < 4; ++col) {
+                    QRectF cell(x, y, widths[col], lineHeight);
+                    if (col == 0 && row.color.isValid()) {
+                        painter.setPen(Qt::NoPen);
+                        painter.setBrush(row.color);
+                        painter.drawRoundedRect(
+                            QRectF(x, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
+                        cell.setLeft(x + swatch + 4);
+                    }
+                    painter.setPen(r == 0 || col == 3 ? PlotStyle::legendText()
+                                                      : PlotStyle::axisText());
+                    painter.drawText(cell,
+                                     (col == 0 ? Qt::AlignLeft : Qt::AlignRight)
+                                         | Qt::AlignVCenter,
+                                     row.cells[col]);
+                    x += widths[col] + kGap;
+                }
+                y += lineHeight;
+            }
             painter.setOpacity(previousOpacity);
-        } else {
-            m_timeValid = false;
         }
 
         drawHintText(painter);
@@ -776,7 +965,6 @@ protected:
                 const double fraction = double(frame - range.firstFrameNumber)
                                         / double(qMax<qint64>(1, count - 1));
                 const double x = m_timeStart.x() + fraction * (m_timeEnd.x() - m_timeStart.x());
-                // 十字横线跟随鼠标整个控件范围；Y 读数用夹到绘图区内的值
                 const double mouseY = m_hoverPos.y();
                 const double valueY = qBound(top, mouseY, bottom);
 
@@ -1396,6 +1584,67 @@ private:
     double m_timeDragYLow = 0.0;
     double m_timeDragYHigh = 1.0;
     double m_timeDragLastX = 0.0;
+
+    struct SceneKey
+    {
+        QSize size;
+        qreal dpr = 1.0;
+        int xChannel = 0;
+        int yChannel = 0;
+        QString xName;
+        QString yName;
+        QRgb xColor = 0;
+        QRgb yColor = 0;
+        QRgb bgColor = 0;
+        QRgb gridColor = 0;
+        QRgb axisColor = 0;
+        QRgb trailColor = 0;
+        qint64 totalFrames = 0;
+        quint64 rewriteRevision = 0;
+        qsizetype rangeFirst = 0;
+        qsizetype rangeCount = 0;
+        qint64 rangeFirstFrame = 0;
+        double fraction = 0.0;
+        quint64 xRev = 0;
+        quint64 yRev = 0;
+        int viewTarget = 0;
+        double yaw = 0.0;
+        double pitch = 0.0;
+        double distance = 0.0;
+        double orthoMix = 0.0;
+        double orthoZoom = 1.0;
+        double perspZoom = 1.0;
+        bool yManual = false;
+        double yManualLow = 0.0;
+        double yManualHigh = 0.0;
+        QString newestText;
+        bool hasInterval = false;
+        double dt = 0.0;
+
+        bool operator==(const SceneKey &o) const
+        {
+            return size == o.size && dpr == o.dpr && xChannel == o.xChannel && yChannel == o.yChannel
+                   && xName == o.xName && yName == o.yName && xColor == o.xColor && yColor == o.yColor
+                   && bgColor == o.bgColor && gridColor == o.gridColor && axisColor == o.axisColor
+                   && trailColor == o.trailColor && totalFrames == o.totalFrames
+                   && rewriteRevision == o.rewriteRevision && rangeFirst == o.rangeFirst
+                   && rangeCount == o.rangeCount && rangeFirstFrame == o.rangeFirstFrame
+                   && fraction == o.fraction && xRev == o.xRev && yRev == o.yRev
+                   && viewTarget == o.viewTarget && yaw == o.yaw && pitch == o.pitch
+                   && distance == o.distance && orthoMix == o.orthoMix && orthoZoom == o.orthoZoom
+                   && perspZoom == o.perspZoom && yManual == o.yManual
+                   && yManualLow == o.yManualLow && yManualHigh == o.yManualHigh
+                   && newestText == o.newestText && hasInterval == o.hasInterval && dt == o.dt;
+        }
+    };
+
+    std::vector<Model3D::Vec3> m_points;
+    std::vector<QPointF> m_screenPoints;
+    std::vector<unsigned char> m_visible;
+    QImage m_sceneCache;
+    SceneKey m_sceneKey;
+    bool m_sceneValid = false;
+    double m_cachedXOrigin = 0.0;
 };
 
 TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWindow *window,

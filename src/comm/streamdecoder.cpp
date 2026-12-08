@@ -5,6 +5,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include "data/framelog.h"
@@ -182,7 +183,41 @@ void StreamDecoder::feed(QByteArrayView bytes)
 
 void StreamDecoder::process(bool settled)
 {
-    const QList<ProtocolParser *> parsers = activeParsers();
+    ProtocolParser *parsers[4]{};
+    int parserCount = 0;
+    bool hasImage = false;
+    switch (m_mode) {
+    case Mode::JustFloatOnly:
+        parsers[0] = &m_descriptor;
+        parsers[1] = &m_justFloat;
+        parserCount = 2;
+        break;
+    case Mode::TextOnly:
+        parsers[0] = &m_textLine;
+        parserCount = 1;
+        break;
+    case Mode::Custom:
+        if (m_custom) {
+            parsers[0] = &m_descriptor;
+            parsers[1] = m_custom.get();
+            parserCount = 2;
+        } else {
+            parsers[0] = &m_image;
+            parsers[1] = &m_justFloat;
+            parsers[2] = &m_textLine;
+            parserCount = 3;
+            hasImage = true;
+        }
+        break;
+    case Mode::Auto:
+        parsers[0] = &m_image;
+        parsers[1] = &m_justFloat;
+        parsers[2] = &m_textLine;
+        parserCount = 3;
+        hasImage = true;
+        break;
+    }
+
     QList<QList<float>> frames;
     QByteArray terminal;  // 这一批要交给终端的
     qsizetype pos = 0;  // 已经处理到缓冲区的哪里
@@ -205,11 +240,65 @@ void StreamDecoder::process(bool settled)
     };
 
     while (pos < m_buffer.size()) {
+        // 高频 JustFloat 锁定通道数且不记日志时：整批直接拷进连续 float 缓冲区发出，免去每帧 QList 分配和逐个解析器探测
+        if (m_preferFlat && !logging && (m_mode == Mode::Auto || m_mode == Mode::JustFloatOnly)) {
+            const int locked = m_justFloat.lockedChannels();
+            const qsizetype payloadBytes = qsizetype(locked) * 4;
+            const qsizetype frameBytes = payloadBytes + 4;
+            if (locked > 0 && m_buffer.size() - pos >= frameBytes) {
+                static constexpr char kTail[4] = {'\x00', '\x00', '\x80', '\x7f'};
+                const char *const base = m_buffer.constData();
+                const qsizetype batchStart = pos;
+                const auto &descPrefixes = m_textLine.bytePrefixes();
+                const bool checkDesc = (m_mode == Mode::JustFloatOnly);
+                int batchCount = 0;
+                constexpr int kMaxFlatBatch = 65536;
+                while (batchCount < kMaxFlatBatch && pos + frameBytes <= m_buffer.size()) {
+                    const char *p = base + pos;
+                    if (hasImage && p[0] == 'V' && p[1] == 'X' && p[2] == 'I' && p[3] == 'M')
+                        break;
+                    if (checkDesc) {
+                        bool maybeDesc = false;
+                        for (const auto &bp : descPrefixes) {
+                            if (!bp.bytes.isEmpty() && p[0] == bp.bytes.at(0)) {
+                                maybeDesc = true;
+                                break;
+                            }
+                        }
+                        if (maybeDesc)
+                            break;
+                    }
+                    if (std::memcmp(p + payloadBytes, kTail, 4) != 0)
+                        break;
+                    pos += frameBytes;
+                    ++batchCount;
+                }
+                if (batchCount > 0) {
+                    if (!frames.isEmpty()) {
+                        emit framesDecoded(frames);
+                        frames.clear();
+                    }
+                    m_flatValues.resize(size_t(batchCount) * size_t(locked));
+                    float *dst = m_flatValues.data();
+                    const char *src = base + batchStart;
+                    for (int f = 0; f < batchCount; ++f) {
+                        std::memcpy(dst, src, size_t(payloadBytes));
+                        dst += locked;
+                        src += frameBytes;
+                    }
+                    m_stats.frames += batchCount;
+                    m_justFloat.noteLockedFrames(batchCount);
+                    emit flatFramesDecoded(m_flatValues.data(), batchCount, locked);
+                    continue;
+                }
+            }
+        }
+
         const QByteArrayView rest(m_buffer.constData() + pos, m_buffer.size() - pos);
 
         // 图像帧头核对过了、还没收全：等它收完，不让别的格式插进来(图像数据里可能碰巧有 JustFloat 的帧尾)。
         // 数据已经停了还没收全，就是传断了：往下走，当成认不出的字节跳过
-        if (parsers.contains(&m_image) && !settled) {
+        if (hasImage && !settled && rest[0] == 'V') {
             const qsizetype imageLength = ImageFrameParser::frameLength(rest);
             if (imageLength < 0 || (imageLength > 0 && rest.size() < imageLength))
                 break;
@@ -220,7 +309,8 @@ void StreamDecoder::process(bool settled)
         bool needMore = false;
         bool textNeedsMore = false;  // 文字行在等换行(这种停了也要接着等，由 flushIdleText 决定什么时候交)
         qsizetype pendingLimit = 0;
-        for (ProtocolParser *parser : parsers) {
+        for (int i = 0; i < parserCount; ++i) {
+            ProtocolParser *parser = parsers[i];
             const Match match = parser->probe(rest);
             if (match.status == Match::Strong) {
                 chosen = parser;
@@ -385,8 +475,8 @@ void StreamDecoder::process(bool settled)
         // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断。所有解析器都说前面几个字节肯定不是开头的话，
         // 一次跳过这么多(见 ProtocolParser::skippableBytes)。终端照样要它们(比如颜色控制序列开头的 ESC，文字行不认它)
         qsizetype skip = rest.size();
-        for (ProtocolParser *parser : parsers)
-            skip = qMin(skip, parser->skippableBytes(rest));
+        for (int i = 0; i < parserCount; ++i)
+            skip = qMin(skip, parsers[i]->skippableBytes(rest));
         skip = qMax<qsizetype>(1, skip);
         passThrough(pos, pos + skip, terminal);
         if (logging && unknownFrom < 0)

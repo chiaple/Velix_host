@@ -6,6 +6,7 @@
 #include <QObject>
 
 #include <memory>
+#include <vector>
 
 #include "comm/imageframeparser.h"
 #include "comm/justfloatparser.h"
@@ -86,6 +87,7 @@ public:
     // 还没认出来的半截数据：全是终端里常见的字节(文字、ESC、回车换行……)就先交出去；
     // 有 0x00 这类就当成波形帧的一部分先留着，等认出来再说
     void setTerminalPassthrough(bool on);
+    void setPreferFlatFrames(bool on) { m_preferFlat = on; }
 
     // 「协议帧」控件看的：每条消息的原始字节和解析结果记进去(log 没人看时不记)
     void setFrameLog(FrameLog *log) { m_log = log; }
@@ -96,6 +98,7 @@ public:
 signals:
     // 一次 feed 里解析出的所有数据帧一起发出，2 Mbps 下每秒上万帧，逐帧发信号太浪费
     void framesDecoded(const QList<QList<float>> &frames);
+    void flatFramesDecoded(const float *data, int frameCount, int channels);
     void textReceived(const QString &line);
     // 命令行显示用：lineEnded 为 false 表示这一行还没完(停了 idleFlushMs 先显示出来的)，后面的字接着显示在同一行
     void textDisplayed(const QString &text, bool lineEnded);
@@ -132,6 +135,8 @@ private:
     int m_idleFlushMs = kIdleFlushMs;
     bool m_lineOpen = false;  // 命令行上有一行还没完(先显示了半截)
     bool m_passthrough = false;
+    bool m_preferFlat = false;
+    std::vector<float> m_flatValues;
     // m_buffer 开头有多少字节已经交给终端了(半截数据先交了，后来认出是文字时不再交第二遍)
     qsizetype m_passed = 0;
     FrameLog *m_log = nullptr;

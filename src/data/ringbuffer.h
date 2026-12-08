@@ -82,13 +82,83 @@ public:
 
     void push(const T &value)
     {
-        if (m_data.empty())
+        const qsizetype cap = capacity();
+        if (cap <= 0)
             return;
         m_data[size_t(m_head)] = value;
         m_chunks[size_t(m_head / kChunkSize)] = ++m_revision;
-        m_head = (m_head + 1) % capacity();
-        if (m_size < capacity())
+        if (++m_head == cap)
+            m_head = 0;
+        if (m_size < cap)
             ++m_size;
+    }
+
+    void pushStrided(const T *src, qsizetype count, qsizetype stride)
+    {
+        const qsizetype cap = capacity();
+        if (cap <= 0 || count <= 0 || !src)
+            return;
+        const qsizetype total = count;
+        if (count > cap) {
+            const qsizetype skip = count - cap;
+            src += skip * stride;
+            m_head = (m_head + skip) % cap;
+            count = cap;
+        }
+        const quint64 rev = ++m_revision;
+        qsizetype remaining = count;
+        while (remaining > 0) {
+            const qsizetype run = qMin(remaining, cap - m_head);
+            T *dst = m_data.data() + m_head;
+            if (stride == 1) {
+                for (qsizetype i = 0; i < run; ++i)
+                    dst[i] = src[i];
+                src += run;
+            } else {
+                for (qsizetype i = 0; i < run; ++i) {
+                    dst[i] = *src;
+                    src += stride;
+                }
+            }
+            const qsizetype firstChunk = m_head / kChunkSize;
+            const qsizetype lastChunk = (m_head + run - 1) / kChunkSize;
+            for (qsizetype c = firstChunk; c <= lastChunk; ++c)
+                m_chunks[size_t(c)] = rev;
+            m_head += run;
+            if (m_head == cap)
+                m_head = 0;
+            remaining -= run;
+        }
+        m_size = qMin(cap, m_size + total);
+    }
+
+    void pushConstant(const T &value, qsizetype count)
+    {
+        const qsizetype cap = capacity();
+        if (cap <= 0 || count <= 0)
+            return;
+        const qsizetype total = count;
+        if (count > cap) {
+            m_head = (m_head + (count - cap)) % cap;
+            count = cap;
+        }
+        const quint64 rev = ++m_revision;
+        qsizetype remaining = count;
+        while (remaining > 0) {
+            const qsizetype run = qMin(remaining, cap - m_head);
+            T *dst = m_data.data() + m_head;
+            for (qsizetype i = 0; i < run; ++i)
+                dst[i] = value;
+            const qsizetype firstChunk = m_head / kChunkSize;
+            const qsizetype lastChunk = (m_head + run - 1) / kChunkSize;
+            for (qsizetype c = firstChunk; c <= lastChunk; ++c)
+                m_chunks[size_t(c)] = rev;
+            m_head += run;
+            if (m_head == cap)
+                m_head = 0;
+            remaining -= run;
+        }
+        m_size = qMin(cap, m_size + total);
     }
 
     void clear()

@@ -92,7 +92,7 @@ protected:
         const QString xUnit = xChannelInfo ? xChannelInfo->unit : QString();
         const QString yUnit = yChannelInfo ? yChannelInfo->unit : QString();
 
-        std::vector<QPointF> points;
+        m_points.clear();
         double xMin = std::numeric_limits<double>::max();
         double xMax = std::numeric_limits<double>::lowest();
         double yMin = std::numeric_limits<double>::max();
@@ -105,24 +105,24 @@ protected:
             const qsizetype count = std::min({xEnd, yEnd, qsizetype(sampleCount)});
             const qsizetype xStart = xEnd - count;
             const qsizetype yStart = yEnd - count;
-            points.reserve(size_t(count));
+            m_points.reserve(size_t(count));
             for (qsizetype i = 0; i < count; ++i) {
                 const float x = xChannelInfo->samples.at(xStart + i);
                 const float y = yChannelInfo->samples.at(yStart + i);
                 if (std::isfinite(x) && std::isfinite(y)) {
-                    points.emplace_back(x, y);
+                    m_points.emplace_back(x, y);
                     xMin = std::min(xMin, double(x));
                     xMax = std::max(xMax, double(x));
                     yMin = std::min(yMin, double(y));
                     yMax = std::max(yMax, double(y));
                 } else {
-                    points.emplace_back(std::numeric_limits<double>::quiet_NaN(),
-                                        std::numeric_limits<double>::quiet_NaN());
+                    m_points.emplace_back(std::numeric_limits<double>::quiet_NaN(),
+                                          std::numeric_limits<double>::quiet_NaN());
                 }
             }
         }
 
-        if (points.empty() || xMin > xMax || yMin > yMax) {
+        if (m_points.empty() || xMin > xMax || yMin > yMax) {
             drawHint(painter, tr("没有数据 · 右键设置通道"));
             return;
         }
@@ -170,12 +170,12 @@ protected:
         font.setPixelSize(qBound(8, int(height() * 0.035), 11));
         painter.setFont(font);
 
-        auto mapX = [&](double value) {
-            return plot.left() + (value - m_lowX) / (m_highX - m_lowX) * plot.width();
-        };
-        auto mapY = [&](double value) {
-            return plot.bottom() - (value - m_lowY) / (m_highY - m_lowY) * plot.height();
-        };
+        const double xInvSpan = plot.width() / (m_highX - m_lowX);
+        const double xOffset = plot.left() - m_lowX * xInvSpan;
+        const double yInvSpan = plot.height() / (m_highY - m_lowY);
+        const double yOffset = plot.bottom() + m_lowY * yInvSpan;
+        auto mapX = [&](double value) { return value * xInvSpan + xOffset; };
+        auto mapY = [&](double value) { return yOffset - value * yInvSpan; };
 
         const double stepX = PlotStyle::niceStep(m_highX - m_lowX, 5);
         const double stepY = PlotStyle::niceStep(m_highY - m_lowY, 5);
@@ -214,18 +214,37 @@ protected:
         if (m_lowY < 0 && m_highY > 0)
             painter.drawLine(QPointF(plot.left(), mapY(0)), QPointF(plot.right(), mapY(0)));
 
-        // 轨迹余辉：按新旧分成几层，旧的点透明度低
+        // 轨迹余辉：按像素间距合并并保持同桶内折线连续
         std::array<QPainterPath, kTrailBuckets> paths;
-        for (size_t i = 1; i < points.size(); ++i) {
-            const QPointF &previous = points[i - 1];
-            const QPointF &current = points[i];
-            if (!std::isfinite(previous.x()) || !std::isfinite(current.x()))
+        const size_t total = m_points.size();
+        const int totalInt = qMax(1, int(total));
+        QPointF lastScreen;
+        bool lastValid = false;
+        int prevBucket = -1;
+        for (size_t i = 0; i < total; ++i) {
+            const QPointF &pt = m_points[i];
+            if (!std::isfinite(pt.x()) || !std::isfinite(pt.y())) {
+                lastValid = false;
+                prevBucket = -1;
                 continue;
-            const int age = int(points.size() - 1 - i);
-            const int bucket = std::min(kTrailBuckets - 1,
-                                        age * kTrailBuckets / qMax(1, int(points.size())));
-            paths[bucket].moveTo(mapX(previous.x()), mapY(previous.y()));
-            paths[bucket].lineTo(mapX(current.x()), mapY(current.y()));
+            }
+            const QPointF curScreen(mapX(pt.x()), mapY(pt.y()));
+            if (!lastValid) {
+                lastScreen = curScreen;
+                lastValid = true;
+                prevBucket = -1;
+                continue;
+            }
+            if (std::abs(curScreen.x() - lastScreen.x()) + std::abs(curScreen.y() - lastScreen.y()) < 0.5)
+                continue;
+            const int age = int(total - 1 - i);
+            const int bucket = std::min(kTrailBuckets - 1, age * kTrailBuckets / totalInt);
+            if (prevBucket != bucket) {
+                paths[bucket].moveTo(lastScreen);
+                prevBucket = bucket;
+            }
+            paths[bucket].lineTo(curScreen);
+            lastScreen = curScreen;
         }
 
         QColor trail = PlotStyle::manualText();
@@ -239,10 +258,10 @@ protected:
         }
 
         // 最新的点：加个小光点
-        for (qsizetype i = qsizetype(points.size()) - 1; i >= 0; --i) {
-            if (!std::isfinite(points[size_t(i)].x()))
+        for (qsizetype i = qsizetype(total) - 1; i >= 0; --i) {
+            if (!std::isfinite(m_points[size_t(i)].x()))
                 continue;
-            const QPointF latest(mapX(points[size_t(i)].x()), mapY(points[size_t(i)].y()));
+            const QPointF latest(mapX(m_points[size_t(i)].x()), mapY(m_points[size_t(i)].y()));
             QColor glow = PlotStyle::manualText();
             glow.setAlpha(60);
             painter.setPen(Qt::NoPen);
@@ -482,6 +501,7 @@ private:
     bool m_panning = false;
     bool m_animating = false;
     QPointF m_lastMouse;
+    std::vector<QPointF> m_points;
 };
 
 XYTile::XYTile(const QString &title, ChannelStore *store, QWidget *parent)

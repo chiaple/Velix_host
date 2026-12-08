@@ -22,6 +22,17 @@ public:
     void reset() override;
 
     int lockedChannels() const { return m_locked; }
+    void noteLockedFrames(int count)
+    {
+        if (m_locked <= 0 || count <= 0)
+            return;
+        if (m_candidate == m_locked)
+            m_repeats = qMin(m_repeats + count, 3);
+        else {
+            m_candidate = m_locked;
+            m_repeats = qMin(count, 3);
+        }
+    }
 
 private:
     int m_locked = 0;     // 锁定的通道数，0 = 还没锁定

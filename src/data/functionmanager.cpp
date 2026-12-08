@@ -704,6 +704,33 @@ void FunctionManager::markReady(qint64 firstFrame, int count)
     emit framesReady(firstFrame, count);
 }
 
+void FunctionManager::processFlatFrames(const float *data, int frameCount, int channels)
+{
+    if (!data || frameCount <= 0 || channels <= 0)
+        return;
+    if (m_functions.empty() && m_inFlight == 0) {
+        if (m_relocating) {
+            m_relocating = false;
+            emit definitionsReplaced();
+        }
+        m_lastActualTime = currentTime();
+        resetIdle();
+        const qint64 firstFrame = m_store->totalFrames() - frameCount;
+        markReady(firstFrame, frameCount);
+        return;
+    }
+    QList<QList<float>> frames;
+    frames.reserve(frameCount);
+    for (int f = 0; f < frameCount; ++f) {
+        QList<float> row(channels);
+        const float *src = data + f * channels;
+        for (int c = 0; c < channels; ++c)
+            row[c] = src[c];
+        frames.append(std::move(row));
+    }
+    processFramesAt(frames, currentTime());
+}
+
 void FunctionManager::refreshVariables()
 {
     if (m_variableSource)

@@ -31,15 +31,14 @@ public:
     ParticleView(ChannelStore *store, QWidget *parent)
         : QWidget(parent)
         , m_store(store)
-        , m_random(20261111u)
     {
         setAttribute(Qt::WA_OpaquePaintEvent);  // 整块自己画，Qt 不用先擦底
-        auto *timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this] {
+        m_timer = new QTimer(this);
+        m_timer->setInterval(16);
+        connect(m_timer, &QTimer::timeout, this, [this] {
             if (isVisible())
                 step();
         });
-        timer->start(16);
         m_clock.start();
     }
 
@@ -50,10 +49,25 @@ public:
     int turbulence = 35; // 湍流 0 ~ 100 %
 
 protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QWidget::showEvent(event);
+        if (m_timer && !m_timer->isActive())
+            m_timer->start();
+    }
+    void hideEvent(QHideEvent *event) override
+    {
+        if (m_timer)
+            m_timer->stop();
+        QWidget::hideEvent(event);
+    }
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override { m_image = QImage(); }
 
 private:
+    static constexpr int kLevels = 4;
+    static constexpr int kLutSize = 1024;
+
     struct Particle
     {
         float x, y;
@@ -64,11 +78,37 @@ private:
 
     void step();
     void respawn(Particle &p, bool anywhere, double dirX, double dirY);
-    double uniform() { return std::uniform_real_distribution<double>(0.0, 1.0)(m_random); }
+    double uniform()
+    {
+        quint32 x = m_rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        m_rng = x;
+        return double(x) * (1.0 / 4294967296.0);
+    }
+    static double fastSin(double rad)
+    {
+        static const double *const lut = [] {
+            static double table[kLutSize + 1];
+            for (int i = 0; i <= kLutSize; ++i)
+                table[i] = std::sin(2.0 * kPi * double(i) / double(kLutSize));
+            return table;
+        }();
+        double turn = rad * (1.0 / (2.0 * kPi));
+        turn -= std::floor(turn);
+        const double scaled = turn * double(kLutSize);
+        const int idx = int(scaled) & (kLutSize - 1);
+        const double frac = scaled - int(scaled);
+        return lut[idx] + (lut[idx + 1] - lut[idx]) * frac;
+    }
+    static double fastCos(double rad) { return fastSin(rad + kPi * 0.5); }
 
     ChannelStore *m_store;
-    std::mt19937 m_random;
+    QTimer *m_timer = nullptr;
+    quint32 m_rng = 20261111u;
     std::vector<Particle> m_particles;
+    std::vector<QLineF> m_groups[2][kLevels];
     QImage m_image;  // 轨迹画在这上面，每帧盖一层半透明底色，旧的轨迹慢慢褪掉，就成了拖尾
     QElapsedTimer m_clock;
     double m_scale = 0.0;  // 自动量程：最近见过的最大矢量长度(慢慢回落)
@@ -147,30 +187,37 @@ void ParticleView::step()
     const double unit = std::max(width(), height()) / 700.0;  // 控件越大走得越快，看起来一样
     const double speed = (m_hasData ? 0.6 + m_magnitude * 7.0 : 0.35) * unit;
     const double swirl = turbulence / 100.0 * (kPi * 0.55);
+    const double baseHeading = std::atan2(dirY, dirX) + (m_hasData ? 0.0 : t * 0.1);
+    const double t06 = t * 0.6;
+    const double t045 = t * 0.45;
+    const double t03 = t * 0.3;
+    const double swirlOver3 = swirl / 3.0;
     painter.setRenderHint(QPainter::Antialiasing, false);
-    // 每根线换一次画笔太慢：按亮度分 4 档、普通 / 强调色两种，同一组攒起来一次画完
-    constexpr int kLevels = 4;
-    std::vector<QLineF> groups[2][kLevels];
+    for (int k = 0; k < 2; ++k) {
+        for (int l = 0; l < kLevels; ++l)
+            m_groups[k][l].clear();
+    }
+    const double w = width(), h = height();
     for (Particle &p : m_particles) {
-        // 湍流：几层慢慢变的正弦叠在一起当成「噪声」，让流线弯一弯
-        const double n = (std::sin(p.x * 0.011 + t * 0.6) + std::sin(p.y * 0.017 - t * 0.45)
-                          + std::sin((p.x + p.y) * 0.006 + t * 0.3)) / 3.0;
-        const double heading = std::atan2(dirY, dirX) + n * swirl + (m_hasData ? 0.0 : t * 0.1);
+        // 湍流：正弦查找表叠三层波形噪声
+        const double nSum = fastSin(p.x * 0.011 + t06) + fastSin(p.y * 0.017 - t045)
+                            + fastSin((p.x + p.y) * 0.006 + t03);
+        const double heading = baseHeading + nSum * swirlOver3;
         const double v = speed * (0.55 + 0.9 * p.bright);
-        const float nx = float(p.x + std::cos(heading) * v);
-        const float ny = float(p.y + std::sin(heading) * v);
+        const float nx = float(p.x + fastCos(heading) * v);
+        const float ny = float(p.y + fastSin(heading) * v);
         const int level = std::min(kLevels - 1, int(p.bright * kLevels));
-        groups[p.spark ? 1 : 0][level].emplace_back(p.x, p.y, nx, ny);
+        m_groups[p.spark ? 1 : 0][level].emplace_back(p.x, p.y, nx, ny);
         p.x = nx;
         p.y = ny;
         p.life -= 1.0f;
-        if (p.life <= 0 || p.x < -4 || p.y < -4 || p.x > width() + 4 || p.y > height() + 4)
+        if (p.life <= 0 || p.x < -4 || p.y < -4 || p.x > w + 4 || p.y > h + 4)
             respawn(p, p.life <= 0, dirX, dirY);
     }
     const double energy = m_hasData ? 0.35 + 0.65 * m_magnitude : 0.25;
     for (int kind = 0; kind < 2; ++kind) {
         for (int level = 0; level < kLevels; ++level) {
-            const std::vector<QLineF> &lines = groups[kind][level];
+            const std::vector<QLineF> &lines = m_groups[kind][level];
             if (lines.empty())
                 continue;
             QColor c = kind ? pal.accent : pal.text;

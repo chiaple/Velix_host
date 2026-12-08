@@ -12,6 +12,11 @@ class ChannelStore;
 class FrameRateMeter;
 class QTimer;
 class TimeWindow;
+#include <QImage>
+
+#include <array>
+#include <limits>
+
 template <typename Result> class LatestComputation;
 
 // 瀑布图的绘图区：一行是一次频谱(横轴频率)，最新的在最上面、往下流，颜色表示强度(dB)。
@@ -26,6 +31,7 @@ public:
         std::vector<float> decibels;  // 每个频点多少 dB
         double binHz = 0.0;
         qint64 msecs = 0;             // 什么时候算的(从开始数的毫秒)
+        float maxDb = std::numeric_limits<float>::quiet_NaN();
     };
 
     explicit WaterfallView(QWidget *parent = nullptr);
@@ -33,7 +39,14 @@ public:
     void addRow(Row row);
     void clear();
     const std::deque<Row> &rows() const { return m_rows; }
-    void setRange(double decibels) { m_rangeDb = decibels; update(); }
+    void setRange(double decibels)
+    {
+        if (m_rangeDb == decibels)
+            return;
+        m_rangeDb = decibels;
+        m_pendingShifts = -1;
+        update();
+    }
     void setInfo(const QString &info) { m_info = info; update(); }
     void setHint(const QString &hint) { m_hint = hint; update(); }
     static constexpr int kMaxRows = 1200;  // 每秒 20 行，留一分钟
@@ -53,6 +66,13 @@ private:
     QString m_info;
     QString m_hint;
     QPointF m_hover{-1, -1};
+    QImage m_image;
+    int m_pendingShifts = -1;
+    float m_cachedTop = 0.0f;
+    double m_cachedRangeDb = 0.0;
+    bool m_lutValid = false;
+    std::array<QRgb, 5> m_lutStops{};
+    std::array<QRgb, 256> m_lut{};
 };
 
 // 瀑布图控件：选一个通道，每 50 ms 拿最近 N 个点做一次 FFT，画成一行

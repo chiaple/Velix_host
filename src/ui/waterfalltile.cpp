@@ -45,15 +45,25 @@ WaterfallView::WaterfallView(QWidget *parent)
 
 void WaterfallView::addRow(Row row)
 {
+    if (std::isnan(row.maxDb)) {
+        float m = -std::numeric_limits<float>::infinity();
+        for (float db : row.decibels)
+            m = std::max(m, db);
+        row.maxDb = m;
+    }
     m_rows.push_front(std::move(row));
     while (m_rows.size() > size_t(kMaxRows))
         m_rows.pop_back();
+    if (m_pendingShifts >= 0)
+        ++m_pendingShifts;
     update();
 }
 
 void WaterfallView::clear()
 {
     m_rows.clear();
+    m_image = QImage();
+    m_pendingShifts = -1;
     update();
 }
 
@@ -93,32 +103,70 @@ void WaterfallView::paintEvent(QPaintEvent *)
     // 颜色范围：看得见的这些行里最强的那个点是最亮的颜色，往下 m_rangeDb 是最暗的
     const int visible = std::min<int>(int(m_rows.size()), int(plot.height()) / kRowPixels + 1);
     float top = -std::numeric_limits<float>::infinity();
-    for (int r = 0; r < visible; ++r) {
-        for (float db : m_rows[size_t(r)].decibels)
-            top = std::max(top, db);
-    }
+    for (int r = 0; r < visible; ++r)
+        top = std::max(top, m_rows[size_t(r)].maxDb);
     const double bottom = double(top) - m_rangeDb;
+    const double invRange = m_rangeDb > 0.0 ? 255.0 / m_rangeDb : 0.0;
 
-    // 先在一张跟频点一样宽的图上一行一行填色，再整张拉伸到绘图区：每行几百个点，比一个个画矩形快得多。
-    // 采样率、点数改了时老的行频点数不一样：按最新一行的宽度取，多的不画、少的空着
+    // 仅在主题渐变色变化时重算 256 级颜色表
+    static const QString stopKeys[5] = {QStringLiteral("waterfall0"), QStringLiteral("waterfall1"),
+                                        QStringLiteral("waterfall2"), QStringLiteral("waterfall3"),
+                                        QStringLiteral("waterfall4")};
+    std::array<QRgb, 5> stops{};
+    for (int i = 0; i < 5; ++i)
+        stops[size_t(i)] = Theme::color(stopKeys[i]).rgb();
+    const bool lutChanged = !m_lutValid || stops != m_lutStops;
+    if (lutChanged) {
+        m_lutStops = stops;
+        m_lutValid = true;
+        for (int i = 0; i < 256; ++i)
+            m_lut[size_t(i)] = colorOf(i / 255.0).rgb();
+    }
+
     const Row &newest = m_rows.front();
     const int bins = int(newest.decibels.size());
-    QImage image(bins, visible, QImage::Format_RGB32);
-    image.fill(background());
-    // 先把 256 级颜色算好，填图时查表
-    QRgb lut[256];
-    for (int i = 0; i < 256; ++i)
-        lut[i] = colorOf(i / 255.0).rgb();
-    for (int r = 0; r < visible; ++r) {
+    const QRgb bgRgb = background().rgb();
+    auto fillRow = [&](int r) {
         const Row &row = m_rows[size_t(r)];
-        auto *line = reinterpret_cast<QRgb *>(image.scanLine(r));
+        auto *line = reinterpret_cast<QRgb *>(m_image.scanLine(r));
         const int count = std::min<int>(bins, int(row.decibels.size()));
         for (int k = 0; k < count; ++k) {
-            const double ratio = (double(row.decibels[size_t(k)]) - bottom) / m_rangeDb;
-            line[k] = lut[std::clamp(int(ratio * 255.0), 0, 255)];
+            const double scaled = (double(row.decibels[size_t(k)]) - bottom) * invRange;
+            line[k] = m_lut[size_t(std::clamp(int(scaled), 0, 255))];
         }
+        if (count < bins)
+            std::fill_n(line + count, bins - count, bgRgb);
+    };
+
+    const bool cacheCompatible = !lutChanged && bins > 0 && !m_image.isNull()
+                                 && m_image.width() == bins && m_image.height() == visible
+                                 && top == m_cachedTop && m_rangeDb == m_cachedRangeDb;
+    if (cacheCompatible && m_pendingShifts == 0) {
+        // 悬停或十字线重绘：直接复用缓存图像
+    } else if (cacheCompatible && m_pendingShifts > 0 && m_pendingShifts < visible) {
+        for (int r = visible - 1; r >= m_pendingShifts; --r) {
+            const auto *src = reinterpret_cast<const QRgb *>(m_image.constScanLine(r - m_pendingShifts));
+            auto *dst = reinterpret_cast<QRgb *>(m_image.scanLine(r));
+            std::copy_n(src, bins, dst);
+        }
+        for (int r = 0; r < m_pendingShifts; ++r)
+            fillRow(r);
+    } else if (bins > 0) {
+        if (m_image.isNull() || m_image.width() != bins || m_image.height() != visible
+            || m_image.format() != QImage::Format_RGB32) {
+            m_image = QImage(bins, visible, QImage::Format_RGB32);
+        }
+        for (int r = 0; r < visible; ++r)
+            fillRow(r);
+    } else {
+        m_image = QImage();
     }
-    painter.drawImage(QRectF(plot.left(), plot.top(), plot.width(), double(visible * kRowPixels)), image);
+    m_pendingShifts = 0;
+    m_cachedTop = top;
+    m_cachedRangeDb = m_rangeDb;
+
+    if (!m_image.isNull())
+        painter.drawImage(QRectF(plot.left(), plot.top(), plot.width(), double(visible * kRowPixels)), m_image);
 
     // 横轴：频率
     const double maxHz = newest.binHz * double(std::max(1, bins - 1));
@@ -298,8 +346,13 @@ bool WaterfallTile::captureRow()
         result.row.binHz = spectrum.binHz;
         result.row.msecs = msecs;
         result.row.decibels.reserve(spectrum.amplitude.size());
-        for (float a : spectrum.amplitude)
-            result.row.decibels.push_back(a > 0.0f ? float(20.0 * std::log10(double(a))) : float(kFloorDb));
+        float maxDb = -std::numeric_limits<float>::infinity();
+        for (float a : spectrum.amplitude) {
+            const float db = a > 0.0f ? float(20.0 * std::log10(double(a))) : float(kFloorDb);
+            maxDb = std::max(maxDb, db);
+            result.row.decibels.push_back(db);
+        }
+        result.row.maxDb = maxDb;
         return result;
     });
     return true;

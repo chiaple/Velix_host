@@ -4,6 +4,8 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QHash>
+#include <QImage>
 #include <QJsonArray>
 #include <QListWidget>
 #include <QPainter>
@@ -13,7 +15,9 @@
 #include <QToolTip>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
 
 #include "analysis/binning.h"
 #include "data/channelstore.h"
@@ -58,6 +62,7 @@ public:
         });
         connect(m_store, &ChannelStore::channelsChanged, this, [this] {
             m_lastFrames = -1;
+            m_binCache.clear();
             if (isVisible())
                 update();
         });
@@ -89,11 +94,37 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
 
 private:
+    struct BinCacheKey
+    {
+        qint64 totalFrames = 0;
+        quint64 rewriteRevision = 0;
+        qsizetype rangeFirst = 0;
+        qsizetype rangeCount = 0;
+        int bins = 0;
+        quint64 sampleRev = 0;
+
+        bool operator==(const BinCacheKey &o) const
+        {
+            return totalFrames == o.totalFrames && rewriteRevision == o.rewriteRevision
+                   && rangeFirst == o.rangeFirst && rangeCount == o.rangeCount
+                   && bins == o.bins && sampleRev == o.sampleRev;
+        }
+    };
+    struct BinCacheEntry
+    {
+        BinCacheKey key;
+        Binning::Result result;
+    };
+
     ChannelStore *m_store;
     TimeWindow *m_window;
     QTimer *m_timer = nullptr;
     qint64 m_lastFrames = -1;
     quint64 m_lastRewrite = 0;
+    QHash<int, BinCacheEntry> m_binCache;
+    std::vector<Binning::Result> m_rows;
+    std::array<std::vector<QRectF>, 7> m_rectBuckets;
+    QImage m_gridImage;
 };
 
 void HeatmapView::paintEvent(QPaintEvent *)
@@ -135,14 +166,24 @@ void HeatmapView::paintEvent(QPaintEvent *)
     const double gap = std::min(pitch, rowPitch) >= 10 ? 2.0 : std::min(pitch, rowPitch) >= 4 ? 1.0 : 0.0;
     const double gridRight = gridLeft + bins * pitch;
 
-    // 每行按波形显示的那一段分格求平均
+    // 每行按波形显示的那一段分格求平均（按版本缓存 Binning::Result）
     const TimeWindow::Range range = m_window->currentRange();
-    QList<Binning::Result> rows;
+    const qint64 totalFrames = m_store->totalFrames();
+    const quint64 rewriteRev = m_store->rewriteRevision();
+    m_rows.resize(size_t(n));
     float sharedLow = 0, sharedHigh = 0;
     bool sharedValid = false;
-    for (int channel : shown) {
-        rows.append(Binning::summarize(m_store->channel(channel).samples, range.first, range.count, bins));
-        const Binning::Result &r = rows.last();
+    for (int rowIdx = 0; rowIdx < n; ++rowIdx) {
+        const int channel = shown[rowIdx];
+        const auto &samples = m_store->channel(channel).samples;
+        const BinCacheKey key{totalFrames, rewriteRev, range.first, range.count, bins,
+                              samples.rangeRevision(range.first, range.count)};
+        auto it = m_binCache.find(channel);
+        if (it == m_binCache.end() || !(it->key == key)) {
+            Binning::Result res = Binning::summarize(samples, range.first, range.count, bins);
+            it = m_binCache.insert(channel, BinCacheEntry{key, std::move(res)});
+        }
+        const Binning::Result &r = m_rows[size_t(rowIdx)] = it->result;
         if (!r.valid)
             continue;
         sharedLow = sharedValid ? std::min(sharedLow, r.minimum) : r.minimum;
@@ -159,20 +200,71 @@ void HeatmapView::paintEvent(QPaintEvent *)
     };
     QColor empty = pal.dim;
     empty.setAlphaF(0.10f);
+
+    if (gap == 0.0) {
+        if (m_gridImage.isNull() || m_gridImage.width() != bins || m_gridImage.height() != n
+            || m_gridImage.format() != QImage::Format_ARGB32_Premultiplied) {
+            m_gridImage = QImage(bins, n, QImage::Format_ARGB32_Premultiplied);
+        }
+        std::array<QRgb, 7> lut{};
+        for (int i = 0; i < 6; ++i)
+            lut[size_t(i)] = qPremultiply(levels[i].rgba());
+        lut[6] = qPremultiply(empty.rgba());
+        for (int r = 0; r < n; ++r) {
+            const Binning::Result &row = m_rows[size_t(r)];
+            const float lo = sharedRange ? sharedLow : row.minimum;
+            const float hi = sharedRange ? sharedHigh : row.maximum;
+            const float span = hi - lo;
+            const double invSpan = span > 1e-12f ? 1.0 / double(span) : 0.0;
+            auto *line = reinterpret_cast<QRgb *>(m_gridImage.scanLine(r));
+            for (int c = 0; c < bins; ++c) {
+                const float value = row.means.value(c);
+                const int bucket = std::isfinite(value)
+                    ? levelOf(span > 1e-12f ? double(value - lo) * invSpan : 0.5)
+                    : 6;
+                line[c] = lut[size_t(bucket)];
+            }
+        }
+        painter.drawImage(QRectF(gridLeft, top, gridRight - gridLeft, n * rowPitch), m_gridImage);
+    } else {
+        for (auto &bucket : m_rectBuckets)
+            bucket.clear();
+        const double cellW = pitch - gap;
+        const double cellH = rowPitch - gap;
+        for (int r = 0; r < n; ++r) {
+            const Binning::Result &row = m_rows[size_t(r)];
+            const double y = top + r * rowPitch;
+            const float lo = sharedRange ? sharedLow : row.minimum;
+            const float hi = sharedRange ? sharedHigh : row.maximum;
+            const float span = hi - lo;
+            const double invSpan = span > 1e-12f ? 1.0 / double(span) : 0.0;
+            for (int c = 0; c < bins; ++c) {
+                const float value = row.means.value(c);
+                const int bucket = std::isfinite(value)
+                    ? levelOf(span > 1e-12f ? double(value - lo) * invSpan : 0.5)
+                    : 6;
+                m_rectBuckets[size_t(bucket)].emplace_back(gridLeft + c * pitch, y, cellW, cellH);
+            }
+        }
+        painter.setPen(Qt::NoPen);
+        for (int b = 0; b < 7; ++b) {
+            const auto &rects = m_rectBuckets[size_t(b)];
+            if (rects.empty())
+                continue;
+            painter.setBrush(b < 6 ? levels[b] : empty);
+            painter.drawRects(rects.data(), int(rects.size()));
+        }
+    }
+
     for (int r = 0; r < n; ++r) {
-        const Binning::Result &row = rows[r];
+        if (!showText)
+            break;
+        const Binning::Result &row = m_rows[size_t(r)];
         const double y = top + r * rowPitch;
         const float lo = sharedRange ? sharedLow : row.minimum;
         const float hi = sharedRange ? sharedHigh : row.maximum;
         const float span = hi - lo;
         auto ratio = [&](float value) { return span > 1e-12 ? double(value - lo) / span : 0.5; };
-        for (int c = 0; c < bins; ++c) {
-            const QRectF cell(gridLeft + c * pitch, y, pitch - gap, rowPitch - gap);
-            const float value = row.means.value(c);
-            painter.fillRect(cell, std::isfinite(value) ? levels[levelOf(ratio(value))] : empty);
-        }
-        if (!showText)
-            continue;
         // 左边名字(粗体)，右边最新值：偏高(到了粉色那几档)时用强调色，像大屏上标出来要注意的那几行
         const ChannelStore::Channel &ch = m_store->channel(shown[r]);
         const QRectF line(0, y, width(), rowPitch);
