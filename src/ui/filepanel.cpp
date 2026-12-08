@@ -635,7 +635,7 @@ QWidget *FilePanel::createRow(int index)
 
     bool missing = false;
     const bool updating = m_updating.contains(id);
-    auto *info = new ElidedLabel(updating ? tr("正在保存到本机…") : fileInfoText(entry, &missing), row);
+    auto *info = new ElidedLabel(updating ? savingText(id) : fileInfoText(entry, &missing), row);
     info->setObjectName(QStringLiteral("fileInfo"));
     info->setProperty("missing", missing);
     info->setProperty("updating", updating);
@@ -1399,10 +1399,28 @@ void FilePanel::updateFromRemote(const QString &id)
     connect(fs, &RemoteFs::credentialsChanged, this,
             [this, id = connection->id](const QString &secret) { m_remote->updatePassword(id, secret); });
     m_updating.insert(id);
+    m_saveProgress.remove(id);
     rebuild();
+    // 下载进度写在那一行的信息上：百分比变了才改(进度信号很密)
+    connect(fs, &RemoteFs::downloadProgress, this, [this, id](const QString &, qint64 received, qint64 total) {
+        const auto previous = m_saveProgress.value(id, {-1, -1});
+        m_saveProgress.insert(id, {received, total});
+        // 知道总大小：百分比变了才改；不知道：每多下 1 MB 改一次
+        const bool changed = total > 0 ? previous.second <= 0 || received * 100 / total != previous.first * 100 / previous.second
+                                       : received >> 20 != previous.first >> 20;
+        if (!changed)
+            return;
+        for (QFrame *row : m_scroll->widget()->findChildren<QFrame *>()) {
+            if (row->property("fileId").toString() != id)
+                continue;
+            if (auto *info = dynamic_cast<ElidedLabel *>(row->findChild<QLabel *>(QStringLiteral("fileInfo"))))
+                info->setFullText(savingText(id));
+        }
+    });
     connect(fs, &RemoteFs::downloaded, this, [this, fs, id](const QString &, const QString &localFile, const QString &error) {
         fs->deleteLater();
         m_updating.remove(id);
+        m_saveProgress.remove(id);
         const int at = m_store->indexOf(id);
         if (error.isEmpty() && at >= 0) {
             FileEntry entry = m_store->at(at);
@@ -1415,6 +1433,20 @@ void FilePanel::updateFromRemote(const QString &id)
             QMessageBox::warning(this, tr("无法保存到本机"), tr("下载失败：%1").arg(error));
     });
     fs->download(ref.path, RemoteConnectionStore::cachePath(ref));
+}
+
+// 「正在保存到本机… 45%(12.3 MB / 27.1 MB)」：还没收到进度、不知道总大小时少写一点
+QString FilePanel::savingText(const QString &id) const
+{
+    const auto progress = m_saveProgress.value(id, {-1, -1});
+    const QLocale locale;
+    if (progress.second > 0)
+        return tr("正在保存到本机… %1%(%2 / %3)")
+            .arg(int(progress.first * 100 / progress.second))
+            .arg(locale.formattedDataSize(progress.first), locale.formattedDataSize(progress.second));
+    if (progress.first > 0)
+        return tr("正在保存到本机… 已下载 %1").arg(locale.formattedDataSize(progress.first));
+    return tr("正在保存到本机…");
 }
 
 // 释放本机副本：删掉下载到缓存里的文件，文件区里还是在线文件。只删缓存目录里的(路径是用户自己的文件不删)

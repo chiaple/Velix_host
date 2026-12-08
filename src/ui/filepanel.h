@@ -100,7 +100,8 @@ private:
     void setDropHighlight(QWidget *widget, bool on);
     void remove(const QString &id);
     void updateFromRemote(const QString &id);  // 保存到本机：从在线位置下载到本机缓存(已有就覆盖)
-    void releaseLocalCopy(const QString &id);  // 释放本机副本：删掉缓存里的文件，还是在线文件
+    void releaseLocalCopy(const QString &id);
+    QString savingText(const QString &id) const;  // 正在保存的那一行的信息文字(带百分比)  // 释放本机副本：删掉缓存里的文件，还是在线文件
     // 换了电脑路径对不上：选一个文件夹，按文件名把找不到的文件一次对上(见 FileStore::findMissingIn)
     void findInFolder();
     // 多选：点「选择」进入，每行前面出一个勾，点一行就选上 / 取消；⌘ / Ctrl + 点一行也直接进来。
@@ -119,6 +120,7 @@ private:
     bool m_dirty = false;  // 不在这个标签时文件区变了：切过来时重建
     QSet<QString> m_showAll;  // 点过「显示其余…」的文件夹(这次运行里一直全部显示)
     QSet<QString> m_syncingFolders;  // 正在读取的在线文件夹
+    QHash<QString, QPair<qint64, qint64>> m_saveProgress;  // 正在保存到本机的文件 → 已下载、总大小
     QHash<QString, qint64> m_lastRefresh;  // 在线文件夹 → 上次读完的时间(毫秒)，展开、切过来时 30 秒内不重读
     QHash<QString, QString> m_syncNotes;  // 文件夹 → 标题后面写的进度 / 结果
     QHash<QString, QPointer<QPushButton>> m_folderHeaders;  // 进度变了只改标题文字，不重建整个列表

@@ -2694,6 +2694,8 @@
  "正在下载 %1(%2/%3)… %4%": "Downloading %1 (%2/%3)… %4%",
  "正在下载更新…完成后将断开连接并重启，配置会自动保存。": "Downloading the update… When done it will disconnect and restart; the configuration is saved automatically.",
  "正在保存到本机…": "Saving to this computer…",
+ "正在保存到本机… %1%(%2 / %3)": "Saving to this computer… %1% (%2 / %3)",
+ "正在保存到本机… 已下载 %1": "Saving to this computer… %1 downloaded",
  "正在停止：先执行收尾步骤(再次点击「停止」将立即结束)": "Stopping: running cleanup steps first (click \"Stop\" again to end immediately)",
  "正在分析…": "Analyzing…",
  "正在加载…": "Loading…",
