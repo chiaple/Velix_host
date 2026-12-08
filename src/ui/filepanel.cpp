@@ -413,6 +413,12 @@ void FilePanel::refreshOpenRemoteFolders()
 
 void FilePanel::rebuild()
 {
+    // 拖动期间(QDrag::exec 的内层事件循环里)不能重建：重建会删掉正被拖的那一行，exec 返回时就崩溃。
+    // 记下来，拖完再重建
+    if (m_dragging) {
+        m_dirty = true;
+        return;
+    }
     m_dirty = false;
     while (m_rows->count() > 1) {  // 最后一个是弹簧
         QLayoutItem *item = m_rows->takeAt(0);
@@ -878,12 +884,21 @@ bool FilePanel::canDrop(const QWidget *target, const QMimeData *mime) const
     });
 }
 
+// 放下后要做的事：自己拖的(还在 exec 里)等拖完再做；别处拖进来的等这一轮事件处理完再做
+void FilePanel::afterDrag(std::function<void()> action)
+{
+    if (m_dragging)
+        m_afterDrag.append(std::move(action));
+    else
+        QTimer::singleShot(0, this, std::move(action));
+}
+
 void FilePanel::drop(const QMimeData *mime, const QString &folder)
 {
     if (mime->hasFormat(QLatin1String(kFileMime))) {
         // 挪动会让列表整个重建、删掉现在的行，而拖放这时还没结束(被拖的那一行还在用)：等拖放结束再挪
         const QString id = QString::fromUtf8(mime->data(QLatin1String(kFileMime)));
-        QTimer::singleShot(0, this, [this, id, folder] { m_store->moveToFolder(id, folder); });
+        afterDrag([this, id, folder] { m_store->moveToFolder(id, folder); });
         return;
     }
     QStringList paths;
@@ -1025,10 +1040,21 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         drag->setHotSpot(shown->mapFromGlobal(m_pressPos));
         // QPointer：exec() 期间这个控件可能已经被删了(列表重建)，删了它会自动变成空指针
         const QPointer<QWidget> source(widget);
+        m_dragging = true;
         drag->exec(Qt::MoveAction);  // 一直到松开鼠标才返回
+        m_dragging = false;
         drag->deleteLater();
         if (auto *button = qobject_cast<QPushButton *>(source.data()))
             button->setDown(false);  // 按下的标题按钮松开了(松开事件被拖放用掉了，它自己不知道)
+        // 放下后的挪动、拖动期间攒下的重建：回到外层事件循环再做(这个事件处理完、这一行才能安全删掉)
+        const auto pending = std::exchange(m_afterDrag, {});
+        const bool dirty = m_dirty;
+        QTimer::singleShot(0, this, [this, pending, dirty] {
+            for (const auto &action : pending)
+                action();
+            if (dirty && m_dirty)
+                rebuild();
+        });
         return true;
     }
     // ---- 拖进来 ----
@@ -1067,7 +1093,7 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             const QString target = widget->property("dropFolder").toString();
             const FolderDrop zone = folderDropZone(widget, dropEvent->position().y());
             // 跟挪文件一样，等拖放结束再挪：挪完列表重建，现在的标题(包括被拖的那个)都会被删掉
-            QTimer::singleShot(0, this, [this, dragged, target, zone] {
+            afterDrag([this, dragged, target, zone] {
                 const bool ok = zone == FolderDrop::Into
                                     ? m_store->moveFolder(dragged, target)
                                     : m_store->moveFolder(dragged, FileStore::folderParent(target), target,

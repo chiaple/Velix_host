@@ -12,6 +12,9 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <QTimer>
+#include <QProcess>
+#include <QGuiApplication>
+#include <thread>
 #include <QLabel>
 
 #include "data/filestore.h"
@@ -32,6 +35,7 @@ private slots:
     void onlineFoldersInOwnSection();
     void remoteGoneShowsUploadBack();
     void disconnectsRemoteFolder();
+    void realDragFileIntoFolder();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -348,6 +352,55 @@ void TestFilePanel::disconnectsRemoteFolder()
     QCOMPARE(store.count(), 1);
     QCOMPARE(store.at(0).name, QStringLiteral("mine"));
     QVERIFY(store.at(0).folder.isEmpty());
+}
+
+// 用真的鼠标把文件拖进文件夹(xdotool，只在 xcb 平台上跑)：放下后列表重建，被拖的那一行被删掉，
+// 不能在 QDrag::exec 还没返回时删(以前在 macOS 上闪退)
+void TestFilePanel::realDragFileIntoFolder()
+{
+    if (QGuiApplication::platformName() != QLatin1String("xcb") || QStandardPaths::findExecutable(QStringLiteral("xdotool")).isEmpty())
+        QSKIP("需要 xcb 平台和 xdotool");
+    FileStore store;
+    const QString target = store.addFolder(QStringLiteral("目标"));
+    FileEntry entry;
+    entry.id = QStringLiteral("d1");
+    entry.name = QStringLiteral("拖我");
+    entry.path = QStringLiteral("/nonexistent/a.bin");
+    store.add(entry);
+    FilePanel panel(&store);
+    panel.resize(320, 400);
+    panel.move(0, 0);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QTest::qWait(200);
+    QWidget *row = nullptr;
+    QWidget *header = nullptr;
+    for (QWidget *w : panel.findChildren<QWidget *>()) {
+        if (w->property("fileId").toString() == QLatin1String("d1") && w->isVisible() && !row)
+            row = w;
+        if (w->property("role").toString() == QLatin1String("folderBar") && w->property("dropFolder").toString() == target)
+            header = w;
+    }
+    QVERIFY(row && header);
+    const QPoint from = row->mapToGlobal(QPoint(30, row->height() / 2));
+    const QPoint to = header->mapToGlobal(QPoint(60, header->height() / 2));
+    auto run = [](const QStringList &args) { QProcess::execute(QStringLiteral("xdotool"), args); };
+    QTimer::singleShot(100, [=] {
+        run({"mousemove", QString::number(from.x()), QString::number(from.y()), "mousedown", "1"});
+        for (int step = 1; step <= 10; ++step) {
+            const QPoint p = from + (to - from) * step / 10;
+            run({"mousemove", QString::number(p.x()), QString::number(p.y())});
+        }
+    });
+    // 拖动在 exec 里进行：松开要等拖起来之后，从别的线程发(主线程卡在 exec 里)
+    std::thread release([to] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        QProcess::execute(QStringLiteral("xdotool"), {"mousemove", QString::number(to.x() + 2), QString::number(to.y()), "mouseup", "1"});
+    });
+    QTRY_COMPARE_WITH_TIMEOUT(store.at(0).folder, target, 5000);
+    release.join();
+    QTest::qWait(300);
+    QVERIFY(panel.isVisible());
 }
 
 int main(int argc, char **argv)

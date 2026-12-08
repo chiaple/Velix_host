@@ -108,7 +108,8 @@ private:
     void saveNextInFolder(const QString &folder);
     void releaseFolderLocally(const QString &folder);
     void uploadBack(const QString &id);
-    void disconnectRemoteFolder(const QString &folder);  // 云端已删除、本机改过的传回云端
+    void disconnectRemoteFolder(const QString &folder);
+    void afterDrag(std::function<void()> action);  // 云端已删除、本机改过的传回云端
     struct FolderSaveState
     {
         int online = 0;  // 文件夹(连同子文件夹)里的在线文件
@@ -145,7 +146,9 @@ private:
         bool cancelled = false;
         QStringList errors;
     };
-    QHash<QString, FolderSaveJob> m_folderSaving;  // 正在整个保存到本机的在线文件夹  // 正在保存到本机的文件 → 已下载、总大小
+    QHash<QString, FolderSaveJob> m_folderSaving;
+    bool m_dragging = false;                       // 正在 QDrag::exec 里(拖着文件区里的一行)
+    QList<std::function<void()>> m_afterDrag;      // 拖完要做的(挪文件、挪文件夹)  // 正在整个保存到本机的在线文件夹  // 正在保存到本机的文件 → 已下载、总大小
     QHash<QString, qint64> m_lastRefresh;  // 在线文件夹 → 上次读完的时间(毫秒)，展开、切过来时 30 秒内不重读
     QHash<QString, QString> m_syncNotes;  // 文件夹 → 标题后面写的进度 / 结果
     QHash<QString, QPointer<QPushButton>> m_folderHeaders;  // 进度变了只改标题文字，不重建整个列表
