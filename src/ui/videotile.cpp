@@ -861,9 +861,10 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     buildPicker();
     applyPrefs();
     showPicker(true);
-    if (m_files)
+    if (m_files) {
         connect(m_files, &FileStore::changed, this, &VideoTile::refreshFileList);
         connect(m_files, &FileStore::changed, this, &VideoTile::updateFavoriteButton);
+    }
     refreshFileList();
 }
 
