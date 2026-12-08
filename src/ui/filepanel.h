@@ -70,6 +70,8 @@ public:
 
 signals:
     void sendRequested(const QString &fileId);
+    // 双击了一个文件(不在多选状态)：主窗口判断是视频就放到工作台的视频播放器里
+    void fileActivated(const QString &fileId);
 
 protected:
     void showEvent(QShowEvent *event) override;  // 切到这个标签时重新读文件信息

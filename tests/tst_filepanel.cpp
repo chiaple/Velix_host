@@ -1,4 +1,5 @@
 #include <QTest>
+#include <QSignalSpy>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -15,6 +16,7 @@ class TestFilePanel : public QObject
 private slots:
     void longFolderNameFitsSidebar();
     void importsLocalFolder();
+    void doubleClickActivatesFile();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -87,6 +89,30 @@ void TestFilePanel::importsLocalFolder()
     // 再导入一次：文件夹并进去，文件不重复
     QCOMPARE(panel.importDirectory(base), 0);
     QCOMPARE(store.count(), 2);
+}
+
+// 双击文件那一行：发 fileActivated(主窗口拿去在视频播放器里播)；多选时双击不算
+void TestFilePanel::doubleClickActivatesFile()
+{
+    FileStore store;
+    FileEntry entry;
+    entry.id = QStringLiteral("v1");
+    entry.name = QStringLiteral("clip");
+    entry.path = QStringLiteral("/nonexistent/clip.mp4");
+    store.add(entry);
+    FilePanel panel(&store);
+    panel.resize(300, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QSignalSpy spy(&panel, &FilePanel::fileActivated);
+    QWidget *row = nullptr;
+    for (QWidget *widget : panel.findChildren<QWidget *>())
+        if (widget->property("fileId").toString() == QLatin1String("v1") && widget->property("role").toString() == QLatin1String("commandRow"))
+            row = widget;
+    QVERIFY(row);
+    QTest::mouseDClick(row, Qt::LeftButton, {}, QPoint(20, row->height() / 2));
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.first().first().toString(), QStringLiteral("v1"));
 }
 
 QTEST_MAIN(TestFilePanel)

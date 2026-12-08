@@ -66,6 +66,7 @@
 #include "ui/connection/sshpanel.h"
 #include "ui/consoletile.h"
 #include "ui/filepanel.h"
+#include "ui/videotile.h"
 #include "ui/flowpanel.h"
 #include "ui/sidebar.h"
 #include "ui/soundplayer.h"
@@ -708,6 +709,19 @@ void MainWindow::connectSending()
 {
     // 文件：文件区的「发送」、命令行「文件」菜单里选的 -> 传输；菜单里的「添加文件…」 -> 切到文件标签添加
     connect(m_filePanel, &FilePanel::sendRequested, this, &MainWindow::sendFile);
+    // 侧边栏文件区双击视频：放到工作台的视频播放器里(跟文件管理器控件双击一样)
+    connect(m_filePanel, &FilePanel::fileActivated, this, [this](const QString &id) {
+        const int index = m_files->indexOf(id);
+        if (index < 0)
+            return;
+        const FileEntry &entry = m_files->at(index);
+        const QString remoteName = entry.remote.section(QLatin1Char('/'), -1);
+        if (!VideoTile::isVideoFileName(entry.fileName()) && !VideoTile::isVideoFileName(entry.name)
+            && !VideoTile::isVideoFileName(remoteName))
+            return;
+        if (!m_workspace->playVideoFile(id))
+            statusBar()->showMessage(tr("工作台上没有视频播放器控件，请先添加一个"), 4000);
+    });
     connect(m_console, &ConsolePanel::sendFileRequested, this, &MainWindow::sendFile);
     connect(m_console, &ConsolePanel::addFileRequested, this, [this] {
         m_sidebar->setCurrentTab(SideBar::FilesTab);

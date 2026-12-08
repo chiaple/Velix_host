@@ -955,8 +955,8 @@ Tile *Workspace::createTile(const QString &typeName)
     return tile;
 }
 
-// 文件管理器双击视频：先找同一页(含独立窗口)上的视频播放器，没有再找当前页、其他页(切过去)
-void Workspace::playInVideoTile(FileBrowserTile *browser, const QString &fileId)
+// 双击视频：先找 preferred 那一页(文件管理器所在的页，含独立窗口)上的视频播放器，没有再找当前页、其他页(切过去)
+VideoTile *Workspace::findVideoTile(TileCanvas *preferred)
 {
     auto firstVideo = [](TileCanvas *canvas) -> VideoTile * {
         if (!canvas)
@@ -966,18 +966,33 @@ void Workspace::playInVideoTile(FileBrowserTile *browser, const QString &fileId)
                 return video;
         return nullptr;
     };
-    VideoTile *video = firstVideo(canvasOf(browser));
+    VideoTile *video = firstVideo(preferred);
     if (!video)
         video = firstVideo(canvasAt(m_stack->currentIndex()));
     for (int i = 0; !video && i < m_stack->count(); ++i) {
         if ((video = firstVideo(canvasAt(i))))
             switchToPage(i);
     }
+    return video;
+}
+
+void Workspace::playInVideoTile(FileBrowserTile *browser, const QString &fileId)
+{
+    VideoTile *video = findVideoTile(canvasOf(browser));
     if (!video) {
         browser->showMessage(tr("工作台上没有视频播放器控件，请先添加一个"), true);
         return;
     }
     video->playFile(fileId);
+}
+
+bool Workspace::playVideoFile(const QString &fileId)
+{
+    VideoTile *video = findVideoTile(nullptr);
+    if (!video)
+        return false;
+    video->playFile(fileId);
+    return true;
 }
 
 bool Workspace::isOpenTile(const Tile *tile) const

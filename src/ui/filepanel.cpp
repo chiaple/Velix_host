@@ -832,7 +832,16 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         }
         break;
     }
-    case QEvent::MouseButtonRelease: {
+    case QEvent::MouseButtonDblClick: {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        const QString id = widget->property("fileId").toString();
+        if (id.isEmpty() || mouse->button() != Qt::LeftButton || m_selecting)
+            break;
+        m_pressedRow = nullptr;
+        emit fileActivated(id);
+        return true;
+    }
+        case QEvent::MouseButtonRelease: {
         // 按下又松开、没拖动：点了一行。多选时选上 / 取消；平时按住 ⌘ / Ctrl 点就进入多选
         auto *mouse = static_cast<QMouseEvent *>(event);
         const QString id = widget->property("fileId").toString();

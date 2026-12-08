@@ -39,6 +39,7 @@ class GlowButton;
 class Tile;
 class TileCanvas;
 class TimeWindow;
+class VideoTile;
 namespace Automation { class AutomationStore; class ProfileStore; }
 
 // 工作台：多个页面(标签页)，每个页面是一张网格画布，上面自由摆放控件。
@@ -63,6 +64,9 @@ public:
     // cells 是想放的格子，空的就自动找空位
     Tile *addTile(const QString &type, QRect cells = {});
     void addPage(const QString &name = {});
+    // 在工作台的视频播放器里播放文件区里的视频(侧边栏文件区双击)：先找当前页，没有再找其他页并切过去。
+    // 工作台上没有视频播放器返回 false
+    bool playVideoFile(const QString &fileId);
 
     // ---- 编程式工作台与控件操控接口（供 AI 助手等使用，非阻塞不弹窗）----
     int pageCount() const;
@@ -188,6 +192,7 @@ private:
     std::function<QString()> m_flowMonitor;
     TileCanvas *canvasOf(const Tile *tile) const;  // 控件属于哪一页(在独立窗口里的也算)；已关闭的返回空
     void playInVideoTile(FileBrowserTile *browser, const QString &fileId);
+    VideoTile *findVideoTile(TileCanvas *preferred);
     TileCanvas *currentCanvas() const;
 
     void removeTile(Tile *tile);
