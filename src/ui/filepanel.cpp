@@ -53,6 +53,7 @@
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
 #include "ui/helptext.h"
+#include "ui/filegrid.h"
 #ifdef Q_OS_MACOS
 #include "ui/macwindow.h"
 #endif
@@ -188,11 +189,20 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     auto *remoteButton = makeToolButton(QStringLiteral("cloud"), tr("在线位置：连接 WebDAV 等在线位置，将其中的文件添加到文件区"));
     remoteButton->setObjectName(QStringLiteral("remoteLocations"));
     connect(remoteButton, &QToolButton::clicked, this, [this] { openRemote(); });
+    m_viewButton = makeToolButton(QStringLiteral("view-grid"), tr("切换为方格视图"));
+    m_viewButton->setObjectName(QStringLiteral("fileViewToggle"));
+    connect(m_viewButton, &QToolButton::clicked, this, [this] { setGridView(!m_gridView); });
+    if (QSettings().value("files/view").toString() == QLatin1String("grid")) {
+        m_gridView = true;
+        Theme::setButtonIcon(m_viewButton, QStringLiteral("view-list"), QStringLiteral("iconText"), 14, QStringLiteral("accent"));
+        m_viewButton->setToolTip(tr("切换为列表视图"));
+    }
     m_search->installEventFilter(this);
     m_normalBar = new QWidget(this);
     auto *buttons = new QHBoxLayout(m_normalBar);
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->setSpacing(6);
+    buttons->addWidget(m_viewButton);
     buttons->addWidget(addButton);
     buttons->addWidget(remoteButton);
     auto *topRow = new QHBoxLayout;
@@ -532,7 +542,22 @@ void FilePanel::rebuild()
         const bool limited = members.size() > allowed;
         const QList<int> visible = limited ? members.mid(0, allowed) : members;
         budget -= int(visible.size());
-        for (int i : std::as_const(visible)) {
+        if (m_gridView && !visible.isEmpty()) {  // 方格：这个文件夹的文件排成一组卡片
+            auto *grid = new FileGrid;
+            grid->setObjectName(QStringLiteral("fileGrid"));
+            makeDropTarget(grid, folder);
+            for (int i : std::as_const(visible)) {
+                FileTile *tile = createTile(i);
+                makeDropTarget(tile, folder);
+                grid->addTile(tile);
+            }
+            auto *wrap = new QWidget;
+            auto *wrapLayout = new QHBoxLayout(wrap);
+            wrapLayout->setContentsMargins(indent, 0, 0, 0);
+            wrapLayout->addWidget(grid);
+            m_rows->insertWidget(position++, wrap);
+        }
+        for (int i : m_gridView ? QList<int>() : visible) {
             QWidget *row = createRow(i);
             makeDropTarget(row, folder);  // 拖到某个文件上 = 拖进它所在的文件夹
             if (indent > 0) {  // 子文件夹里的文件跟着缩进：外面套一层留出左边距
@@ -698,6 +723,120 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     return bar;
 }
 
+// 在线文件右边的按钮(列表一行、方格一张卡片共用)：没在线来源的返回空
+QToolButton *FilePanel::createSaveButton(const FileEntry &entry, bool missing, QWidget *parent)
+{
+    const QString id = entry.id;
+    const RemoteRef remote = RemoteRef::parse(entry.remote);
+    const bool updating = m_updating.contains(id);
+    const bool remoteGone = entry.remoteGone && !missing;
+    QToolButton *updateButton = nullptr;
+    // 在线文件：「保存到本机」开关。没保存是云(点了下载到本机)，保存了是绿色的勾(再点释放本机副本)。
+    // 文件区本来就实时读在线的，不用再单独「更新」；发送、传输要本机有文件
+    if (remote.isValid() && remoteGone) {  // 云端删了、本机改过：只能上传回去(或者移除)
+        updateButton = new QToolButton(parent);
+        updateButton->setObjectName(QStringLiteral("uploadBack"));
+        updateButton->setAutoRaise(true);
+        Theme::setButtonIcon(updateButton, QStringLiteral("arrow-up"), QStringLiteral("accent"), 13, QStringLiteral("text"));
+        updateButton->setToolTip(m_updating.contains(id) ? tr("正在上传…") : tr("上传回云端(恢复为在线文件)"));
+        updateButton->setEnabled(!m_updating.contains(id));
+        connect(updateButton, &QToolButton::clicked, this, [this, id] { uploadBack(id); });
+    } else if (remote.isValid()) {
+        const bool saved = !missing && !updating;
+        updateButton = new QToolButton(parent);
+        updateButton->setObjectName(QStringLiteral("updateFromRemote"));
+        updateButton->setAutoRaise(true);
+        updateButton->setProperty("saved", saved);
+        if (saved)
+            Theme::setButtonIcon(updateButton, QStringLiteral("check"), QStringLiteral("success"), 13, QStringLiteral("success"));
+        else
+            Theme::setButtonIcon(updateButton, QStringLiteral("cloud"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
+        updateButton->setToolTip(updating ? tr("正在保存到本机…")
+                                 : saved  ? tr("已保存到本机。单击释放本机副本(在线文件保留，仍可在线播放)")
+                                          : tr("保存到本机(发送、传输需要本机副本)"));
+        updateButton->setEnabled(!updating);
+        connect(updateButton, &QToolButton::clicked, this, [this, id, saved] {
+            if (saved)
+                releaseLocalCopy(id);
+            else
+                updateFromRemote(id);
+        });
+    }
+
+    return updateButton;
+}
+
+// 方格视图的一张卡片：缩略图、名字，右上角是在线文件的按钮。发送、修改、移除在右键菜单里
+FileTile *FilePanel::createTile(int index)
+{
+    const FileEntry &entry = m_store->at(index);
+    const QString id = entry.id;
+    auto *tile = new FileTile(entry.name, entry.path, entry.remote);
+    tile->setObjectName(QStringLiteral("fileTile"));
+    tile->setProperty("fileId", id);
+    bool missing = false;
+    const QString info = m_updating.contains(id) ? savingText(id) : fileInfoText(entry, &missing);
+    const bool online = RemoteRef::parse(entry.remote).isValid();
+    tile->setMissing(missing && !online);
+    tile->setFavorite(entry.favorite);
+    tile->setSelected(m_selecting && m_selected.contains(id));
+    tile->setWarning(entry.remoteGone && !missing);
+    const QString status = entry.remoteGone && !missing ? tr("云端已删除，本机副本有修改")
+                           : missing && online          ? tr("在线文件，尚未下载到本机")
+                                                        : info;
+    tile->setToolTip(tr("%1\n%2\n双击视频可在视频控件中播放；右键可发送、修改、移除").arg(entry.name, status));
+    if (!m_selecting) {
+        if (QToolButton *button = createSaveButton(entry, missing, tile))
+            tile->setCornerButton(button);
+    }
+    return tile;
+}
+
+// 一个文件的右键菜单(方格视图里卡片上没有按钮，都在这里；列表视图也能用)
+void FilePanel::showFileMenu(const QString &id, const QPoint &globalPos)
+{
+    const int index = m_store->indexOf(id);
+    if (index < 0)
+        return;
+    const FileEntry entry = m_store->at(index);
+    const bool missing = !QFileInfo(entry.path).isFile();
+    const bool online = RemoteRef::parse(entry.remote).isValid();
+    QMenu menu(this);
+    QAction *send = menu.addAction(tr("发送"));
+    send->setEnabled(!missing);
+    connect(send, &QAction::triggered, this, [this, id] { emit sendRequested(id); });
+    if (online && entry.remoteGone && !missing) {
+        connect(menu.addAction(tr("上传回云端")), &QAction::triggered, this, [this, id] { uploadBack(id); });
+    } else if (online) {
+        QAction *save = menu.addAction(missing ? tr("保存到本机") : tr("释放本机副本"));
+        save->setEnabled(!m_updating.contains(id));
+        connect(save, &QAction::triggered, this, [this, id, missing] {
+            if (missing)
+                updateFromRemote(id);
+            else
+                releaseLocalCopy(id);
+        });
+    }
+    connect(menu.addAction(entry.favorite ? tr("取消收藏") : tr("收藏")), &QAction::triggered, this,
+            [this, id, favorite = entry.favorite] { m_store->setFavorite(id, !favorite); });
+    connect(menu.addAction(tr("修改…")), &QAction::triggered, this, [this, id] { edit(id); });
+    menu.addSeparator();
+    connect(menu.addAction(tr("从文件区移除…")), &QAction::triggered, this, [this, id] { remove(id); });
+    menu.exec(globalPos);
+}
+
+void FilePanel::setGridView(bool on)
+{
+    if (m_gridView == on)
+        return;
+    m_gridView = on;
+    QSettings().setValue("files/view", on ? "grid" : "list");
+    Theme::setButtonIcon(m_viewButton, on ? QStringLiteral("view-list") : QStringLiteral("view-grid"),
+                         QStringLiteral("iconText"), 14, QStringLiteral("accent"));
+    m_viewButton->setToolTip(on ? tr("切换为列表视图") : tr("切换为方格视图"));
+    rebuild();
+}
+
 QWidget *FilePanel::createRow(int index)
 {
     const FileEntry &entry = m_store->at(index);
@@ -745,38 +884,7 @@ QWidget *FilePanel::createRow(int index)
     send->setEnabled(!missing);
     connect(send, &QPushButton::clicked, this, [this, id] { emit sendRequested(id); });
 
-    // 在线文件：「保存到本机」开关。没保存是云(点了下载到本机)，保存了是绿色的勾(再点释放本机副本)。
-    // 文件区本来就实时读在线的，不用再单独「更新」；发送、传输要本机有文件
-    QToolButton *updateButton = nullptr;
-    if (remote.isValid() && remoteGone) {  // 云端删了、本机改过：只能上传回去(或者移除)
-        updateButton = new QToolButton(row);
-        updateButton->setObjectName(QStringLiteral("uploadBack"));
-        updateButton->setAutoRaise(true);
-        Theme::setButtonIcon(updateButton, QStringLiteral("arrow-up"), QStringLiteral("accent"), 13, QStringLiteral("text"));
-        updateButton->setToolTip(m_updating.contains(id) ? tr("正在上传…") : tr("上传回云端(恢复为在线文件)"));
-        updateButton->setEnabled(!m_updating.contains(id));
-        connect(updateButton, &QToolButton::clicked, this, [this, id] { uploadBack(id); });
-    } else if (remote.isValid()) {
-        const bool saved = !missing && !updating;
-        updateButton = new QToolButton(row);
-        updateButton->setObjectName(QStringLiteral("updateFromRemote"));
-        updateButton->setAutoRaise(true);
-        updateButton->setProperty("saved", saved);
-        if (saved)
-            Theme::setButtonIcon(updateButton, QStringLiteral("check"), QStringLiteral("success"), 13, QStringLiteral("success"));
-        else
-            Theme::setButtonIcon(updateButton, QStringLiteral("cloud"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
-        updateButton->setToolTip(updating ? tr("正在保存到本机…")
-                                 : saved  ? tr("已保存到本机。单击释放本机副本(在线文件保留，仍可在线播放)")
-                                          : tr("保存到本机(发送、传输需要本机副本)"));
-        updateButton->setEnabled(!updating);
-        connect(updateButton, &QToolButton::clicked, this, [this, id, saved] {
-            if (saved)
-                releaseLocalCopy(id);
-            else
-                updateFromRemote(id);
-        });
-    }
+    QToolButton *updateButton = createSaveButton(entry, missing, row);
 
     // 收藏：收藏了是实心的星(警告色，跟蓝色强调区分开)，没收藏是灰色空心的
     auto *favoriteButton = new QToolButton(row);
@@ -1222,6 +1330,14 @@ int FilePanel::importDirectory(const QString &dir, const QString &folder)
 
 void FilePanel::contextMenuEvent(QContextMenuEvent *event)
 {
+    if (!m_selecting) {  // 点在文件上：文件的菜单
+        for (QWidget *widget = childAt(event->pos()); widget && widget != this; widget = widget->parentWidget()) {
+            if (widget->property("fileId").isValid() && widget->property("dropFolder").isValid()) {
+                showFileMenu(widget->property("fileId").toString(), event->globalPos());
+                return;
+            }
+        }
+    }
     // 在哪个文件夹上点的：往上找带 dropFolder 的(文件夹标题、文件行都有)
     QString folder;
     for (QWidget *widget = childAt(event->pos()); widget && widget != this; widget = widget->parentWidget()) {

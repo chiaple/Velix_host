@@ -13,6 +13,8 @@ class QMimeData;
 
 class QLabel;
 class QPushButton;
+class QToolButton;
+class FileTile;
 class QLineEdit;
 class QScrollArea;
 class QVBoxLayout;
@@ -109,7 +111,11 @@ private:
     void releaseFolderLocally(const QString &folder);
     void uploadBack(const QString &id);
     void disconnectRemoteFolder(const QString &folder);
-    void afterDrag(std::function<void()> action);  // 云端已删除、本机改过的传回云端
+    void afterDrag(std::function<void()> action);
+    QToolButton *createSaveButton(const FileEntry &entry, bool missing, QWidget *parent);
+    FileTile *createTile(int index);
+    void showFileMenu(const QString &id, const QPoint &globalPos);
+    void setGridView(bool on);  // 云端已删除、本机改过的传回云端
     struct FolderSaveState
     {
         int online = 0;  // 文件夹(连同子文件夹)里的在线文件
@@ -147,6 +153,8 @@ private:
         QStringList errors;
     };
     QHash<QString, FolderSaveJob> m_folderSaving;
+    bool m_gridView = false;          // 方格视图(记在 QSettings 的 files/view)
+    QToolButton *m_viewButton = nullptr;
     bool m_dragging = false;                       // 正在 QDrag::exec 里(拖着文件区里的一行)
     QList<std::function<void()>> m_afterDrag;      // 拖完要做的(挪文件、挪文件夹)  // 正在整个保存到本机的在线文件夹  // 正在保存到本机的文件 → 已下载、总大小
     QHash<QString, qint64> m_lastRefresh;  // 在线文件夹 → 上次读完的时间(毫秒)，展开、切过来时 30 秒内不重读

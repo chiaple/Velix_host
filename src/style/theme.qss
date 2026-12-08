@@ -1215,19 +1215,27 @@ QToolButton#addFunction:hover {
 }
 
 /* 文件区搜索框右边的 ＋(添加文件 / 文件夹)、☁(在线位置)：跟输入框一个样子 */
-QToolButton#addFiles, QToolButton#remoteLocations {
+QToolButton#addFiles, QToolButton#remoteLocations, QToolButton#fileViewToggle {
     background: @inputBg;
     border: 1px solid @border;
     border-radius: 6px;
     min-width: 30px;
     padding: 0px;
 }
-QToolButton#addFiles:hover, QToolButton#remoteLocations:hover,
+QToolButton#addFiles:hover, QToolButton#remoteLocations:hover, QToolButton#fileViewToggle:hover,
 QToolButton#addFiles:open {
     background: @buttonHoverBg;
     border-color: @accent;
 }
 QToolButton#addFiles::menu-indicator { image: none; width: 0px; }
+
+/* 文件区方格视图：卡片右上角的云 / 勾 / 上传按钮，图标放在圆形底座正中 */
+FileTile QToolButton {
+    padding: 0px;
+    margin: 0px;
+    border: none;
+    background: transparent;
+}
 
 /* ---------- 分隔条、滚动条、提示框 ---------- */
 

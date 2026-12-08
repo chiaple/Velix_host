@@ -12,6 +12,8 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <QTimer>
+#include <QSettings>
+#include <QImage>
 #include <QProcess>
 #include <QGuiApplication>
 #include <thread>
@@ -20,6 +22,7 @@
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
 #include "ui/filepanel.h"
+#include "ui/filegrid.h"
 #include "ui/theme.h"
 
 class TestFilePanel : public QObject
@@ -36,6 +39,7 @@ private slots:
     void remoteGoneShowsUploadBack();
     void disconnectsRemoteFolder();
     void realDragFileIntoFolder();
+    void gridViewShowsTiles();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -401,6 +405,69 @@ void TestFilePanel::realDragFileIntoFolder()
     release.join();
     QTest::qWait(300);
     QVERIFY(panel.isVisible());
+}
+
+// 方格视图：一个文件一张卡片，侧边栏宽度下至少 2 列；双击照样打开，右上角是在线文件的云按钮；切换记住
+void TestFilePanel::gridViewShowsTiles()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QSettings().remove("files/view");
+    QTemporaryDir dir;
+    FileStore store;
+    const QString folder = store.addFolder(QStringLiteral("图片"));
+    for (int i = 0; i < 5; ++i) {
+        QImage image(160, 100, QImage::Format_RGB32);
+        image.fill(QColor::fromHsv(i * 60, 160, 200));
+        const QString path = dir.filePath(QStringLiteral("图%1.png").arg(i));
+        QVERIFY(image.save(path));
+        FileEntry entry;
+        entry.name = QStringLiteral("图%1").arg(i);
+        entry.path = path;
+        entry.folder = folder;
+        store.add(entry);
+    }
+    const QString nas = store.addFolder(QStringLiteral("NAS"));
+    store.setFolderRemote(nas, QStringLiteral("c1:/"));
+    FileEntry online;
+    online.id = QStringLiteral("o1");
+    online.name = QStringLiteral("电影");
+    online.path = dir.filePath(QStringLiteral("none.mp4"));
+    online.remote = QStringLiteral("c1:/电影.mp4");
+    online.folder = nas;
+    store.add(online);
+
+    FilePanel panel(&store);
+    panel.resize(320, 600);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QVERIFY(panel.findChildren<FileTile *>().isEmpty());
+    auto *toggle = panel.findChild<QToolButton *>(QStringLiteral("fileViewToggle"));
+    QVERIFY(toggle);
+    toggle->click();
+    QCOMPARE(QSettings().value("files/view").toString(), QStringLiteral("grid"));
+    QTRY_COMPARE(panel.findChildren<FileTile *>().size(), 6);
+    auto *grid = panel.findChild<FileGrid *>(QStringLiteral("fileGrid"));
+    QVERIFY(grid);
+    QVERIFY(grid->columnsFor(grid->width()) >= 2);
+    FileTile *tile = nullptr;
+    for (FileTile *t : panel.findChildren<FileTile *>())
+        if (t->property("fileId").toString() == QLatin1String("o1"))
+            tile = t;
+    QVERIFY(tile);
+    QVERIFY(tile->findChild<QToolButton *>(QStringLiteral("updateFromRemote")));  // 云按钮在卡片上
+    QSignalSpy activated(&panel, &FilePanel::fileActivated);
+    QTest::mouseDClick(tile, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+    QCOMPARE(activated.size(), 1);
+    QCOMPARE(activated.first().first().toString(), QStringLiteral("o1"));
+    if (const QByteArray shot = qgetenv("VELIX_SCREENSHOT"); !shot.isEmpty()) {
+        QTest::qWait(1500);  // 等缩略图
+        panel.grab().save(QString::fromLocal8Bit(shot));
+    }
+    // 新开一个面板：还是方格
+    FilePanel again(&store);
+    again.show();
+    QVERIFY(!again.findChildren<FileTile *>().isEmpty());
+    QSettings().remove("files/view");
 }
 
 int main(int argc, char **argv)
