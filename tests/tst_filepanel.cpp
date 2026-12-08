@@ -31,6 +31,7 @@ private slots:
     void folderReleasesLocalCopies();
     void onlineFoldersInOwnSection();
     void remoteGoneShowsUploadBack();
+    void disconnectsRemoteFolder();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -296,6 +297,57 @@ void TestFilePanel::remoteGoneShowsUploadBack()
     auto *info = panel.findChild<QLabel *>(QStringLiteral("fileInfo"));
     QVERIFY(info);
     QCOMPARE(info->property("role").toString(), QStringLiteral("hintError"));
+}
+
+// 断开在线文件夹：文件夹、子文件夹、在线文件从文件区去掉，下载的副本删掉；用户自己放进去的本机文件挪到外面
+void TestFilePanel::disconnectsRemoteFolder()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    FileStore store;
+    const QString nas = store.addFolder(QStringLiteral("NAS2"));
+    store.setFolderRemote(nas, QStringLiteral("c7:/"));
+    const QString movies = store.addFolder(QStringLiteral("电影"), nas);
+    store.setFolderRemote(movies, QStringLiteral("c7:/电影"));
+    const RemoteRef ref{QStringLiteral("c7"), QStringLiteral("/电影/a.mp4")};
+    const QString cache = RemoteConnectionStore::cachePath(ref);
+    QVERIFY(QDir().mkpath(QFileInfo(cache).absolutePath()));
+    QFile file(cache);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("x");
+    file.close();
+    FileEntry online;
+    online.name = QStringLiteral("a");
+    online.path = cache;
+    online.remote = ref.toString();
+    online.folder = movies;
+    store.add(online);
+    FileEntry mine;
+    mine.name = QStringLiteral("mine");
+    mine.path = QStringLiteral("/nonexistent/mine.bin");
+    mine.folder = nas;
+    store.add(mine);
+
+    FilePanel panel(&store);
+    panel.resize(320, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QList<QAction *> actions = panel.findChildren<QAction *>(QStringLiteral("disconnectRemoteFolder"));
+    QCOMPARE(actions.size(), 1);  // 只有最上层的在线文件夹能断开，子文件夹跟着云端走
+    QTimer::singleShot(0, [] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(box);
+        QVERIFY(box->text().contains(QStringLiteral("1 个副本")));
+        for (QAbstractButton *b : box->buttons())
+            if (b->text() == QStringLiteral("断开"))
+                b->click();
+    });
+    actions.first()->trigger();
+    QVERIFY(!store.folders().contains(nas));
+    QVERIFY(!store.folders().contains(movies));
+    QVERIFY(!QFileInfo::exists(cache));
+    QCOMPARE(store.count(), 1);
+    QCOMPARE(store.at(0).name, QStringLiteral("mine"));
+    QVERIFY(store.at(0).folder.isEmpty());
 }
 
 int main(int argc, char **argv)

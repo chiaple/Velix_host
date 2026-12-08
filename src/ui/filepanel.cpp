@@ -635,11 +635,21 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
         sync->setToolTip(tr("重新读取在线文件夹：新增的文件添加进来，在线已删除的移除。展开文件夹时也会自动读取"));
         connect(sync, &QAction::triggered, this, [this, folder] { refreshRemoteFolder(folder, true); });
     }
+    // 在线文件夹最上层：「断开」(整个从文件区去掉，云端不动)；在线的子文件夹跟着云端走，不能单独删
+    const bool onlineRoot = online && (FileStore::folderParent(folder).isEmpty()
+                                       || m_store->folderRemote(FileStore::folderParent(folder)).isEmpty());
     if (!folder.isEmpty()) {
         connect(menu->addAction(tr("新建子文件夹…")), &QAction::triggered, this, [this, folder] { newFolder(folder); });
         connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
-        menu->addSeparator();
-        connect(menu->addAction(tr("删除文件夹…")), &QAction::triggered, this, [this, folder] { removeFolder(folder); });
+        if (onlineRoot) {
+            menu->addSeparator();
+            QAction *disconnect = menu->addAction(tr("断开在线文件夹…"));
+            disconnect->setObjectName(QStringLiteral("disconnectRemoteFolder"));
+            connect(disconnect, &QAction::triggered, this, [this, folder] { disconnectRemoteFolder(folder); });
+        } else if (!online) {
+            menu->addSeparator();
+            connect(menu->addAction(tr("删除文件夹…")), &QAction::triggered, this, [this, folder] { removeFolder(folder); });
+        }
     }
     more->setMenu(menu);
     more->setProperty("role", "folderMore");  // 样式表里去掉右下角的小三角
@@ -1262,6 +1272,80 @@ void FilePanel::removeFolder(const QString &folder)
                                  .arg(FileStore::folderName(folder), parent.isEmpty() ? tr("最外面(文件放进「未分类」)") : where);
     if (QMessageBox::question(this, tr("删除文件夹"), question) == QMessageBox::Yes)
         m_store->removeFolder(folder);
+}
+
+// 断开在线文件夹：文件夹(连同子文件夹)和里面的在线文件从文件区去掉，下载到本机的副本一起删，云端不动。
+// 用户自己放进去的本机文件留着(挪到外面)
+void FilePanel::disconnectRemoteFolder(const QString &folder)
+{
+    const QString prefix = folder + QLatin1Char('/');
+    QStringList onlineIds;
+    QStringList caches;
+    int saved = 0;
+    int modified = 0;
+    int local = 0;
+    for (int i = 0; i < m_store->count(); ++i) {
+        const FileEntry &entry = m_store->at(i);
+        if (entry.folder != folder && !entry.folder.startsWith(prefix))
+            continue;
+        if (entry.remote.isEmpty()) {
+            ++local;
+            continue;
+        }
+        onlineIds.append(entry.id);
+        const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(entry.remote));
+        if (!cache.isEmpty() && QFileInfo(entry.path).isFile()
+            && QFileInfo(entry.path).absoluteFilePath() == QFileInfo(cache).absoluteFilePath()) {
+            caches.append(cache);
+            ++saved;
+            if (entry.remoteGone || entry.localCopyModified())
+                ++modified;
+        }
+    }
+    QString text = tr("断开在线文件夹「%1」？\n文件夹及其中 %n 个在线文件将从文件区移除，云端文件不受影响。", nullptr,
+                      int(onlineIds.size()))
+                       .arg(FileStore::folderName(folder));
+    if (saved > 0)
+        text += QLatin1Char('\n') + tr("已保存到本机的 %n 个副本将一并删除。", nullptr, saved);
+    if (modified > 0)
+        text += QLatin1Char('\n') + tr("其中 %n 个本机副本有修改且未上传，修改将丢失。", nullptr, modified);
+    if (local > 0)
+        text += QLatin1Char('\n') + tr("文件夹中的 %n 个本机文件将保留，移至外层。", nullptr, local);
+    QMessageBox box(QMessageBox::Question, tr("断开在线文件夹"), text, QMessageBox::Cancel, this);
+    QPushButton *confirm = box.addButton(tr("断开"), QMessageBox::AcceptRole);
+    confirm->setProperty("role", "danger");
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != confirm)
+        return;
+
+    if (m_folderSaving.contains(folder))
+        m_folderSaving[folder].cancelled = true;
+    QStringList nested;
+    for (const QString &f : m_store->folders())
+        if (f == folder || f.startsWith(prefix))
+            nested.append(f);
+    std::sort(nested.begin(), nested.end(), [](const QString &a, const QString &b) {
+        return FileStore::folderDepth(a) > FileStore::folderDepth(b);
+    });
+    {
+        const QSignalBlocker blocker(m_store);
+        m_store->removeFiles(onlineIds);
+        for (const QString &f : std::as_const(nested)) {
+            m_store->setFolderRemote(f, QString());
+            m_store->removeFolder(f);  // 剩下的本机文件逐层挪到外面
+            m_lastRefresh.remove(f);
+            m_collapsed.remove(f);
+        }
+    }
+    emit m_store->changed();
+    for (const QString &cache : std::as_const(caches)) {
+        bool stillUsed = false;  // 别处(另一个在线文件夹)还指着同一个副本就不删
+        for (int i = 0; i < m_store->count() && !stillUsed; ++i)
+            stillUsed = QFileInfo(m_store->at(i).path).absoluteFilePath() == QFileInfo(cache).absoluteFilePath();
+        if (!stillUsed)
+            QFile::remove(cache);
+    }
 }
 
 void FilePanel::edit(const QString &id, const QString &newPath, const QString &newFolder)
