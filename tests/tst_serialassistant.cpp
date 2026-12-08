@@ -3,6 +3,7 @@
 
 #include <QAction>
 #include <QClipboard>
+#include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QLineEdit>
@@ -10,6 +11,9 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QTimer>
+
+#include <algorithm>
 
 #include "ui/consolepanel.h"
 #include "ui/consoletile.h"
@@ -37,7 +41,16 @@ private:
     }
     static QString shownText(SerialAssistantTile *tile)
     {
-        QTest::qWait(60);  // 显示攒 30 ms 一起写
+        // 显示攒 30 ms 一起写：等攒的都写完(CI 机器慢，不能只等固定时间)
+        QTest::qWait(40);
+        QElapsedTimer waited;
+        waited.start();
+        const auto flushing = [tile] {
+            const auto timers = tile->findChildren<QTimer *>();
+            return std::any_of(timers.cbegin(), timers.cend(), [](QTimer *t) { return t->isActive() && t->isSingleShot(); });
+        };
+        while (flushing() && waited.elapsed() < 3000)
+            QTest::qWait(10);
         return tile->findChild<QPlainTextEdit *>()->toPlainText();
     }
 
