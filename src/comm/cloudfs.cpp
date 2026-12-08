@@ -346,13 +346,13 @@ void CloudFs::listFolder(const QString &path, const ItemsDone &done)
     };
 
     if (kind == QLatin1String("onedrive") || kind == QLatin1String("sharepoint")) {
-        graphPrefix([=, this](const QString &prefix, const QString &error) {
+        graphPrefix([=](const QString &prefix, const QString &error) {
             if (!error.isEmpty()) {
                 done({}, error);
                 return;
             }
             auto page = std::make_shared<std::function<void(QUrl)>>();
-            *page = [=, this](const QUrl &url) {
+            *page = [=](const QUrl &url) {
                 send([this, url] { return m_net->get(request(url)); }, [=](QNetworkReply *reply) {
                     if (fail(reply))
                         return;
@@ -371,13 +371,13 @@ void CloudFs::listFolder(const QString &path, const ItemsDone &done)
             (*page)(first);
         });
     } else if (kind == QLatin1String("googledrive")) {
-        resolveId(base, [=, this](const QString &id, const QString &error) {
+        resolveId(base, [=](const QString &id, const QString &error) {
             if (!error.isEmpty()) {
                 done({}, error);
                 return;
             }
             auto page = std::make_shared<std::function<void(QString)>>();
-            *page = [=, this](const QString &token) {
+            *page = [=](const QString &token) {
                 QUrl url = join(m_provider.apiBase, QStringLiteral("/files"));
                 QUrlQuery query;
                 query.addQueryItem(QStringLiteral("q"), QStringLiteral("'%1' in parents and trashed=false").arg(id));
@@ -388,7 +388,7 @@ void CloudFs::listFolder(const QString &path, const ItemsDone &done)
                 if (!token.isEmpty())
                     query.addQueryItem(QStringLiteral("pageToken"), token);
                 url.setQuery(query);
-                send([this, url] { return m_net->get(request(url)); }, [=, this](QNetworkReply *reply) {
+                send([this, url] { return m_net->get(request(url)); }, [=](QNetworkReply *reply) {
                     if (fail(reply))
                         return;
                     QString next;
@@ -403,7 +403,7 @@ void CloudFs::listFolder(const QString &path, const ItemsDone &done)
         });
     } else if (kind == QLatin1String("dropbox")) {
         auto page = std::make_shared<std::function<void(QString)>>();
-        *page = [=, this](const QString &cursor) {
+        *page = [=](const QString &cursor) {
             const QUrl url = join(m_provider.apiBase, cursor.isEmpty() ? QStringLiteral("/files/list_folder")
                                                                        : QStringLiteral("/files/list_folder/continue"));
             const QJsonObject arg = cursor.isEmpty()
@@ -428,20 +428,20 @@ void CloudFs::listFolder(const QString &path, const ItemsDone &done)
         };
         (*page)(QString());
     } else if (kind == QLatin1String("box")) {
-        resolveId(base, [=, this](const QString &id, const QString &error) {
+        resolveId(base, [=](const QString &id, const QString &error) {
             if (!error.isEmpty()) {
                 done({}, error);
                 return;
             }
             auto page = std::make_shared<std::function<void(int)>>();
-            *page = [=, this](int offset) {
+            *page = [=](int offset) {
                 QUrl url = join(m_provider.apiBase, QStringLiteral("/folders/%1/items").arg(id));
                 QUrlQuery query;
                 query.addQueryItem(QStringLiteral("fields"), QStringLiteral("id,type,name,size,modified_at"));
                 query.addQueryItem(QStringLiteral("limit"), QStringLiteral("1000"));
                 query.addQueryItem(QStringLiteral("offset"), QString::number(offset));
                 url.setQuery(query);
-                send([this, url] { return m_net->get(request(url)); }, [=, this](QNetworkReply *reply) {
+                send([this, url] { return m_net->get(request(url)); }, [=](QNetworkReply *reply) {
                     if (fail(reply))
                         return;
                     int total = 0;
@@ -480,20 +480,20 @@ void CloudFs::contentRequest(const QString &path, const ContentDone &done)
     auto failed = [done](const QString &error) { done(QNetworkRequest(), QByteArray(), error); };
 
     if (kind == QLatin1String("onedrive") || kind == QLatin1String("sharepoint")) {
-        graphPrefix([=, this](const QString &prefix, const QString &error) {
+        graphPrefix([=](const QString &prefix, const QString &error) {
             if (!error.isEmpty())
                 return failed(error);
-            withToken([=, this](const QString &tokenError) {
+            withToken([=](const QString &tokenError) {
                 if (!tokenError.isEmpty())
                     return failed(tokenError);
                 done(request(graphItemUrl(prefix, remote, QStringLiteral("content"))), "GET", QString());
             });
         });
     } else if (kind == QLatin1String("googledrive") || kind == QLatin1String("box")) {
-        resolveId(remote, [=, this](const QString &id, const QString &error) {
+        resolveId(remote, [=](const QString &id, const QString &error) {
             if (!error.isEmpty())
                 return failed(error);
-            withToken([=, this](const QString &tokenError) {
+            withToken([=](const QString &tokenError) {
                 if (!tokenError.isEmpty())
                     return failed(tokenError);
                 QUrl url;
@@ -507,7 +507,7 @@ void CloudFs::contentRequest(const QString &path, const ContentDone &done)
             });
         });
     } else if (kind == QLatin1String("dropbox")) {
-        withToken([=, this](const QString &tokenError) {
+        withToken([=](const QString &tokenError) {
             if (!tokenError.isEmpty())
                 return failed(tokenError);
             QNetworkRequest r = request(join(m_provider.contentBase, QStringLiteral("/files/download")));
@@ -523,7 +523,7 @@ void CloudFs::contentRequest(const QString &path, const ContentDone &done)
 void CloudFs::download(const QString &path, const QString &localFile)
 {
     const QString remote = remoteNormalizePath(path);
-    contentRequest(remote, [=, this](const QNetworkRequest &r, const QByteArray &verb, const QString &error) {
+    contentRequest(remote, [=](const QNetworkRequest &r, const QByteArray &verb, const QString &error) {
         if (!error.isEmpty())
             emit downloaded(remote, localFile, error);
         else
@@ -535,14 +535,14 @@ void CloudFs::readRange(const QString &path, qint64 offset, qint64 length, quint
 {
     const QString remote = remoteNormalizePath(path);
     auto attempt = std::make_shared<std::function<void(bool)>>();
-    *attempt = [=, this](bool retried) {
-        contentRequest(remote, [=, this](const QNetworkRequest &r, const QByteArray &verb, const QString &error) {
+    *attempt = [=](bool retried) {
+        contentRequest(remote, [=](const QNetworkRequest &r, const QByteArray &verb, const QString &error) {
             if (!error.isEmpty()) {
                 auto keep = std::move(*attempt);
                 emit rangeRead(tag, {}, -1, error);
                 return;
             }
-            remoteHttpRange(m_net, r, verb, offset, length, this, [=, this](const RemoteRangeResult &result) {
+            remoteHttpRange(m_net, r, verb, offset, length, this, [=](const RemoteRangeResult &result) {
                 if (result.status == 401 && !retried) {
                     m_credentials.expires = QDateTime();  // 令牌被拒：刷新后再读一次
                     (*attempt)(true);
@@ -563,7 +563,7 @@ void CloudFs::readRange(const QString &path, qint64 offset, qint64 length, quint
 
     const auto cached = m_rangeUrls.constFind(remote);
     if (cached != m_rangeUrls.constEnd() && cached->expires > QDateTime::currentDateTimeUtc()) {
-        remoteHttpRange(m_net, request(cached->url, false), "GET", offset, length, this, [=, this](const RemoteRangeResult &result) {
+        remoteHttpRange(m_net, request(cached->url, false), "GET", offset, length, this, [=](const RemoteRangeResult &result) {
             if (result.status == 401 || result.status == 403 || result.status == 404 || result.status == 410) {
                 // 临时签名链接过期或失效：清缓存后走原路径重新获取
                 m_rangeUrls.remove(remote);
@@ -595,7 +595,7 @@ void CloudFs::downloadTo(const QString &path, const QString &localFile, const QN
         return;
     }
     auto start = std::make_shared<std::function<void(QNetworkRequest, QByteArray, int)>>();
-    *start = [=, this](const QNetworkRequest &r, const QByteArray &method, int hops) {
+    *start = [=](const QNetworkRequest &r, const QByteArray &method, int hops) {
         QNetworkReply *reply = m_net->sendCustomRequest(r, method, body);
         track(reply);
         connect(reply, &QNetworkReply::readyRead, this, [reply, file] {
@@ -608,7 +608,7 @@ void CloudFs::downloadTo(const QString &path, const QString &localFile, const QN
             if (status >= 200 && status < 300)
                 emit downloadProgress(path, received, total);
         });
-        connect(reply, &QNetworkReply::finished, this, [=, this] {
+        connect(reply, &QNetworkReply::finished, this, [=] {
             reply->deleteLater();
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             if (status >= 300 && status < 400 && hops < 5) {
@@ -707,7 +707,7 @@ void CloudFs::upload(const QString &localFile, const QString &path)
 
 void CloudFs::uploadGraph(const QString &path, const FilePtr &file, const Done &finish)
 {
-    graphPrefix([=, this](const QString &prefix, const QString &error) {
+    graphPrefix([=](const QString &prefix, const QString &error) {
         if (!error.isEmpty())
             return finish(error);
         const qint64 size = file->size();
@@ -716,22 +716,22 @@ void CloudFs::uploadGraph(const QString &path, const FilePtr &file, const Done &
             file->seek(0);
             const QByteArray body = file->readAll();
             const QUrl url = graphItemUrl(prefix, path, QStringLiteral("content"));
-            send([=, this] {
+            send([=] {
                 QNetworkRequest r = request(url);
                 r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
                 QNetworkReply *reply = m_net->put(r, body);
                 watchProgress(reply, path, 0, size);
                 return reply;
-            }, [=, this](QNetworkReply *reply) { finish(failure(reply)); });
+            }, [=](QNetworkReply *reply) { finish(failure(reply)); });
             return;
         }
         const QUrl url = graphItemUrl(prefix, path, QStringLiteral("createUploadSession"));
         const QByteArray body = jsonBody({{"item", QJsonObject{{"@microsoft.graph.conflictBehavior", "replace"}}}});
-        send([=, this] {
+        send([=] {
             QNetworkRequest r = request(url);
             r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
             return m_net->post(r, body);
-        }, [=, this](QNetworkReply *reply) {
+        }, [=](QNetworkReply *reply) {
             if (const QString e = failure(reply); !e.isEmpty())
                 return finish(e);
             const QUrl uploadUrl(QJsonDocument::fromJson(reply->readAll()).object().value("uploadUrl").toString());
@@ -739,7 +739,7 @@ void CloudFs::uploadGraph(const QString &path, const FilePtr &file, const Done &
                 return finish(tr("服务器未返回上传地址"));
             const qint64 chunkSize = g_testChunk ? g_testChunk : 320 * 1024 * 32;  // 10 MB
             auto next = std::make_shared<std::function<void(qint64)>>();
-            *next = [=, this](qint64 offset) {
+            *next = [=](qint64 offset) {
                 file->seek(offset);
                 const QByteArray chunk = file->read(qMin(chunkSize, size - offset));
                 // 上传地址自带授权，不能再带令牌
@@ -749,7 +749,7 @@ void CloudFs::uploadGraph(const QString &path, const FilePtr &file, const Done &
                 QNetworkReply *put = m_net->put(r, chunk);
                 track(put);
                 watchProgress(put, path, offset, size);
-                connect(put, &QNetworkReply::finished, this, [=, this] {
+                connect(put, &QNetworkReply::finished, this, [=] {
                     put->deleteLater();
                     if (const QString e = failure(put); !e.isEmpty()) {
                         *next = nullptr;
@@ -781,41 +781,41 @@ void CloudFs::uploadDropbox(const QString &path, const FilePtr &file, const Done
     };
     // 150 MB 以内一次传完；更大的用上传会话分块
     if (size <= (g_testSimpleMax ? g_testSimpleMax : 150 * 1024 * 1024)) {
-        send([=, this] {
+        send([=] {
             file->seek(0);
             QNetworkReply *reply = post(QStringLiteral("/files/upload"), commit, file->readAll());
             watchProgress(reply, path, 0, size);
             return reply;
-        }, [=, this](QNetworkReply *reply) { finish(failure(reply)); });
+        }, [=](QNetworkReply *reply) { finish(failure(reply)); });
         return;
     }
     const qint64 chunkSize = g_testChunk ? g_testChunk : 16 * 1024 * 1024;
     send([=] { return post(QStringLiteral("/files/upload_session/start"), QJsonObject{{"close", false}}, QByteArray()); },
-         [=, this](QNetworkReply *reply) {
+         [=](QNetworkReply *reply) {
         if (const QString e = failure(reply); !e.isEmpty())
             return finish(e);
         const QString session = QJsonDocument::fromJson(reply->readAll()).object().value("session_id").toString();
         if (session.isEmpty())
             return finish(tr("服务器未返回上传会话"));
         auto next = std::make_shared<std::function<void(qint64)>>();
-        *next = [=, this](qint64 offset) {
+        *next = [=](qint64 offset) {
             const QJsonObject cursor{{"session_id", session}, {"offset", double(offset)}};
             if (offset >= size) {
                 auto keep = std::move(*next);
                 send([=] {
                     return post(QStringLiteral("/files/upload_session/finish"),
                                 QJsonObject{{"cursor", cursor}, {"commit", commit}}, QByteArray());
-                }, [=, this](QNetworkReply *done) { finish(failure(done)); });
+                }, [=](QNetworkReply *done) { finish(failure(done)); });
                 return;
             }
             file->seek(offset);
             const QByteArray chunk = file->read(qMin(chunkSize, size - offset));
-            send([=, this] {
+            send([=] {
                 QNetworkReply *put = post(QStringLiteral("/files/upload_session/append_v2"),
                                           QJsonObject{{"cursor", cursor}, {"close", false}}, chunk);
                 watchProgress(put, path, offset, size);
                 return put;
-            }, [=, this](QNetworkReply *put) {
+            }, [=](QNetworkReply *put) {
                 if (const QString e = failure(put); !e.isEmpty()) {
                     *next = nullptr;
                     return finish(e);
@@ -832,7 +832,7 @@ void CloudFs::uploadById(const QString &path, const FilePtr &file, const Done &f
     // 按编号访问：先把目标文件夹列一遍，拿到文件夹的编号，看有没有同名文件(有就传新版本)
     const QString parent = parentPath(path);
     m_ids.remove(path);
-    listFolder(parent, [=, this](const QList<RemoteItem> &items, const QString &error) {
+    listFolder(parent, [=](const QList<RemoteItem> &items, const QString &error) {
         if (!error.isEmpty())
             return finish(error == tr("在线位置中不存在该路径") ? tr("在线位置中不存在目标文件夹") : error);
         for (const RemoteItem &item : items)
@@ -860,12 +860,12 @@ void CloudFs::uploadGoogle(const QString &path, const QString &parentId, const Q
     const QByteArray meta = fileId.isEmpty() ? jsonBody({{"name", name}, {"parents", QJsonArray{parentId}}})
                                              : jsonBody({});
     const QByteArray verb = fileId.isEmpty() ? "POST" : "PATCH";
-    send([=, this] {
+    send([=] {
         QNetworkRequest r = request(url);
         r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json; charset=UTF-8"));
         r.setRawHeader("X-Upload-Content-Length", QByteArray::number(size));
         return m_net->sendCustomRequest(r, verb, meta);
-    }, [=, this](QNetworkReply *reply) {
+    }, [=](QNetworkReply *reply) {
         if (const QString e = failure(reply); !e.isEmpty())
             return finish(e);
         const QUrl location(QString::fromUtf8(reply->rawHeader("Location")));
@@ -877,7 +877,7 @@ void CloudFs::uploadGoogle(const QString &path, const QString &parentId, const Q
         QNetworkReply *put = m_net->put(r, file.get());
         track(put);
         watchProgress(put, path, 0, size);
-        connect(put, &QNetworkReply::finished, this, [=, this] {
+        connect(put, &QNetworkReply::finished, this, [=] {
             put->deleteLater();
             const QString e = failure(put);
             if (e.isEmpty()) {
@@ -899,7 +899,7 @@ void CloudFs::uploadBox(const QString &path, const QString &parentId, const QStr
                                                                    : QStringLiteral("/files/%1/content").arg(fileId));
     const QByteArray attributes = fileId.isEmpty() ? jsonBody({{"name", name}, {"parent", QJsonObject{{"id", parentId}}}})
                                                    : jsonBody({{"name", name}});
-    send([=, this] {
+    send([=] {
         auto *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
         QHttpPart attr;
         attr.setHeader(QNetworkRequest::ContentDispositionHeader, QStringLiteral("form-data; name=\"attributes\""));
@@ -916,7 +916,7 @@ void CloudFs::uploadBox(const QString &path, const QString &parentId, const QStr
         multi->setParent(reply);
         watchProgress(reply, path, 0, size);
         return reply;
-    }, [=, this](QNetworkReply *reply) {
+    }, [=](QNetworkReply *reply) {
         const QString e = failure(reply);
         if (e.isEmpty()) {
             const QJsonArray entries = QJsonDocument::fromJson(reply->readAll()).object().value("entries").toArray();
@@ -939,11 +939,11 @@ void CloudFs::uploadBoxChunked(const QString &path, const QString &parentId, con
     if (fileId.isEmpty())
         create.insert("folder_id", parentId);
     const QByteArray body = jsonBody(create);
-    send([=, this] {
+    send([=] {
         QNetworkRequest r = request(url);
         r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
         return m_net->post(r, body);
-    }, [=, this](QNetworkReply *reply) {
+    }, [=](QNetworkReply *reply) {
         if (const QString e = failure(reply); !e.isEmpty())
             return finish(e);
         const QJsonObject session = QJsonDocument::fromJson(reply->readAll()).object();
@@ -956,15 +956,15 @@ void CloudFs::uploadBoxChunked(const QString &path, const QString &parentId, con
         auto parts = std::make_shared<QJsonArray>();
         auto whole = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha1);
         auto commit = std::make_shared<std::function<void()>>();
-        *commit = [=, this] {
+        *commit = [=] {
             const QByteArray commitBody = jsonBody({{"parts", *parts}});
             const QByteArray digest = shaDigest(whole->result());
-            send([=, this] {
+            send([=] {
                 QNetworkRequest r = request(commitUrl);
                 r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
                 r.setRawHeader("Digest", digest);
                 return m_net->post(r, commitBody);
-            }, [=, this](QNetworkReply *done) {
+            }, [=](QNetworkReply *done) {
                 const int status = done ? done->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
                 if (status == 202) {  // 服务器还在处理各块：过一会儿再提交
                     const int wait = qBound(1, done->rawHeader("Retry-After").toInt(), 30);
@@ -982,7 +982,7 @@ void CloudFs::uploadBoxChunked(const QString &path, const QString &parentId, con
             });
         };
         auto next = std::make_shared<std::function<void(qint64)>>();
-        *next = [=, this](qint64 offset) {
+        *next = [=](qint64 offset) {
             if (offset >= size) {
                 auto keep = std::move(*next);
                 (*commit)();
@@ -994,7 +994,7 @@ void CloudFs::uploadBoxChunked(const QString &path, const QString &parentId, con
             const QByteArray digest = shaDigest(QCryptographicHash::hash(chunk, QCryptographicHash::Sha1));
             const QByteArray range = QStringLiteral("bytes %1-%2/%3")
                                          .arg(offset).arg(offset + chunk.size() - 1).arg(size).toLatin1();
-            send([=, this] {
+            send([=] {
                 QNetworkRequest r = request(partUrl);
                 r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
                 r.setRawHeader("Content-Range", range);
@@ -1002,7 +1002,7 @@ void CloudFs::uploadBoxChunked(const QString &path, const QString &parentId, con
                 QNetworkReply *put = m_net->put(r, chunk);
                 watchProgress(put, path, offset, size);
                 return put;
-            }, [=, this](QNetworkReply *put) {
+            }, [=](QNetworkReply *put) {
                 if (const QString e = failure(put); !e.isEmpty()) {
                     *next = nullptr;
                     *commit = nullptr;

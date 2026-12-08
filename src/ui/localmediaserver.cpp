@@ -516,7 +516,7 @@ void LocalMediaServer::serveRemote(QTcpSocket *socket, const QByteArray &method,
     }
     // 还不知道文件多大：直接顺手读第 0 块(1 MB)，同时拿到总大小并缓存开头，省掉一次往返
     QPointer<QTcpSocket> guard(socket);
-    source->probeWaiters.append([=, this](const QString &error) {
+    source->probeWaiters.append([=](const QString &error) {
         if (!guard)
             return;
         if (!error.isEmpty() || source->total < 0) {
