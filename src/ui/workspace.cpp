@@ -93,6 +93,7 @@
 #include "ui/switchtile.h"
 #include "ui/tilecanvas.h"
 #include "ui/videotile.h"
+#include "ui/filebrowsertile.h"
 #include "ui/timelinebar.h"
 #include "ui/valuetile.h"
 #include "ui/waveformtile.h"
@@ -141,6 +142,7 @@ const TileKind kTileKinds[] = {
     {"console", QT_TRANSLATE_NOOP("Workspace", "终端"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "查看设备收发文本，并像普通终端一样直接输入命令；右键可切换十六进制显示、逐键模式，发送指令和文件。")},
     {"serial", QT_TRANSLATE_NOOP("Workspace", "串口助手"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "传统串口调试助手：上方接收区可切换文本 / 十六进制、显示时间戳和收发计数，下方发送区支持十六进制发送、定时发送、指令和文件。")},
     {"frames", QT_TRANSLATE_NOOP("Workspace", "协议帧"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "检查协议帧、原始十六进制、解析值和异常原因。")},
+    {"filebrowser", QT_TRANSLATE_NOOP("Workspace", "文件管理器"), QT_TRANSLATE_NOOP("Workspace", "媒体"), QT_TRANSLATE_NOOP("Workspace", "以方格(带缩略图)或列表浏览文件区的文件和文件夹，可搜索、只看收藏；双击视频在视频播放器控件中播放。")},
     {"video", QT_TRANSLATE_NOOP("Workspace", "视频播放器"), QT_TRANSLATE_NOOP("Workspace", "媒体"), QT_TRANSLATE_NOOP("Workspace", "播放文件区、本机或在线视频，对照设备运行录像；支持逐帧、倍速、镜像和截图。")},
     // 「实验」：展示、演示性质的控件，调试时一般用不上，放在控件库最后一类，不跟常用的混在一起
     {"particles", QT_TRANSLATE_NOOP("Workspace", "粒子流"), QT_TRANSLATE_NOOP("Workspace", "实验"), QT_TRANSLATE_NOOP("Workspace", "通过粒子流动展现实时通道变化。")},
@@ -813,6 +815,13 @@ Tile *Workspace::createTile(const QString &typeName)
     }
     else if (type == QLatin1String("video"))
         tile = new VideoTile(tr("视频播放器 %1").arg(number), m_files);
+    else if (type == QLatin1String("filebrowser")) {
+        auto *browser = new FileBrowserTile(tr("文件管理器 %1").arg(number), m_files);
+        connect(browser, &FileBrowserTile::playRequested, this, [this, browser](const QString &id) {
+            playInVideoTile(browser, id);
+        });
+        tile = browser;
+    }
     else if (type == QLatin1String("waveform"))
         tile = new WaveformTile(tr("示波器 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("button")) {
@@ -944,6 +953,31 @@ Tile *Workspace::createTile(const QString &typeName)
         if (isOpenTile(tile)) emit commandRequested(payload);
     });
     return tile;
+}
+
+// 文件管理器双击视频：先找同一页(含独立窗口)上的视频播放器，没有再找当前页、其他页(切过去)
+void Workspace::playInVideoTile(FileBrowserTile *browser, const QString &fileId)
+{
+    auto firstVideo = [](TileCanvas *canvas) -> VideoTile * {
+        if (!canvas)
+            return nullptr;
+        for (Tile *tile : canvas->tiles())
+            if (auto *video = qobject_cast<VideoTile *>(tile))
+                return video;
+        return nullptr;
+    };
+    VideoTile *video = firstVideo(canvasOf(browser));
+    if (!video)
+        video = firstVideo(canvasAt(m_stack->currentIndex()));
+    for (int i = 0; !video && i < m_stack->count(); ++i) {
+        if ((video = firstVideo(canvasAt(i))))
+            switchToPage(i);
+    }
+    if (!video) {
+        browser->showMessage(tr("工作台上没有视频播放器控件，请先添加一个"), true);
+        return;
+    }
+    video->playFile(fileId);
 }
 
 bool Workspace::isOpenTile(const Tile *tile) const

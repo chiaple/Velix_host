@@ -53,7 +53,9 @@ public:
 
     bool hasSource() const { return m_source.isValid(); }
     QString sourceLabel() const { return m_sourceLabel; }
-    QImage currentFrame() const;  // 正在显示的画面(缩放过的)
+    QImage currentFrame() const;
+    // 播放文件区里的一个视频(文件管理器控件双击时用)；找不到、不存在返回 false 并提示
+    bool playFile(const QString &fileId) { return playFileEntry(fileId, true); }  // 正在显示的画面(缩放过的)
 
     // 按缩放、镜像转换一帧：后台线程用，测试也用
     static QImage scaleFrame(const QImage &frame, const QSize &target, bool cover, bool mirror);

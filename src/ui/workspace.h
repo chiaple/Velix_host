@@ -29,6 +29,7 @@ class QToolButton;
 class ChannelStore;
 class QMenu;
 class FileStore;
+class FileBrowserTile;
 class FrameLog;
 class FunctionManager;
 class CommandStore;
@@ -186,6 +187,7 @@ private:
     bool m_flowResultSuccess = false;
     std::function<QString()> m_flowMonitor;
     TileCanvas *canvasOf(const Tile *tile) const;  // 控件属于哪一页(在独立窗口里的也算)；已关闭的返回空
+    void playInVideoTile(FileBrowserTile *browser, const QString &fileId);
     TileCanvas *currentCanvas() const;
 
     void removeTile(Tile *tile);

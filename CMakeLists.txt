@@ -588,6 +588,10 @@ qt_add_executable(appVelixHost
     src/ui/nativeclip.h
     src/ui/videotile.h
     src/ui/videotile.cpp
+    src/ui/filebrowsertile.h
+    src/ui/filebrowsertile.cpp
+    src/ui/thumbnailcache.h
+    src/ui/thumbnailcache.cpp
     src/ui/theme.cpp
     src/ui/standardbuttontext.h
     src/ui/standardbuttontext.cpp
@@ -668,6 +672,9 @@ qt_add_resources(appVelixHost "theme"
         src/style/cloud.svg
         src/style/star.svg
         src/style/star-filled.svg
+        src/style/folder.svg
+        src/style/view-grid.svg
+        src/style/view-list.svg
         src/style/video-play.svg
         src/style/video-pause.svg
         src/style/video-prev.svg
@@ -1320,6 +1327,28 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     endif()
     qt_add_resources(tst_videotile "test_video_colors" PREFIX "/" BASE src FILES src/style/colors.json)
     add_test(NAME tst_videotile COMMAND tst_videotile)
+
+    # 文件管理器控件：方格 / 列表、文件夹、搜索、收藏、缩略图(图片和视频)
+    qt_add_executable(tst_filebrowser tests/tst_filebrowser.cpp
+        src/ui/filebrowsertile.cpp src/ui/filebrowsertile.h
+        src/ui/thumbnailcache.cpp src/ui/thumbnailcache.h
+        src/ui/localmediaserver.cpp src/ui/localmediaserver.h
+        src/ui/elidedlabel.cpp src/ui/elidedlabel.h
+        src/ui/tile.cpp src/ui/tile.h
+        src/ui/revealhover.cpp src/ui/revealhover.h
+        src/ui/theme.cpp src/ui/theme.h)
+    target_link_libraries(tst_filebrowser PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Svg)
+    if(TARGET Qt6::Multimedia)
+        target_link_libraries(tst_filebrowser PRIVATE Qt6::Multimedia)
+        if(WIN32)
+            target_link_libraries(tst_filebrowser PRIVATE ole32)
+        endif()
+        target_compile_definitions(tst_filebrowser PRIVATE VELIX_HAS_MULTIMEDIA)
+    endif()
+    qt_add_resources(tst_filebrowser "test_filebrowser_style" PREFIX "/" BASE src FILES src/style/colors.json
+        src/style/star.svg src/style/star-filled.svg src/style/folder.svg src/style/file.svg
+        src/style/view-grid.svg src/style/view-list.svg src/style/arrow-up.svg src/style/video-play.svg)
+    add_test(NAME tst_filebrowser COMMAND tst_filebrowser)
 
 qt_add_executable(tst_serialassistant tests/tst_serialassistant.cpp
     src/ui/serialassistanttile.cpp src/ui/serialassistanttile.h
