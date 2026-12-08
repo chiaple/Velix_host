@@ -383,10 +383,15 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
                           : searching      ? QString(folder).replace(QLatin1Char('/'), QStringLiteral(" / "))
                                            : FileStore::folderName(folder);
     const bool online = !folder.isEmpty() && !m_store->folderRemote(folder).isEmpty();
-    header->setText(QStringLiteral("%1  %2  %3")
-                        .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
-                             online ? tr("%1 · 在线").arg(title) : title)
-                        .arg(count));
+    const QString base = QStringLiteral("%1  %2  %3")
+                             .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
+                                  online ? tr("%1 · 在线").arg(title) : title)
+                             .arg(count);
+    header->setProperty("baseText", base);
+    const QString note = m_syncNotes.value(folder);
+    header->setText(note.isEmpty() ? base : base + QStringLiteral("  · ") + note);
+    if (!folder.isEmpty())
+        m_folderHeaders.insert(folder, header);
     header->setToolTip(folder.isEmpty() ? (collapsed ? tr("展开") : tr("折叠"))
                                         : tr("单击%1。\n按住拖动到其他文件夹标题上：拖到上沿 / 下沿排在其前 / 后，"
                                              "拖到中间则放入其中")
@@ -932,27 +937,54 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
 void FilePanel::openRemote(const QString &folder)
 {
     RemoteBrowserDialog dialog(m_remote, m_store, folder, this);
+    // 「添加文件夹」由文件区在后台读：窗口开着时显示进度，关掉也不停
+    dialog.setFolderSyncStarter([this](const QString &target) { return syncRemoteFolder(target, true); });
     dialog.exec();
 }
 
-void FilePanel::syncRemoteFolder(const QString &folder)
+void FilePanel::setSyncNote(const QString &folder, const QString &note)
+{
+    if (note.isEmpty())
+        m_syncNotes.remove(folder);
+    else
+        m_syncNotes.insert(folder, note);
+    if (QPushButton *header = m_folderHeaders.value(folder)) {
+        const QString base = header->property("baseText").toString();
+        header->setText(note.isEmpty() ? base : base + QStringLiteral("  · ") + note);
+    }
+}
+
+RemoteFolderSync *FilePanel::syncRemoteFolder(const QString &folder, bool quiet)
 {
     const RemoteRef ref = RemoteRef::parse(m_store->folderRemote(folder));
     if (!ref.isValid() || m_syncingFolders.contains(folder))
-        return;
+        return nullptr;
     QString error;
+    // 挂在文件区上(不是「在线位置」窗口)：关掉窗口也接着读
     RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error);
     if (!sync) {
         QMessageBox::warning(this, tr("无法同步"), error);
-        return;
+        return nullptr;
     }
     m_syncingFolders.insert(folder);
-    connect(sync, &RemoteFolderSync::done, this, [this, folder](int added, const QString &error, bool truncated) {
+    setSyncNote(folder, tr("正在读取…"));
+    connect(sync, &RemoteFolderSync::progress, this, [this, folder](int, int files) {
+        setSyncNote(folder, tr("正在读取… 已找到 %n 个文件", nullptr, files));
+    });
+    connect(sync, &RemoteFolderSync::done, this, [this, folder, quiet](int added, const QString &error, bool truncated) {
         m_syncingFolders.remove(folder);
+        // 标题上留几秒结果
+        setSyncNote(folder, error.isEmpty() ? tr("已新增 %n 个文件", nullptr, added) : tr("部分读取失败"));
+        QTimer::singleShot(8000, this, [this, folder] {
+            if (!m_syncingFolders.contains(folder))
+                setSyncNote(folder, QString());
+        });
         const QString name = FileStore::folderName(folder);
         if (!error.isEmpty()) {
             QMessageBox::warning(this, tr("同步未完成"),
                                  tr("文件夹「%1」新增 %2 个文件，部分文件夹读取失败：\n%3").arg(name).arg(added).arg(error));
+        } else if (quiet) {
+            return;
         } else if (truncated) {
             QMessageBox::information(this, tr("同步完成"),
                                      tr("文件夹「%1」新增 %2 个文件(在线文件超过 %3 个，其余未添加)")
@@ -964,6 +996,7 @@ void FilePanel::syncRemoteFolder(const QString &folder)
         }
     });
     sync->start();
+    return sync;
 }
 
 void FilePanel::updateFromRemote(const QString &id)

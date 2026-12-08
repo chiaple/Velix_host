@@ -5,6 +5,8 @@
 #include <QPointer>
 #include <QString>
 
+#include <functional>
+
 #include "data/remoteconnections.h"
 
 class FileStore;
@@ -76,6 +78,12 @@ public:
     RemoteBrowserDialog(RemoteConnectionStore *connections, FileStore *files, const QString &folder,
                         QWidget *parent = nullptr);
 
+    // 「添加文件夹」交给谁读：文件区给一个在后台读的(关掉窗口也接着读)；没给就由窗口自己读
+    void setFolderSyncStarter(std::function<RemoteFolderSync *(const QString &folder)> starter)
+    {
+        m_folderSyncStarter = std::move(starter);
+    }
+
     // 把本机文件上传到当前浏览的在线文件夹(「上传文件…」按钮选好文件后调用)
     void uploadFiles(const QStringList &files);
 
@@ -111,6 +119,7 @@ private:
     QPushButton *m_addOnline;
     QPushButton *m_addFolder = nullptr;
     QPointer<RemoteFolderSync> m_folderSync;  // 「添加文件夹」读取中
+    std::function<RemoteFolderSync *(const QString &folder)> m_folderSyncStarter;
     QPointer<RemoteFs> m_fs;
     QPointer<RemoteFs> m_downloader;  // 「添加到文件区」下载中
     QString m_connectionId;

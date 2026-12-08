@@ -845,7 +845,14 @@ void RemoteBrowserDialog::addFolder()
         m_files->setFolderRemote(target, ref.toString());
     }
     QString error;
-    RemoteFolderSync *sync = RemoteFolderSync::create(m_connections, ref, m_files, target, this, &error);
+    RemoteFolderSync *sync = nullptr;
+    if (m_folderSyncStarter) {
+        sync = m_folderSyncStarter(target);  // 文件区在后台读，出错它自己提示
+        if (!sync)
+            return;
+    } else {
+        sync = RemoteFolderSync::create(m_connections, ref, m_files, target, this, &error);
+    }
     if (!sync) {
         m_status->setText(error);
         m_status->setProperty("role", "hintError");
@@ -855,7 +862,8 @@ void RemoteBrowserDialog::addFolder()
     m_folderSync = sync;
     const QString folderName = FileStore::folderName(target);
     connect(sync, &RemoteFolderSync::progress, this, [this](int folders, int files) {
-        m_status->setText(tr("正在读取在线文件夹… 已找到 %1 个文件(%2 个文件夹)").arg(files).arg(folders));
+        m_status->setText(tr("正在读取在线文件夹… 已找到 %1 个文件(%2 个文件夹)").arg(files).arg(folders)
+                          + (m_folderSyncStarter ? tr("\n在后台读取，可以关闭此窗口") : QString()));
     });
     connect(sync, &RemoteFolderSync::done, this, [this, folderName](int added, const QString &error, bool truncated) {
         QString text = tr("已添加 %1 个在线文件到文件夹「%2」").arg(added).arg(folderName);
@@ -869,10 +877,11 @@ void RemoteBrowserDialog::addFolder()
         m_folderSync = nullptr;  // 它随后跟着 RemoteFs 释放
         updateButtons();
     });
-    m_status->setText(tr("正在读取在线文件夹…"));
+    m_status->setText(m_folderSyncStarter ? tr("正在读取在线文件夹…\n在后台读取，可以关闭此窗口") : tr("正在读取在线文件夹…"));
     m_status->setProperty("role", "commandContent");
     Theme::repolish(m_status);
-    sync->start();
+    if (!m_folderSyncStarter)
+        sync->start();  // 文件区给的已经开始了
     updateButtons();
 }
 

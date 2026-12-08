@@ -15,6 +15,8 @@ class QLineEdit;
 class QScrollArea;
 class QVBoxLayout;
 class FileStore;
+class RemoteFolderSync;
+class QPushButton;
 struct FileEntry;
 class RemoteConnectionStore;
 
@@ -50,7 +52,10 @@ public:
     void addFile(const QString &folder = QString());
     // 「在线位置」窗口(#10)：浏览 WebDAV 等，选中的文件下载到本机缓存后加进 folder
     void openRemote(const QString &folder = QString());
-    void syncRemoteFolder(const QString &folder);  // 在线文件夹：补上在线位置里新增的文件
+    // 在线文件夹：补上在线位置里新增的文件。在后台读(属于文件区，关掉「在线位置」窗口也接着读)，
+    // 进度写在文件夹标题上。quiet：完成后不弹窗(「在线位置」窗口里添加的，窗口自己显示结果)，出错照样提示。
+    // 已经在读、关联不对返回空
+    RemoteFolderSync *syncRemoteFolder(const QString &folder, bool quiet = false);
 
 signals:
     void sendRequested(const QString &fileId);
@@ -92,6 +97,9 @@ private:
     RemoteConnectionStore *m_remote;
     QSet<QString> m_updating;
     QSet<QString> m_syncingFolders;  // 正在「与在线文件夹同步」的文件夹
+    QHash<QString, QString> m_syncNotes;  // 文件夹 → 标题后面写的进度 / 结果
+    QHash<QString, QPointer<QPushButton>> m_folderHeaders;  // 进度变了只改标题文字，不重建整个列表
+    void setSyncNote(const QString &folder, const QString &note);
     // CRC 缓存(见 fileInfoText)：路径 → 算的时候的大小、修改时间、结果
     struct CrcCache
     {
