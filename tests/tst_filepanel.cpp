@@ -12,10 +12,12 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <QTimer>
+#include <QLabel>
 
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
 #include "ui/filepanel.h"
+#include "ui/theme.h"
 
 class TestFilePanel : public QObject
 {
@@ -27,6 +29,7 @@ private slots:
     void releasesLocalCopy();
     void folderCountIncludesSubfolders();
     void folderReleasesLocalCopies();
+    void onlineFoldersInOwnSection();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -180,7 +183,7 @@ void TestFilePanel::folderCountIncludesSubfolders()
             texts.insert(header->property("folderPath").toString(), header->property("baseText").toString());
     QVERIFY2(texts.value(disk).endsWith(QStringLiteral("  1")), qPrintable(texts.value(disk)));  // e
     QVERIFY2(texts.value(e).endsWith(QStringLiteral("  3")), qPrintable(texts.value(e)));  // 两个子文件夹 + 一个文件
-    QVERIFY2(texts.value(fresh).endsWith(QStringLiteral("在线")), qPrintable(texts.value(fresh)));  // 没读过：不写数
+    QVERIFY2(texts.value(fresh).endsWith(QStringLiteral("新建文件夹")), qPrintable(texts.value(fresh)));  // 没读过：不写数
 }
 
 // 在线文件夹标题的云按钮：里面(含子文件夹)的在线文件都保存了显示勾，点一下确认后释放全部本机副本
@@ -232,5 +235,46 @@ void TestFilePanel::folderReleasesLocalCopies()
     QTRY_VERIFY(button() && !button()->property("saved").toBool());
 }
 
-QTEST_MAIN(TestFilePanel)
+// 本机文件夹和在线文件夹分两区：「本机」在上，「在线」在下，跟添加的先后无关
+void TestFilePanel::onlineFoldersInOwnSection()
+{
+    FileStore store;
+    const QString nas = store.addFolder(QStringLiteral("NAS"));
+    store.setFolderRemote(nas, QStringLiteral("c1:/"));
+    store.addFolder(QStringLiteral("电影"), nas);
+    const QString flash = store.addFolder(QStringLiteral("flash"));
+    FilePanel panel(&store);
+    panel.resize(320, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *scroll = panel.findChild<QScrollArea *>();
+    QStringList order;  // 从上到下：小标题写文字，文件夹写路径
+    QList<QPair<int, QString>> items;
+    for (QWidget *w : scroll->widget()->findChildren<QWidget *>()) {
+        if (!w->isVisible())
+            continue;
+        const int y = w->mapTo(scroll->widget(), QPoint()).y();
+        if (w->objectName() == QLatin1String("fileSectionTitle"))
+            items.append({y, static_cast<QLabel *>(w)->text()});
+        else if (w->property("role").toString() == QLatin1String("folderHeader"))
+            items.append({y, w->property("folderPath").toString()});
+    }
+    std::sort(items.begin(), items.end());
+    for (const auto &item : std::as_const(items))
+        order << item.second;
+    QCOMPARE(order, (QStringList{QStringLiteral("本机"), flash, QStringLiteral("在线"), nas, nas + QStringLiteral("/电影")}));
+    if (const QByteArray shot = qgetenv("VELIX_SCREENSHOT"); !shot.isEmpty()) {
+        QTest::qWait(100);
+        panel.grab().save(QString::fromLocal8Bit(shot));
+    }
+}
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    if (qEnvironmentVariableIsSet("VELIX_SCREENSHOT"))  // 截图时套上样式表，平时测试不用
+        Theme::apply(app);
+    TestFilePanel test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "tst_filepanel.moc"

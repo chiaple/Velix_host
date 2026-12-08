@@ -426,8 +426,29 @@ void FilePanel::rebuild()
     // 搜索时不分层：只列有对得上的文件的文件夹，标题写完整路径(主控 / Flash)
     const QString query = m_search->text();
     const bool searching = !query.trimmed().isEmpty();
-    const QStringList folders = m_store->folders();
+    // 本机的和在线的分两区：本机文件夹(连同未分类)在上，在线文件夹在下，各带一个小标题。
+    // 看最上层那个文件夹是不是在线的，整棵子树跟着它走，顺序不变
+    QStringList folders;
+    QStringList onlineFolders;
+    for (const QString &f : m_store->folders()) {
+        const QString root = f.section(QLatin1Char('/'), 0, 0);
+        if (!root.isEmpty() && !m_store->folderRemote(root).isEmpty())
+            onlineFolders.append(f);
+        else
+            folders.append(f);
+    }
+    const int localCount = int(folders.size());
+    folders += onlineFolders;
     const bool grouped = !(folders.size() == 1 && folders.first().isEmpty());
+    const bool sectioned = grouped && localCount > 0 && !onlineFolders.isEmpty();
+    int position = 0;
+    auto addSectionTitle = [&](const QString &text) {
+        auto *title = new QLabel(text);
+        title->setProperty("role", "sectionTitle");
+        title->setObjectName(QStringLiteral("fileSectionTitle"));
+        title->setContentsMargins(4, position == 0 ? 2 : 10, 0, 2);
+        m_rows->insertWidget(position++, title);
+    };
     // 上面哪一层折叠了，这个文件夹就藏起来
     auto hiddenByParent = [&](const QString &folder) {
         for (QString parent = FileStore::folderParent(folder); !parent.isEmpty(); parent = FileStore::folderParent(parent)) {
@@ -449,10 +470,25 @@ void FilePanel::rebuild()
             parents.insert(FileStore::folderParent(f));
             ++childFolders[FileStore::folderParent(f)];
         }
-    int position = 0;
     int shown = 0;
     int budget = kRowsTotal;  // 整个列表最多先建这么多行，剩下的文件夹只放「显示 N 个文件」
-    for (const QString &folder : folders) {
+    // 搜索时某一区一个对得上的都没有，就不写这一区的小标题
+    auto sectionHasMatch = [&](int from, int to) {
+        if (!searching)
+            return true;
+        for (int i = from; i < to; ++i)
+            if (!byFolder.value(folders.at(i)).isEmpty())
+                return true;
+        return false;
+    };
+    const bool showLocalTitle = sectioned && sectionHasMatch(0, localCount);
+    const bool showOnlineTitle = sectioned && sectionHasMatch(localCount, int(folders.size()));
+    for (int folderIndex = 0; folderIndex < folders.size(); ++folderIndex) {
+        const QString &folder = folders.at(folderIndex);
+        if (folderIndex == 0 && showLocalTitle)
+            addSectionTitle(tr("本机"));
+        if (folderIndex == localCount && showOnlineTitle)
+            addSectionTitle(tr("在线"));
         const QList<int> members = byFolder.value(folder);
         if (members.isEmpty() && searching)
             continue;  // 搜索时整组都对不上，组标题也不显示
@@ -553,7 +589,7 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
                                            : FileStore::folderName(folder);
     const bool online = !folder.isEmpty() && !m_store->folderRemote(folder).isEmpty();
     QString base = QStringLiteral("%1  %2").arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
-                                                 online ? tr("%1 · 在线").arg(title) : title);
+                                                 title);  // 在线的看分区和右边的云按钮，不再写「· 在线」
     if (count >= 0)  // -1：在线文件夹还没读过，不知道有几项
         base += QStringLiteral("  %1").arg(count);
     header->setProperty("countUnknown", count < 0);
