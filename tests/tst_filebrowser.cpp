@@ -89,8 +89,16 @@ void TestFileBrowser::browsesFoldersAndFilters()
     search->clear();
     QCOMPARE(texts(list), QStringList({"2024", "第2段", "第10段"}));
 
-    // 只看收藏
+    // 只看收藏。收藏只发 favoriteChanged(文件多时不让整个文件区列表重建)
+    QSignalSpy changed(&files, &FileStore::changed);
+    QSignalSpy favorited(&files, &FileStore::favoriteChanged);
     files.setFavorite(QStringLiteral("d"), true);
+    QCOMPARE(changed.count(), 0);
+    QCOMPARE(favorited.count(), 1);
+    files.setFavorite(QStringLiteral("c"), true);  // 不在「只看收藏」时只改那一项的星标
+    QVERIFY(list->item(1)->data(FileBrowserTile::kFavoriteRole).toBool());
+    QCOMPARE(list->item(1)->text(), QStringLiteral("第2段"));
+    files.setFavorite(QStringLiteral("c"), false);
     QToolButton *favorites = nullptr;
     for (QToolButton *button : tile.findChildren<QToolButton *>())
         if (button->toolTip() == QStringLiteral("仅显示收藏的文件"))

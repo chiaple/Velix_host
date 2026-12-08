@@ -262,8 +262,22 @@ FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget
 
     // 缩略图生成好了：重画看得见的部分就行
     connect(ThumbnailCache::instance(), &ThumbnailCache::ready, m_items->viewport(), [this] { m_items->viewport()->update(); });
-    if (m_files)
+    if (m_files) {
         connect(m_files, &FileStore::changed, this, &FileBrowserTile::refresh);
+        // 收藏只改那一项的星标；只看收藏时才要重新列
+        connect(m_files, &FileStore::favoriteChanged, this, [this](const QString &id, bool favorite) {
+            if (m_favoritesOnly) {
+                refresh();
+                return;
+            }
+            for (int i = 0; i < m_items->count(); ++i) {
+                if (m_items->item(i)->data(kIdRole).toString() == id) {
+                    m_items->item(i)->setData(kFavoriteRole, favorite);
+                    break;
+                }
+            }
+        });
+    }
     applyView();
     refresh();
 }

@@ -97,7 +97,8 @@ public:
     // 「与在线文件夹同步」从那里补上新增的文件。改名、挪动跟着走；删除文件夹时关联一起去掉。没关联返回空
     QString folderRemote(const QString &folder) const { return m_folderRemote.value(folder); }
     void setFolderRemote(const QString &folder, const QString &remote);
-    // 收藏 / 取消收藏(找不到这个编号不动)
+    // 收藏 / 取消收藏(找不到这个编号不动)。只发 favoriteChanged，不发 changed：
+    // 文件多时(在线文件夹几千个)整个文件区列表重建会卡一下，收藏只要改那一个星标
     void setFavorite(const QString &fileId, bool favorite);
     // 把文件挪到另一个文件夹(空字符串是未分类)
     void moveToFolder(const QString &fileId, const QString &folder);
@@ -144,6 +145,7 @@ public:
 
 signals:
     void changed();
+    void favoriteChanged(const QString &fileId, bool favorite);
 
 private:
     QList<FileEntry> m_files;

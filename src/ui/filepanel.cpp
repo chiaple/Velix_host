@@ -68,6 +68,15 @@ FolderDrop folderDropZone(const QWidget *bar, qreal y)
 
 } // namespace
 
+// 收藏的星：收藏了是实心的(警告色)，没收藏是灰色空心的。按按钮的 favorite 属性画，换主题时重画
+static void applyFavoriteIcon(QToolButton *button)
+{
+    const bool favorite = button->property("favorite").toBool();
+    button->setIcon(Theme::icon(favorite ? QStringLiteral("star-filled") : QStringLiteral("star"),
+                                favorite ? QStringLiteral("warning") : QStringLiteral("mutedText"), 13,
+                                QStringLiteral("warning")));
+}
+
 FilePanel::FilePanel(FileStore *store, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
@@ -209,6 +218,18 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     layout->addWidget(m_scroll, 1);
 
     connect(m_store, &FileStore::changed, this, &FilePanel::rebuild);
+    // 收藏只改那一行的星标，不重建整个列表
+    connect(m_store, &FileStore::favoriteChanged, this, [this](const QString &id, bool favorite) {
+        for (QToolButton *button : findChildren<QToolButton *>(QStringLiteral("fileFavorite"))) {
+            if (button->property("fileId").toString() != id)
+                continue;
+            button->setProperty("favorite", favorite);
+            applyFavoriteIcon(button);
+            button->setToolTip(favorite ? tr("取消收藏") : tr("收藏"));
+            if (m_selecting)
+                button->setVisible(favorite);
+        }
+    });
     rebuild();
 }
 
@@ -501,15 +522,17 @@ QWidget *FilePanel::createRow(int index)
     auto *favoriteButton = new QToolButton(row);
     favoriteButton->setObjectName(QStringLiteral("fileFavorite"));
     favoriteButton->setAutoRaise(true);
-    if (entry.favorite)
-        Theme::setButtonIcon(favoriteButton, QStringLiteral("star-filled"), QStringLiteral("warning"), 13,
-                             QStringLiteral("warning"));
-    else
-        Theme::setButtonIcon(favoriteButton, QStringLiteral("star"), QStringLiteral("mutedText"), 13,
-                             QStringLiteral("warning"));
+    favoriteButton->setIconSize(QSize(13, 13));
+    favoriteButton->setProperty("favorite", entry.favorite);
+    applyFavoriteIcon(favoriteButton);
+    connect(Theme::notifier(), &Theme::Notifier::changed, favoriteButton, [favoriteButton] { applyFavoriteIcon(favoriteButton); });
     favoriteButton->setToolTip(entry.favorite ? tr("取消收藏") : tr("收藏"));
-    const bool favorite = entry.favorite;
-    connect(favoriteButton, &QToolButton::clicked, this, [this, id, favorite] { m_store->setFavorite(id, !favorite); });
+    favoriteButton->setProperty("fileId", id);
+    connect(favoriteButton, &QToolButton::clicked, this, [this, id] {
+        const int at = m_store->indexOf(id);
+        if (at >= 0)
+            m_store->setFavorite(id, !m_store->at(at).favorite);
+    });
 
     auto *editButton = new QToolButton(row);
     editButton->setAutoRaise(true);

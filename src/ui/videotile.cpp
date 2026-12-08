@@ -863,6 +863,11 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     if (m_files) {
         connect(m_files, &FileStore::changed, this, &VideoTile::refreshFileList);
         connect(m_files, &FileStore::changed, this, &VideoTile::updateFavoriteButton);
+        connect(m_files, &FileStore::favoriteChanged, this, [this] {
+            updateFavoriteButton();
+            if (m_picker && !m_picker->isHidden())
+                refreshFileList();  // 列表开着：收藏的排前面、星标跟着变(没开着的话打开时会重新列)
+        });
     }
     refreshFileList();
 }

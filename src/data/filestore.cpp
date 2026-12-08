@@ -436,7 +436,7 @@ void FileStore::setFavorite(const QString &fileId, bool favorite)
     if (index < 0 || m_files.at(index).favorite == favorite)
         return;
     m_files[index].favorite = favorite;
-    emit changed();
+    emit favoriteChanged(fileId, favorite);
 }
 
 void FileStore::moveToFolder(const QString &fileId, const QString &folder)
