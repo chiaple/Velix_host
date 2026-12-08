@@ -9,6 +9,9 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QApplication>
+#include <QMessageBox>
+#include <QTimer>
 
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
@@ -23,6 +26,7 @@ private slots:
     void doubleClickActivatesFile();
     void releasesLocalCopy();
     void folderCountIncludesSubfolders();
+    void folderReleasesLocalCopies();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -177,6 +181,55 @@ void TestFilePanel::folderCountIncludesSubfolders()
     QVERIFY2(texts.value(disk).endsWith(QStringLiteral("  1")), qPrintable(texts.value(disk)));  // e
     QVERIFY2(texts.value(e).endsWith(QStringLiteral("  3")), qPrintable(texts.value(e)));  // 两个子文件夹 + 一个文件
     QVERIFY2(texts.value(fresh).endsWith(QStringLiteral("在线")), qPrintable(texts.value(fresh)));  // 没读过：不写数
+}
+
+// 在线文件夹标题的云按钮：里面(含子文件夹)的在线文件都保存了显示勾，点一下确认后释放全部本机副本
+void TestFilePanel::folderReleasesLocalCopies()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    FileStore store;
+    const QString top = store.addFolder(QStringLiteral("视频"));
+    const QString sub = store.addFolder(QStringLiteral("第一季"), top);
+    store.setFolderRemote(top, QStringLiteral("c9:/视频"));
+    QStringList caches;
+    const QStringList paths{QStringLiteral("/视频/a.mp4"), QStringLiteral("/视频/第一季/b.mp4")};
+    for (int i = 0; i < paths.size(); ++i) {
+        const RemoteRef ref{QStringLiteral("c9"), paths[i]};
+        const QString cache = RemoteConnectionStore::cachePath(ref);
+        QVERIFY(QDir().mkpath(QFileInfo(cache).absolutePath()));
+        QFile file(cache);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("video");
+        file.close();
+        caches << cache;
+        FileEntry entry;
+        entry.id = QStringLiteral("v%1").arg(i);
+        entry.name = QFileInfo(paths[i]).fileName();
+        entry.path = cache;
+        entry.remote = ref.toString();
+        entry.folder = i == 0 ? top : sub;
+        store.add(entry);
+    }
+    FilePanel panel(&store);
+    panel.resize(320, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto button = [&panel]() -> QToolButton * {
+        for (QToolButton *b : panel.findChildren<QToolButton *>(QStringLiteral("saveFolderLocally")))
+            if (b->parentWidget()->findChild<QPushButton *>()->property("folderPath").toString() == QStringLiteral("视频"))
+                return b;
+        return nullptr;
+    };
+    QVERIFY(button());
+    QVERIFY(button()->property("saved").toBool());
+    QTimer::singleShot(0, [] {  // 确认框点「是」
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Yes)->click();
+    });
+    button()->click();
+    for (const QString &cache : caches)
+        QVERIFY(!QFileInfo::exists(cache));
+    QTRY_VERIFY(button() && !button()->property("saved").toBool());
 }
 
 QTEST_MAIN(TestFilePanel)

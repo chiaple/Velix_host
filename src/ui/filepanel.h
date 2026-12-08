@@ -7,6 +7,8 @@
 #include <QSet>
 #include <QWidget>
 
+#include <functional>
+
 class QMimeData;
 
 class QLabel;
@@ -99,7 +101,19 @@ private:
     void drop(const QMimeData *mime, const QString &folder);
     void setDropHighlight(QWidget *widget, bool on);
     void remove(const QString &id);
-    void updateFromRemote(const QString &id);  // 保存到本机：从在线位置下载到本机缓存(已有就覆盖)
+    // 保存到本机：从在线位置下载到本机缓存(已有就覆盖)。done 不为空时不弹窗，结果(错误信息，成功为空)交给它
+    void updateFromRemote(const QString &id, std::function<void(const QString &)> done = {});
+    // 在线文件夹整个保存到本机：先把整棵树读一遍，再一个个下载；正在保存时再调一次是停下
+    void saveFolderLocally(const QString &folder);
+    void saveNextInFolder(const QString &folder);
+    void releaseFolderLocally(const QString &folder);
+    struct FolderSaveState
+    {
+        int online = 0;  // 文件夹(连同子文件夹)里的在线文件
+        int saved = 0;   // 其中本机副本在的
+        QStringList unsaved;
+    };
+    FolderSaveState folderSaveState(const QString &folder) const;
     void releaseLocalCopy(const QString &id);
     QString savingText(const QString &id) const;  // 正在保存的那一行的信息文字(带百分比)  // 释放本机副本：删掉缓存里的文件，还是在线文件
     // 换了电脑路径对不上：选一个文件夹，按文件名把找不到的文件一次对上(见 FileStore::findMissingIn)
@@ -120,7 +134,16 @@ private:
     bool m_dirty = false;  // 不在这个标签时文件区变了：切过来时重建
     QSet<QString> m_showAll;  // 点过「显示其余…」的文件夹(这次运行里一直全部显示)
     QSet<QString> m_syncingFolders;  // 正在读取的在线文件夹
-    QHash<QString, QPair<qint64, qint64>> m_saveProgress;  // 正在保存到本机的文件 → 已下载、总大小
+    QHash<QString, QPair<qint64, qint64>> m_saveProgress;
+    struct FolderSaveJob
+    {
+        QStringList queue;  // 还没下的文件编号
+        int total = 0;
+        int failed = 0;
+        bool cancelled = false;
+        QStringList errors;
+    };
+    QHash<QString, FolderSaveJob> m_folderSaving;  // 正在整个保存到本机的在线文件夹  // 正在保存到本机的文件 → 已下载、总大小
     QHash<QString, qint64> m_lastRefresh;  // 在线文件夹 → 上次读完的时间(毫秒)，展开、切过来时 30 秒内不重读
     QHash<QString, QString> m_syncNotes;  // 文件夹 → 标题后面写的进度 / 结果
     QHash<QString, QPointer<QPushButton>> m_folderHeaders;  // 进度变了只改标题文字，不重建整个列表

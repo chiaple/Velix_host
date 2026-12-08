@@ -608,12 +608,40 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     more->setMenu(menu);
     more->setProperty("role", "folderMore");  // 样式表里去掉右下角的小三角
 
+    // 在线文件夹：整个保存到本机(云) / 已全部保存(绿色勾，再点释放本机副本)
+    QToolButton *saveButton = nullptr;
+    if (online) {
+        saveButton = new QToolButton;
+        saveButton->setObjectName(QStringLiteral("saveFolderLocally"));
+        saveButton->setAutoRaise(true);
+        const bool saving = m_folderSaving.contains(folder);
+        const FolderSaveState state = folderSaveState(folder);
+        const bool allSaved = !saving && state.online > 0 && state.saved == state.online;
+        saveButton->setProperty("saved", allSaved);
+        if (allSaved)
+            Theme::setButtonIcon(saveButton, QStringLiteral("check"), QStringLiteral("success"), 13, QStringLiteral("success"));
+        else
+            Theme::setButtonIcon(saveButton, QStringLiteral("cloud"), saving ? QStringLiteral("accent") : QStringLiteral("mutedText"),
+                                 13, QStringLiteral("text"));
+        saveButton->setToolTip(saving     ? tr("正在保存到本机，单击停止")
+                               : allSaved ? tr("文件夹中的文件已全部保存到本机。单击释放本机副本")
+                                          : tr("将整个文件夹(含子文件夹)保存到本机，保存后可发送、传输"));
+        connect(saveButton, &QToolButton::clicked, this, [this, folder, allSaved] {
+            if (allSaved)
+                releaseFolderLocally(folder);
+            else
+                saveFolderLocally(folder);
+        });
+    }
+
     auto *bar = new QFrame;
     bar->setProperty("role", "folderBar");  // 拖到上面时样式表画个蓝框
     auto *barLayout = new QHBoxLayout(bar);
     barLayout->setContentsMargins(0, 0, 0, 0);
     barLayout->setSpacing(0);
     barLayout->addWidget(header, 1);
+    if (saveButton)
+        barLayout->addWidget(saveButton);
     barLayout->addWidget(more);
     return bar;
 }
@@ -1381,21 +1409,30 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
     return sync;
 }
 
-void FilePanel::updateFromRemote(const QString &id)
+void FilePanel::updateFromRemote(const QString &id, std::function<void(const QString &)> done)
 {
+    // done 为空：单个文件，出错弹窗；不为空(整个文件夹保存)：不弹窗，结果交给 done
+    auto fail = [this, done](const QString &error) {
+        if (done)
+            done(error);
+        else
+            QMessageBox::warning(this, tr("无法保存到本机"), error);
+    };
     const int index = m_store->indexOf(id);
-    if (index < 0 || m_updating.contains(id))
+    if (index < 0 || m_updating.contains(id)) {
+        if (done)
+            done(QString());
         return;
+    }
     const RemoteRef ref = RemoteRef::parse(m_store->at(index).remote);
     const auto connection = m_remote->find(ref.connectionId);
     if (!connection) {
-        QMessageBox::warning(this, tr("无法保存到本机"), tr("此文件所属的在线位置连接已删除。"));
+        fail(tr("此文件所属的在线位置连接已删除。"));
         return;
     }
     RemoteFs *fs = RemoteFs::create(*connection, m_remote->password(connection->id), this);
     if (!fs) {
-        QMessageBox::warning(this, tr("无法保存到本机"),
-                             tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
+        fail(tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
         return;
     }
     connect(fs, &RemoteFs::credentialsChanged, this,
@@ -1419,7 +1456,7 @@ void FilePanel::updateFromRemote(const QString &id)
                 info->setFullText(savingText(id));
         }
     });
-    connect(fs, &RemoteFs::downloaded, this, [this, fs, id](const QString &, const QString &localFile, const QString &error) {
+    connect(fs, &RemoteFs::downloaded, this, [this, fs, id, done](const QString &, const QString &localFile, const QString &error) {
         fs->deleteLater();
         m_updating.remove(id);
         m_saveProgress.remove(id);
@@ -1431,10 +1468,142 @@ void FilePanel::updateFromRemote(const QString &id)
         } else {
             rebuild();
         }
-        if (!error.isEmpty())
+        if (done)
+            done(error);
+        else if (!error.isEmpty())
             QMessageBox::warning(this, tr("无法保存到本机"), tr("下载失败：%1").arg(error));
     });
     fs->download(ref.path, RemoteConnectionStore::cachePath(ref));
+}
+
+// 文件夹(连同子文件夹)里的在线文件：编号、其中已保存到本机的
+FilePanel::FolderSaveState FilePanel::folderSaveState(const QString &folder) const
+{
+    FolderSaveState state;
+    const QString prefix = folder + QLatin1Char('/');
+    for (int i = 0; i < m_store->count(); ++i) {
+        const FileEntry &entry = m_store->at(i);
+        if (entry.remote.isEmpty() || (entry.folder != folder && !entry.folder.startsWith(prefix)))
+            continue;
+        ++state.online;
+        if (QFileInfo(entry.path).isFile())
+            ++state.saved;
+        else
+            state.unsaved.append(entry.id);
+    }
+    return state;
+}
+
+void FilePanel::saveFolderLocally(const QString &folder)
+{
+    if (m_folderSaving.contains(folder)) {  // 正在保存：再点一下停下(当前这个文件下完)
+        m_folderSaving[folder].cancelled = true;
+        setSyncNote(folder, tr("正在停止…"));
+        return;
+    }
+    const RemoteRef ref = RemoteRef::parse(m_store->folderRemote(folder));
+    if (!ref.isValid())
+        return;
+    QString error;
+    // 先把整个文件夹(连同子文件夹)读一遍：子文件夹平时展开才读，里面的文件可能还不在文件区
+    RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error);
+    if (!sync) {
+        QMessageBox::warning(this, tr("无法保存到本机"), error);
+        return;
+    }
+    m_folderSaving.insert(folder, {});
+    setSyncNote(folder, tr("正在读取文件夹…"));
+    rebuild();
+    connect(sync, &RemoteFolderSync::progress, this, [this, folder](int, int files) {
+        setSyncNote(folder, tr("正在读取文件夹… 已找到 %n 个文件", nullptr, files));
+    });
+    connect(sync, &RemoteFolderSync::done, this, [this, folder](int, const QString &error, bool truncated) {
+        FolderSaveJob &job = m_folderSaving[folder];
+        job.queue = folderSaveState(folder).unsaved;
+        job.total = int(job.queue.size());
+        if (!error.isEmpty())
+            job.errors.append(error);
+        if (truncated)
+            job.errors.append(tr("文件超过 %1 个，其余未读取").arg(RemoteFolderSync::kMaxFiles));
+        saveNextInFolder(folder);
+    });
+    sync->start();
+}
+
+void FilePanel::saveNextInFolder(const QString &folder)
+{
+    FolderSaveJob &job = m_folderSaving[folder];
+    if (job.cancelled || job.queue.isEmpty()) {
+        const FolderSaveJob finished = m_folderSaving.take(folder);
+        const int saved = finished.total - int(finished.queue.size()) - finished.failed;
+        setSyncNote(folder, finished.cancelled ? tr("已停止，保存了 %n 个文件", nullptr, saved)
+                            : finished.failed > 0 ? tr("已保存 %1 个，%2 个失败").arg(saved).arg(finished.failed)
+                                                  : tr("已全部保存到本机"));
+        QTimer::singleShot(6000, this, [this, folder] {
+            if (!m_folderSaving.contains(folder) && !m_syncingFolders.contains(folder))
+                setSyncNote(folder, QString());
+        });
+        if (isVisible())
+            rebuild();
+        else
+            m_dirty = true;
+        if (!finished.errors.isEmpty())
+            QMessageBox::warning(this, tr("部分文件未保存"),
+                                 tr("文件夹「%1」中有文件未能保存到本机：\n%2")
+                                     .arg(FileStore::folderName(folder), finished.errors.mid(0, 5).join(QLatin1Char('\n'))));
+        return;
+    }
+    const QString id = job.queue.first();
+    setSyncNote(folder, tr("正在保存到本机… %1 / %2").arg(job.total - job.queue.size() + 1).arg(job.total));
+    updateFromRemote(id, [this, folder, id](const QString &error) {
+        if (!m_folderSaving.contains(folder))
+            return;
+        FolderSaveJob &current = m_folderSaving[folder];
+        current.queue.removeOne(id);
+        if (!error.isEmpty()) {
+            ++current.failed;
+            const int index = m_store->indexOf(id);
+            current.errors.append(QStringLiteral("%1：%2").arg(index >= 0 ? m_store->at(index).name : id, error));
+        }
+        // 下一个放到事件循环里：别在下载对象的信号里接着开新的
+        QTimer::singleShot(0, this, [this, folder] {
+            if (m_folderSaving.contains(folder))
+                saveNextInFolder(folder);
+        });
+    });
+}
+
+// 释放整个文件夹的本机副本：只删缓存目录里下载的，文件区里还是在线文件
+void FilePanel::releaseFolderLocally(const QString &folder)
+{
+    const FolderSaveState state = folderSaveState(folder);
+    if (state.saved == 0)
+        return;
+    if (QMessageBox::question(this, tr("释放本机副本"),
+                              tr("释放文件夹「%1」中 %2 个文件的本机副本？\n在线文件保留，视频仍可在线播放")
+                                  .arg(FileStore::folderName(folder)).arg(state.saved))
+        != QMessageBox::Yes)
+        return;
+    const QString prefix = folder + QLatin1Char('/');
+    int failed = 0;
+    {
+        const QSignalBlocker blocker(m_store);  // 一个个 update 不各发一次 changed，最后统一发
+        for (int i = 0; i < m_store->count(); ++i) {
+            const FileEntry entry = m_store->at(i);
+            if (entry.remote.isEmpty() || (entry.folder != folder && !entry.folder.startsWith(prefix)))
+                continue;
+            const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(entry.remote));
+            if (!QFileInfo(entry.path).isFile() || QFileInfo(entry.path).absoluteFilePath() != QFileInfo(cache).absoluteFilePath())
+                continue;  // 没保存的、关联的是用户自己文件的不动
+            if (QFile::remove(cache))
+                m_store->update(i, entry);
+            else
+                ++failed;
+        }
+    }
+    emit m_store->changed();  // 每行换回云图标、文件控件跟着更新
+    if (failed > 0)
+        QMessageBox::warning(this, tr("释放本机副本"), tr("%n 个文件无法删除", nullptr, failed));
 }
 
 // 「正在保存到本机… 45%(12.3 MB / 27.1 MB)」：还没收到进度、不知道总大小时少写一点
