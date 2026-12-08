@@ -205,9 +205,24 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
                 goneIds.append(entry.id);
         }
     }
-    result.removed = int(goneIds.size());
-    if (!goneIds.isEmpty())
-        store->removeFiles(goneIds);
+    // 已经保存到本机的(本机副本还在)：不移除，变成普通的本机文件(去掉在线来源)，用户保存下来的不能悄悄没了
+    QStringList removeIds;
+    for (const QString &id : std::as_const(goneIds)) {
+        const int index = store->indexOf(id);
+        if (index < 0)
+            continue;
+        FileEntry entry = store->at(index);
+        if (QFileInfo(entry.path).isFile()) {
+            entry.remote.clear();
+            store->update(index, entry);
+            ++result.kept;
+        } else {
+            removeIds.append(id);
+        }
+    }
+    result.removed = int(removeIds.size());
+    if (!removeIds.isEmpty())
+        store->removeFiles(removeIds);
     for (const QString &gone : std::as_const(goneFolders)) {
         // 先删最里层的，免得子文件夹被挪到上一层留下来
         QStringList nested;
@@ -221,7 +236,7 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
             store->removeFolder(f);
     }
     blocker.unblock();
-    if (result.added || result.removed || remoteChanged || store->folders() != foldersBefore
+    if (result.added || result.removed || result.kept || remoteChanged || store->folders() != foldersBefore
         || store->count() != countBefore)
         emit store->changed();
     return result;
@@ -255,6 +270,7 @@ RemoteFolderSync *RemoteFolderSync::create(RemoteConnectionStore *connections, c
                     const LiveResult result = applyLive(target, folder, connectionId, root, files);
                     added = result.added;
                     sync->m_removed = result.removed;
+                    sync->m_kept = result.kept;
                 } else if (target) {
                     // 列失败、没列完时不移除东西(不知道哪些是真没了)，只补上列到的
                     QList<RemoteItem> onlyFiles;

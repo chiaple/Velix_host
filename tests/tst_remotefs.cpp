@@ -581,6 +581,40 @@ void TestRemoteFs::remoteFolderLiveRefresh()
         names << store.at(i).name;
     names.sort();
     QCOMPARE(names, (QStringList{QStringLiteral("a"), QStringLiteral("d"), QStringLiteral("x")}));
+
+    // a.mp4 已保存到本机，然后在线删了：留下来变成本机文件，不移除
+    QTemporaryDir dir;
+    const QString copy = dir.filePath(QStringLiteral("a.mp4"));
+    {
+        QFile file(copy);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    }
+    for (int i = 0; i < store.count(); ++i) {
+        if (store.at(i).name == QLatin1String("a")) {
+            FileEntry saved = store.at(i);
+            saved.path = copy;
+            store.update(i, saved);
+        }
+    }
+    items = {fakeItem(QStringLiteral("/Data/d.mp4"), false)};
+    result = RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"), items);
+    QCOMPARE(result.removed, 0);
+    QCOMPARE(result.kept, 1);
+    bool found = false;
+    for (int i = 0; i < store.count(); ++i) {
+        if (store.at(i).name == QLatin1String("a")) {
+            found = true;
+            QVERIFY(store.at(i).remote.isEmpty());
+            QCOMPARE(store.at(i).path, copy);
+            QCOMPARE(store.at(i).folder, folder);
+        }
+    }
+    QVERIFY(found);
+    // 再读一次：它已经是本机文件，不再动它
+    result = RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"), items);
+    QCOMPARE(result.kept, 0);
+    QCOMPARE(result.removed, 0);
 }
 
 void TestRemoteFs::folderRemoteFollowsFolder()

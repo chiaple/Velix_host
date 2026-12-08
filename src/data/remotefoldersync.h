@@ -41,11 +41,13 @@ public:
                      const QString &rootPath, const QList<RemoteItem> &files);
     // 实时模式：items 是 rootPath 这一层(文件和子文件夹)。folder 里的在线文件、关联的子文件夹
     // 跟 items 对齐：新增的加进来，在线已删除的移除(子文件夹连同里面的在线文件一起去掉)。
-    // 用户自己放进来的本机文件、别处的在线文件不动。返回新增、移除的文件数
+    // 用户自己放进来的本机文件、别处的在线文件不动；在线删了但已保存到本机的留着，变成本机文件
+    // (所在的子文件夹在线删了时挪到上一层)。返回新增、移除、留下的文件数
     struct LiveResult
     {
         int added = 0;
         int removed = 0;
+        int kept = 0;  // 在线已删除、但已保存到本机的：留下来变成本机文件
     };
     static LiveResult applyLive(FileStore *store, const QString &folder, const QString &connectionId,
                                 const QString &rootPath, const QList<RemoteItem> &items);
@@ -56,6 +58,7 @@ public:
     static RemoteFolderSync *create(RemoteConnectionStore *connections, const RemoteRef &ref, FileStore *store,
                                     const QString &folder, QObject *parent, QString *error, bool live = false);
     int removed() const { return m_removed; }
+    int kept() const { return m_kept; }  // 在线已删除、留作本机文件的个数
 
 signals:
     void progress(int folders, int files);
@@ -77,4 +80,5 @@ private:
     bool m_running = false;
     bool m_recursive = true;
     int m_removed = 0;
+    int m_kept = 0;
 };

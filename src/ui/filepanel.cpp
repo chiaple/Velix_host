@@ -1364,6 +1364,8 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
                 QMessageBox::warning(this, tr("读取失败"), tr("在线文件夹「%1」读取失败：\n%2").arg(FileStore::folderName(folder), error));
         } else if (truncated) {
             setSyncNote(folder, tr("文件过多，仅显示前 %1 个").arg(RemoteFolderSync::kMaxFiles));
+        } else if (sync->kept() > 0) {
+            setSyncNote(folder, tr("%n 个文件在线已删除，已保留本机副本", nullptr, sync->kept()));
         } else if (added > 0 || removed > 0) {
             setSyncNote(folder, removed > 0 ? tr("新增 %1 个，移除 %2 个").arg(added).arg(removed)
                                             : tr("新增 %n 个文件", nullptr, added));

@@ -238,6 +238,7 @@
  "%L1 帧": "%L1 frames",
  "%L1 帧/s · 文字 %L2 行/s · 未识别 %L3 B/s · %4 KB/s": "%L1 frames/s · text %L2 lines/s · unrecognized %L3 B/s · %4 KB/s",
  "%L1 点": "%L1 points",
+ "%n 个文件在线已删除，已保留本机副本": "%n file(s) deleted online; local copies kept",
  "%n 个项目": "%n item(s)",
  "%n 项": "%n item(s)",
  "&nbsp;&nbsp;…共 %1 个": "&nbsp;&nbsp;… %1 in total",
