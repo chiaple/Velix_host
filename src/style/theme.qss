@@ -1214,6 +1214,21 @@ QToolButton#addFunction:hover {
     color: @accent;
 }
 
+/* 文件区搜索框右边的 ＋(添加文件 / 文件夹)、☁(在线位置)：跟输入框一个样子 */
+QToolButton#addFiles, QToolButton#remoteLocations {
+    background: @inputBg;
+    border: 1px solid @border;
+    border-radius: 6px;
+    min-width: 30px;
+    padding: 0px;
+}
+QToolButton#addFiles:hover, QToolButton#remoteLocations:hover,
+QToolButton#addFiles:open {
+    background: @buttonHoverBg;
+    border-color: @accent;
+}
+QToolButton#addFiles::menu-indicator { image: none; width: 0px; }
+
 /* ---------- 分隔条、滚动条、提示框 ---------- */
 
 QSplitter::handle {

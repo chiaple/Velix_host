@@ -50,6 +50,11 @@ public:
 
     // 先选文件，再起名字、选传输方式。命令行的「添加文件…」也调它。folder：放进哪个文件夹(空的是未分类)
     void addFile(const QString &folder = QString());
+    // 添加电脑上的整个文件夹：选一个文件夹，在 folder 里建同名的文件区文件夹，子文件夹照搬，里面的文件都加进来
+    void addLocalFolder(const QString &folder = QString());
+    // 不弹窗，直接导入 dir(拖进来的文件夹也用它)。同名文件夹已有就并进去，已经添加过的文件(同一路径)不重复。
+    // 返回新添加的文件数
+    int importDirectory(const QString &dir, const QString &folder = QString());
     // 「在线位置」窗口(#10)：浏览 WebDAV 等，选中的文件下载到本机缓存后加进 folder
     void openRemote(const QString &folder = QString());
     // 在线文件夹：补上在线位置里新增的文件。在后台读(属于文件区，关掉「在线位置」窗口也接着读)，
@@ -62,6 +67,8 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;  // 切到这个标签时重新读文件信息
+    // 右键：添加文件 / 文件夹、新建文件夹、多选。在文件夹标题、文件上右键时对着那个文件夹
+    void contextMenuEvent(QContextMenuEvent *event) override;
     // 事件过滤器：文件那一行、文件夹标题的鼠标和拖放事件先到这里，不用给每种行写一个子类
     bool eventFilter(QObject *watched, QEvent *event) override;
 

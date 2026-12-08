@@ -4,6 +4,8 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
+#include <QContextMenuEvent>
 #include <QDialog>
 #include <QApplication>
 #include <QCheckBox>
@@ -156,31 +158,39 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     const QStringList collapsed = QSettings().value("files/collapsedFolders").toStringList();
     m_collapsed = QSet<QString>(collapsed.cbegin(), collapsed.cend());
 
-    auto *addButton = new QPushButton(tr("添加文件"), this);
-    Theme::attachButtonIcon(addButton, QStringLiteral("plus"), QStringLiteral("iconText"), 12, QStringLiteral("text"));
-    addButton->setToolTip(tr("固件、配置文件……添加后终端和流程都能选"));
-    connect(addButton, &QPushButton::clicked, this, [this] { addFile(); });
-    auto *folderButton = new QPushButton(tr("文件夹"), this);
-    Theme::attachButtonIcon(folderButton, QStringLiteral("plus"), QStringLiteral("iconText"), 12, QStringLiteral("text"));
-    folderButton->setToolTip(tr("在文件区里建一个分类，把文件放进去，文件多了好找(不会在电脑上建文件夹)"));
-    connect(folderButton, &QPushButton::clicked, this, [this] { newFolder(); });
-    auto *remoteButton = new QPushButton(tr("在线位置"), this);
+    // 顶部一排：搜索框 + ＋(添加电脑上的文件或整个文件夹) + ☁(在线位置)。
+    // 新建文件区文件夹、多选放在右键菜单里
+    auto makeToolButton = [this](const QString &icon, const QString &tip) {
+        auto *button = new QToolButton(this);
+        button->setToolTip(tip);
+        // 跟搜索框一样高(搜索框变高矮时在 eventFilter 里跟着改)。不用 Expanding：列表空着时整排会被拉得很高
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        button->setFixedHeight(m_search->sizeHint().height());
+        Theme::setButtonIcon(button, icon, QStringLiteral("iconText"), 14, QStringLiteral("accent"));
+        return button;
+    };
+    auto *addButton = makeToolButton(QStringLiteral("plus"), tr("添加电脑上的文件或文件夹(固件、配置文件……添加后终端和流程均可选用)"));
+    addButton->setObjectName(QStringLiteral("addFiles"));
+    addButton->setPopupMode(QToolButton::InstantPopup);
+    auto *addMenu = new QMenu(addButton);
+    connect(addMenu->addAction(tr("添加文件…")), &QAction::triggered, this, [this] { addFile(); });
+    connect(addMenu->addAction(tr("添加文件夹…")), &QAction::triggered, this, [this] { addLocalFolder(); });
+    addButton->setMenu(addMenu);
+    auto *remoteButton = makeToolButton(QStringLiteral("cloud"), tr("在线位置：连接 WebDAV 等在线位置，将其中的文件添加到文件区"));
     remoteButton->setObjectName(QStringLiteral("remoteLocations"));
-    Theme::attachButtonIcon(remoteButton, QStringLiteral("cloud"), QStringLiteral("iconText"), 13, QStringLiteral("text"));
-    remoteButton->setToolTip(tr("连接 WebDAV 等在线位置，将其中的文件添加到文件区"));
-    connect(remoteButton, &QPushButton::clicked, this, [this] { openRemote(); });
-    auto *selectButton = new QPushButton(tr("选择"), this);
-    selectButton->setObjectName(QStringLiteral("selectFiles"));
-    selectButton->setToolTip(tr("多选：选择多个文件后统一移动到文件夹或删除，也可全部删除。\n"
-                                "按住 ⌘ / Ctrl 单击文件也可直接进入多选"));
-    connect(selectButton, &QPushButton::clicked, this, [this] { setSelecting(true); });
+    connect(remoteButton, &QToolButton::clicked, this, [this] { openRemote(); });
+    m_search->installEventFilter(this);
     m_normalBar = new QWidget(this);
     auto *buttons = new QHBoxLayout(m_normalBar);
     buttons->setContentsMargins(0, 0, 0, 0);
-    buttons->addWidget(addButton, 1);
-    buttons->addWidget(folderButton);
+    buttons->setSpacing(6);
+    buttons->addWidget(addButton);
     buttons->addWidget(remoteButton);
-    buttons->addWidget(selectButton);
+    auto *topRow = new QHBoxLayout;
+    topRow->setContentsMargins(0, 0, 0, 0);
+    topRow->setSpacing(6);
+    topRow->addWidget(m_search, 1);
+    topRow->addWidget(m_normalBar);
 
     // 多选时换成这一排
     m_selectBar = new QWidget(this);
@@ -217,7 +227,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_hint->setProperty("role", "hint");
     m_hint->setAlignment(Qt::AlignCenter);
     m_hint->setWordWrap(true);
-    m_hint->setText(tr("尚无文件\n\n单击「＋ 添加文件」选择要发送给设备的文件(例如固件)，也可直接将文件拖入此处。"
+    m_hint->setText(tr("尚无文件\n\n单击右上角 ＋ 添加要发送给设备的文件(例如固件)或整个文件夹，也可直接将文件、文件夹拖入此处；右键可新建文件夹、多选。"
                        "传输方式在发送时或流程的「传输文件」步骤中设置。\n\n"
                        "此处仅记录文件位置，重新编译覆盖后发送的即为新文件。文件区属于本机，所有方案共用，导出方案时不包含文件区"));
 
@@ -253,14 +263,14 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    layout->addWidget(m_normalBar);
+    layout->addLayout(topRow);
     layout->addWidget(m_selectBar);
     layout->addWidget(m_missingRow);
-    layout->addWidget(m_search);
     layout->addWidget(m_noMatch);
     layout->addWidget(m_hint, 1);
     connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &FilePanel::rebuild);
     layout->addWidget(m_scroll, 1);
+    layout->addStretch(0);  // 列表、提示都藏着(还没有文件且关了说明文字)时顶住，搜索那排不掉到中间
 
     // 文件区变了：看得见就马上重建；不在这个标签(比如后台读在线文件夹)就记下，切过来时再重建一次
     connect(m_store, &FileStore::changed, this, [this] {
@@ -476,7 +486,6 @@ void FilePanel::rebuild()
     m_noMatch->setVisible(searching && shown == 0);
 
     const bool empty = m_store->count() == 0 && folders.isEmpty();
-    m_search->setVisible(!empty);
     m_hint->setVisible(empty && HelpText::shown());  // 关了说明文字就空着
     const int missing = m_store->missingCount();
     m_missingText->setText(tr("%1 个文件在本机不存在").arg(missing));
@@ -721,8 +730,9 @@ bool FilePanel::canDrop(const QWidget *target, const QMimeData *mime) const
         return !target->property("dropExternalOnly").toBool();
     // 从访达 / 资源管理器拖进来的：至少有一个是电脑上的文件(不是文件夹、网址)
     const QList<QUrl> urls = mime->urls();
-    return std::any_of(urls.cbegin(), urls.cend(),
-                       [](const QUrl &url) { return url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile(); });
+    return std::any_of(urls.cbegin(), urls.cend(), [](const QUrl &url) {
+        return url.isLocalFile() && (QFileInfo(url.toLocalFile()).isFile() || QFileInfo(url.toLocalFile()).isDir());
+    });
 }
 
 void FilePanel::drop(const QMimeData *mime, const QString &folder)
@@ -734,13 +744,18 @@ void FilePanel::drop(const QMimeData *mime, const QString &folder)
         return;
     }
     QStringList paths;
+    QStringList dirs;  // 拖进来的文件夹：整个导入，子文件夹照搬
     for (const QUrl &url : mime->urls()) {
         if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile())
             paths.append(url.toLocalFile());
+        else if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir())
+            dirs.append(url.toLocalFile());
     }
     // 拖放还没结束时弹对话框，macOS 上访达会一直卡在"拖着"的状态：等这一轮事件处理完再弹
-    QTimer::singleShot(0, this, [this, paths, folder] {
-        if (paths.size() == 1) {
+    QTimer::singleShot(0, this, [this, paths, dirs, folder] {
+        for (const QString &dir : dirs)
+            importDirectory(dir, folder);
+        if (paths.size() == 1 && dirs.isEmpty()) {
             edit(QString(), paths.first(), folder);  // 一个文件：跟「添加文件」一样，起名字、打标签
             return;
         }
@@ -766,6 +781,13 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
     auto *widget = qobject_cast<QWidget *>(watched);
     if (!widget)
         return QWidget::eventFilter(watched, event);
+    if (widget == m_search) {
+        if (event->type() == QEvent::Resize) {
+            for (auto *button : m_normalBar->findChildren<QToolButton *>())
+                button->setFixedHeight(m_search->height());
+        }
+        return QWidget::eventFilter(watched, event);
+    }
 
     switch (event->type()) {
     // ---- 拖出去：在文件那一行按下，移动超过系统规定的距离才算开始拖(免得点一下也变成拖) ----
@@ -904,6 +926,123 @@ void FilePanel::addFile(const QString &folder)
         return;
     settings.setValue("files/lastDir", QFileInfo(path).absolutePath());
     edit(QString(), path, folder);
+}
+
+void FilePanel::addLocalFolder(const QString &folder)
+{
+    QSettings settings;
+    const QString dir = QFileDialog::getExistingDirectory(this, tr("选择要添加的文件夹"), settings.value("files/lastDir").toString());
+    if (dir.isEmpty())
+        return;
+    settings.setValue("files/lastDir", dir);
+    const int added = importDirectory(dir, folder);
+    if (added == 0)
+        QMessageBox::information(this, tr("添加文件夹"), tr("「%1」中没有可添加的新文件").arg(QFileInfo(dir).fileName()));
+}
+
+int FilePanel::importDirectory(const QString &dir, const QString &folder)
+{
+    const QDir root(dir);
+    if (!root.exists())
+        return 0;
+    {  // 文件特别多(选错成整个用户目录)：先确认
+        constexpr int kManyFiles = 3000;
+        int count = 0;
+        QDirIterator probe(root.absolutePath(), QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        while (probe.hasNext() && count <= kManyFiles) {
+            probe.next();
+            ++count;
+        }
+        if (count > kManyFiles
+            && QMessageBox::question(this, tr("添加文件夹"),
+                                     tr("「%1」中的文件超过 %2 个，全部添加到文件区吗？").arg(root.dirName()).arg(kManyFiles))
+                   != QMessageBox::Yes)
+            return 0;
+    }
+    QString rootName = root.dirName();
+    if (rootName.isEmpty())  // 选的是盘符 / 根目录
+        rootName = QDir::toNativeSeparators(root.absolutePath()).remove(QLatin1Char(':')).remove(QLatin1Char('\\')).remove(QLatin1Char('/'));
+    if (rootName.isEmpty())
+        rootName = tr("文件夹");
+    rootName.replace(QLatin1Char('/'), QLatin1Char('_'));
+    // 文件区文件夹：已有同名的就用它(addFolder 返回空)
+    auto ensureFolder = [this](const QString &name, const QString &parent) {
+        const QString created = m_store->addFolder(name, parent);
+        return created.isEmpty() ? (parent.isEmpty() ? name : parent + QLatin1Char('/') + name) : created;
+    };
+    QSet<QString> known;  // 已经添加过的路径
+    for (int i = 0; i < m_store->count(); ++i)
+        known.insert(QDir::cleanPath(m_store->at(i).path));
+    const QString top = ensureFolder(rootName, folder);
+    QHash<QString, QString> folderOf;  // 电脑上的相对路径 → 文件区文件夹
+    folderOf.insert(QString(), top);
+    QList<FileEntry> entries;
+    QDirIterator it(root.absolutePath(), QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = QDir::cleanPath(it.next());
+        const QFileInfo info = it.fileInfo();
+        if (info.isHidden() || known.contains(path))
+            continue;
+        const QString relative = QDir::cleanPath(root.relativeFilePath(info.absolutePath()));
+        const QString key = relative == QLatin1String(".") ? QString() : relative;
+        if (!folderOf.contains(key)) {
+            QString parent = top;
+            QString walked;
+            bool hidden = false;
+            for (const QString &part : key.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+                if (part.startsWith(QLatin1Char('.')))
+                    hidden = true;  // .git 这类隐藏文件夹不导入
+                walked = walked.isEmpty() ? part : walked + QLatin1Char('/') + part;
+                if (!folderOf.contains(walked) && !hidden)
+                    folderOf.insert(walked, ensureFolder(part, parent));
+                parent = folderOf.value(walked);
+            }
+            if (hidden) {
+                folderOf.insert(key, QString());  // 记下来，同一文件夹里的其他文件也跳过
+                continue;
+            }
+        }
+        const QString target = folderOf.value(key);
+        if (target.isEmpty())
+            continue;
+        FileEntry entry;
+        entry.path = path;
+        entry.name = info.completeBaseName().isEmpty() ? info.fileName() : info.completeBaseName();
+        entry.folder = target;
+        entries.append(entry);
+        known.insert(path);
+    }
+    const int added = int(entries.size());
+    if (!entries.isEmpty())
+        m_store->addMany(entries);
+    m_collapsed.remove(folder);
+    return added;
+}
+
+void FilePanel::contextMenuEvent(QContextMenuEvent *event)
+{
+    // 在哪个文件夹上点的：往上找带 dropFolder 的(文件夹标题、文件行都有)
+    QString folder;
+    for (QWidget *widget = childAt(event->pos()); widget && widget != this; widget = widget->parentWidget()) {
+        if (widget->property("dropFolder").isValid() && !widget->property("dropExternalOnly").toBool()) {
+            folder = widget->property("dropFolder").toString();
+            break;
+        }
+    }
+    QMenu menu(this);
+    connect(menu.addAction(tr("添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
+    connect(menu.addAction(tr("添加文件夹…")), &QAction::triggered, this, [this, folder] { addLocalFolder(folder); });
+    connect(menu.addAction(tr("从在线位置添加…")), &QAction::triggered, this, [this, folder] { openRemote(folder); });
+    menu.addSeparator();
+    connect(menu.addAction(folder.isEmpty() ? tr("新建文件夹…") : tr("新建子文件夹…")), &QAction::triggered, this,
+            [this, folder] { newFolder(folder); });
+    if (m_store->count() > 0) {
+        menu.addSeparator();
+        QAction *select = menu.addAction(m_selecting ? tr("退出多选") : tr("多选…"));
+        select->setObjectName(QStringLiteral("selectFiles"));
+        connect(select, &QAction::triggered, this, [this] { setSelecting(!m_selecting); });
+    }
+    menu.exec(event->globalPos());
 }
 
 void FilePanel::newFolder(const QString &parent)

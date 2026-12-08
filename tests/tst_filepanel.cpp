@@ -1,4 +1,7 @@
 #include <QTest>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -11,6 +14,7 @@ class TestFilePanel : public QObject
     Q_OBJECT
 private slots:
     void longFolderNameFitsSidebar();
+    void importsLocalFolder();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -54,6 +58,35 @@ void TestFilePanel::longFolderNameFitsSidebar()
             break;  // 点完一个就重建了，重新找
         }
     }
+}
+
+// 添加电脑上的文件夹：建同名文件夹、子文件夹照搬，隐藏的跳过；再导入一次不重复
+void TestFilePanel::importsLocalFolder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = dir.filePath(QStringLiteral("固件"));
+    QVERIFY(QDir().mkpath(base + QStringLiteral("/boot")));
+    QVERIFY(QDir().mkpath(base + QStringLiteral("/.git")));
+    for (const QString &name : {QStringLiteral("/app.bin"), QStringLiteral("/boot/loader.hex"), QStringLiteral("/.git/config")}) {
+        QFile file(base + name);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    }
+
+    FileStore store;
+    FilePanel panel(&store);
+    QCOMPARE(panel.importDirectory(base), 2);
+    QVERIFY(store.folders().contains(QStringLiteral("固件")));
+    QVERIFY(store.folders().contains(QStringLiteral("固件/boot")));
+    QStringList placed;
+    for (int i = 0; i < store.count(); ++i)
+        placed << store.at(i).folder + QLatin1Char(':') + store.at(i).name;
+    placed.sort();
+    QCOMPARE(placed, (QStringList{QStringLiteral("固件/boot:loader"), QStringLiteral("固件:app")}));
+    // 再导入一次：文件夹并进去，文件不重复
+    QCOMPARE(panel.importDirectory(base), 0);
+    QCOMPARE(store.count(), 2);
 }
 
 QTEST_MAIN(TestFilePanel)
