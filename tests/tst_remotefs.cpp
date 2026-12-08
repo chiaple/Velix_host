@@ -277,14 +277,18 @@ void TestRemoteFs::webDavWrongPassword()
 
 void TestRemoteFs::fileEntryKeepsRemote()
 {
+    // 在线文件只放在在线文件夹里(外面的读进来会清掉)
     FileStore store;
+    store.setFolderRemote(QStringLiteral("固件库"), QStringLiteral("abc:/fw"));
     FileEntry entry;
     entry.name = "固件";
     entry.path = "/cache/abc/fw/app.bin";
     entry.remote = "abc:/fw/app.bin";
+    entry.folder = QStringLiteral("固件库");
     store.add(entry);
     FileStore copy;
     copy.loadJson(store.toJson());
+    QCOMPARE(copy.count(), 1);
     QCOMPARE(copy.at(0).remote, QStringLiteral("abc:/fw/app.bin"));
 }
 
