@@ -1,9 +1,11 @@
 #include <QApplication>
+#include <QFile>
 #include <QImage>
 #include <QMouseEvent>
 #include <QSignalSpy>
 #include <QtTest>
 #include <QTimer>
+#include <rhi/qshader.h>
 
 #include <cmath>
 #include <complex>
@@ -21,11 +23,13 @@
 #include "data/timewindow.h"
 #include "scripttimeout.h"
 #include "testfunctions.h"
+#include "ui/columnraster.h"
 #include "ui/heatmaptile.h"
 #include "ui/particletile.h"
 #include "ui/theme.h"
 #include "ui/trajectorytile.h"
 #include "ui/waterfalltile.h"
+#include "ui/waveformview.h"
 #include "ui/xytile.h"
 
 namespace {
@@ -119,6 +123,9 @@ private slots:
     void streamDecoderFlatFastPathParity();
     void waterfallIncrementalAndHover();
     void trajectoryXYHeatmapParticleRender();
+    void waveformShaderAssetsValid();
+    void waveformCurveSpansMatchColumnRaster();
+    void waveformCpuBaseCacheAndPointsOnly();
 };
 
 void TestRenderPerf::spectrumRealFftParity()
@@ -479,6 +486,220 @@ void TestRenderPerf::trajectoryXYHeatmapParticleRender()
         if (timer->interval() == 16)
             QVERIFY(!timer->isActive());
     }
+}
+
+void TestRenderPerf::waveformShaderAssetsValid()
+{
+    const char *const shaders[] = {
+        ":/shaders/waveformquad.vert.qsb",
+        ":/shaders/waveformquad.frag.qsb",
+        ":/shaders/waveformresolve.frag.qsb",
+        ":/shaders/waveformgrid.vert.qsb",
+        ":/shaders/waveformgrid.frag.qsb",
+        ":/shaders/waveformcurve.vert.qsb",
+        ":/shaders/waveformcurve.frag.qsb",
+    };
+    for (const char *path : shaders) {
+        QFile file{QString::fromLatin1(path)};
+        QVERIFY2(file.open(QIODevice::ReadOnly), path);
+        const QShader shader = QShader::fromSerialized(file.readAll());
+        QVERIFY2(shader.isValid(), path);
+    }
+}
+
+void TestRenderPerf::waveformCurveSpansMatchColumnRaster()
+{
+    constexpr int kWidth = 400;
+    constexpr int kHeight = 200;
+    constexpr qreal kDpr = 2.0;
+    constexpr double kLineWidth = 2.0;
+    const std::vector<QColor> colors = {
+        QColor(0, 140, 255),
+        QColor(255, 80, 60),
+        QColor(80, 210, 120, 200),
+    };
+    auto toPixelY = [&](double val, double yLow, double yHigh) {
+        return (yHigh - val) * double(kHeight) / (yHigh - yLow);
+    };
+
+    // 1. 3 通道（高频正弦、变频 chirp、含 NaN 断线与孤立点）对比 ColumnRaster 与 CurveSpanBuffer::renderCpuReference
+    std::vector<std::vector<QPointF>> rawTraces(3);
+    for (int i = 0; i <= 4800; ++i) {
+        const double x = double(i) * double(kWidth) / 4800.0;
+        rawTraces[0].emplace_back(x, 1.5 * std::sin(double(i) * 0.13) * std::cos(double(i) * 0.011));
+    }
+    for (int i = 0; i <= 1200; ++i) {
+        const double x = double(i) * double(kWidth) / 1200.0;
+        const double v = (i >= 550 && i <= 580)
+            ? std::numeric_limits<double>::quiet_NaN()
+            : std::sin(double(i) * 0.004 * double(i) * 0.05) * 1.4;
+        rawTraces[1].emplace_back(x, v);
+    }
+    for (int i = 0; i <= 800; ++i) {
+        const double x = double(i) * 0.5;
+        double v = -1.0 + 2.0 * (double(i) / 800.0);
+        if (i >= 390 && i <= 410 && i != 400)
+            v = std::numeric_limits<double>::quiet_NaN();
+        if (i == 400)
+            v = 0.7;  // 前后断线的孤立单点
+        rawTraces[2].emplace_back(x, v);
+    }
+
+    auto verifyParity = [&](const CurveSpanBuffer &spans, double yLow, double yHigh) {
+        ColumnRaster raster;
+        raster.begin(QSize(kWidth, kHeight), kDpr);
+        std::vector<QPointF> pxPts;
+        for (size_t ch = 0; ch < rawTraces.size(); ++ch) {
+            pxPts.clear();
+            pxPts.reserve(rawTraces[ch].size());
+            for (const QPointF &p : rawTraces[ch])
+                pxPts.emplace_back(p.x(), std::isfinite(p.y()) ? toPixelY(p.y(), yLow, yHigh) : p.y());
+            raster.drawPolyline(pxPts, colors[ch], kLineWidth);
+        }
+        const QImage expected = raster.image();
+        const QImage actual = spans.renderCpuReference(kHeight, kDpr, colors, yLow, yHigh, kLineWidth);
+        QCOMPARE(actual.size(), QSize(kWidth, kHeight));
+        QCOMPARE(actual.size(), expected.size());
+        int nonZero = 0;
+        int maxDiff = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            const QRgb *er = reinterpret_cast<const QRgb *>(expected.constScanLine(y));
+            const QRgb *ar = reinterpret_cast<const QRgb *>(actual.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                if (qAlpha(ar[x]) > 0)
+                    ++nonZero;
+                maxDiff = std::max(maxDiff, std::abs(qRed(er[x]) - qRed(ar[x])));
+                maxDiff = std::max(maxDiff, std::abs(qGreen(er[x]) - qGreen(ar[x])));
+                maxDiff = std::max(maxDiff, std::abs(qBlue(er[x]) - qBlue(ar[x])));
+                maxDiff = std::max(maxDiff, std::abs(qAlpha(er[x]) - qAlpha(ar[x])));
+            }
+        }
+        QVERIFY2(nonZero > 200, qPrintable(QStringLiteral("rendered pixels=%1").arg(nonZero)));
+        QVERIFY2(maxDiff <= 2, qPrintable(QStringLiteral("max per-channel diff=%1").arg(maxDiff)));
+    };
+
+    CurveSpanBuffer spans;
+    spans.begin(kWidth, 3);
+    for (int ch = 0; ch < 3; ++ch)
+        spans.drawPolyline(ch, rawTraces[size_t(ch)], kLineWidth);
+    verifyParity(spans, -2.0, 2.0);
+
+    // 2. 纵轴动态缩放无需重调 drawPolyline，直接用同一 CurveSpanBuffer 渲染新量程且与 ColumnRaster 一致
+    verifyParity(spans, -0.8, 1.2);
+
+    // 3. 持续滚屏触发多次 1.5x 环形缓冲左搬移折叠后，输出与全量重绘完全逐像素一致
+    auto sampleAt = [](int ch, qint64 f) -> double {
+        if (ch == 2 && (f % 97 == 40))
+            return std::numeric_limits<double>::quiet_NaN();
+        if (ch == 0)
+            return std::sin(double(f) * 0.08);
+        if (ch == 1)
+            return std::cos(double(f) * 0.03) + 0.3 * std::sin(double(f) * 0.21);
+        return 0.6 * std::sin(double(f) * 0.05);
+    };
+    constexpr double kScaleX = 0.25;  // 4 frames per pixel
+    qint64 originFrame = 200;
+    auto buildPoints = [&](int ch, qint64 fromF, qint64 toF) {
+        std::vector<QPointF> pts;
+        pts.reserve(size_t(std::max<qint64>(0, toF - fromF + 1)));
+        for (qint64 f = fromF; f <= toF; ++f)
+            pts.emplace_back(double(f - originFrame) * kScaleX, sampleAt(ch, f));
+        return pts;
+    };
+
+    CurveSpanBuffer scrolled;
+    scrolled.begin(kWidth, 3);
+    for (int ch = 0; ch < 3; ++ch)
+        scrolled.drawPolyline(ch, buildPoints(ch, originFrame - 40, originFrame + qint64(kWidth) * 4 + 40), kLineWidth);
+    (void)scrolled.takeDirty();
+
+    const int shifts[] = {7, 11, 13, 9};
+    for (int step = 0; step < 80; ++step) {
+        const int shift = shifts[step % 4];
+        originFrame += qint64(shift) * 4;
+        const int redrawFrom = kWidth - shift - 12;
+        QVERIFY(scrolled.beginScrolled(kWidth, 3, shift, redrawFrom));
+        const qint64 fromF = originFrame + qint64(redrawFrom - 16) * 4;
+        const qint64 toF = originFrame + qint64(kWidth) * 4 + 40;
+        for (int ch = 0; ch < 3; ++ch)
+            scrolled.drawPolyline(ch, buildPoints(ch, fromF, toF), kLineWidth);
+        QVERIFY(!scrolled.takeDirty().isEmpty());
+    }
+
+    CurveSpanBuffer fresh;
+    fresh.begin(kWidth, 3);
+    for (int ch = 0; ch < 3; ++ch)
+        fresh.drawPolyline(ch, buildPoints(ch, originFrame - 40, originFrame + qint64(kWidth) * 4 + 40), kLineWidth);
+
+    const QImage scrolledImg = scrolled.renderCpuReference(kHeight, kDpr, colors, -1.5, 1.5, kLineWidth);
+    const QImage freshImg = fresh.renderCpuReference(kHeight, kDpr, colors, -1.5, 1.5, kLineWidth);
+    const int skip = int(std::ceil(kLineWidth)) + 1;
+    QCOMPARE(scrolledImg.copy(skip, 0, kWidth - skip, kHeight), freshImg.copy(skip, 0, kWidth - skip, kHeight));
+}
+
+void TestRenderPerf::waveformCpuBaseCacheAndPointsOnly()
+{
+    constexpr int kFrames = 20000;
+    constexpr int kChannels = 4;
+    ChannelStore store(kFrames + 1000);
+    std::vector<float> flat(size_t(kFrames) * size_t(kChannels));
+    for (int f = 0; f < kFrames; ++f) {
+        const float t = float(f) * 0.02f;
+        flat[size_t(f * kChannels + 0)] = std::sin(t);
+        flat[size_t(f * kChannels + 1)] = std::cos(t * 0.5f) * 0.8f;
+        flat[size_t(f * kChannels + 2)] = float((f % 80) - 40) / 40.0f;
+        flat[size_t(f * kChannels + 3)] = 0.5f * std::sin(t * 2.7f);
+    }
+    store.appendFlatFrames(flat.data(), kFrames, kChannels);
+
+    TimeWindow window(&store);
+    window.setSize(kFrames);
+    window.setPaused(true);
+
+    WaveformView view(&store, &window);
+    view.setShowAllChannels(true);
+    view.setManualYRange(-1.5, 1.5);
+    view.setInfoVisible(false);
+    view.setMouseTracking(true);
+    view.resize(640, 320);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QApplication::processEvents();
+    QEvent initLeave(QEvent::Leave);
+    QCoreApplication::sendEvent(&view, &initLeave);
+
+    // 连续 3 帧静态 grab：预热 + 命中 m_cpuBaseCache 后像素完全一致
+    const QImage img1 = view.grab().toImage();
+    const QImage img2 = view.grab().toImage();
+    const QImage img3 = view.grab().toImage();
+    QVERIFY(hasMultipleColors(img1));
+    QCOMPARE(img2, img1);
+    QCOMPARE(img3, img1);
+
+    // 鼠标悬停产生动态十字线，离开后恢复原画面（缓存的静态底图不被污染）
+    const QPointF center(view.rect().center());
+    QMouseEvent moveEv(QEvent::MouseMove, center, QPointF(view.mapToGlobal(center.toPoint())), Qt::NoButton,
+                       Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&view, &moveEv);
+    const QImage imgHover = view.grab().toImage();
+    QVERIFY(imgHover != img1);
+
+    QEvent leaveEv(QEvent::Leave);
+    QCoreApplication::sendEvent(&view, &leaveEv);
+    const QImage imgAfter = view.grab().toImage();
+    QCOMPARE(imgAfter, img1);
+
+    // 启用高密度点模式（复用 EnvelopeCache::updateBins），输出稳定且与连线模式明显区分
+    view.setPointsOnly(true);
+    const QImage pts1 = view.grab().toImage();
+    const QImage pts2 = view.grab().toImage();
+    QVERIFY(hasMultipleColors(pts1));
+    QVERIFY(pts1 != img1);
+    QCOMPARE(pts2, pts1);
+
+    view.setPointsOnly(false);
+    const QImage restored = view.grab().toImage();
+    QCOMPARE(restored, img1);
 }
 
 QTEST_MAIN(TestRenderPerf)

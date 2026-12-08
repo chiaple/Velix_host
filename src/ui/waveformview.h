@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QFont>
 #include <QPolygonF>
 #include <QImage>
 #include <QLineF>
@@ -9,15 +10,18 @@
 #include <QStringList>
 #include <QWidget>
 
-#include <vector>
-#include <optional>
+#include <deque>
 #include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 
 #include "analysis/axissmoother.h"
 #include "analysis/measure.h"
 #include "analysis/binning.h"
 #include "data/timewindow.h"
 #include "ui/columnraster.h"
+#include "ui/waveformgpulayer.h"
 
 class QTimer;
 class WaveformGpuLayer;
@@ -167,6 +171,7 @@ private:
     // 预约重画：有显卡绘制层时叫它画(见 WaveformGpuLayer)，没有就是普通的 update()
     void scheduleRepaint();
     // 画一帧的全部内容。gpu：画到 m_gpuUnder / m_gpuOver 两张图上，曲线不画、只记下贴在哪里(m_gpuTraces)
+    static const QFont &fixedFont();
     void paintScene(QPainter &painter, bool gpu);
     void enableGpu();
     void disableGpu();
@@ -176,9 +181,13 @@ private:
     struct GpuTraces
     {
         bool valid = false;
+        bool useCurveShader = false;
         QRectF rect;  // 曲线画布看得见的那段贴到哪里(纵轴滑动时已拉伸)
         QRectF clip;  // 绘图区
         double opacity = 1.0;
+        double yLow = 0.0;
+        double yHigh = 1.0;
+        double lineWidth = 1.0;
     } m_gpuTraces;
     bool needsFrame() const;
     bool displayFrame(quint64 serial);
@@ -210,7 +219,28 @@ private:
         QColor color;
         QPolygonF points;          // 原始时序坐标；稠密时保留每组首尾与极值
     };
-    std::vector<ReferenceTrace> referenceTraces(const TimeWindow::Range &range, const QList<int> &channels) const;
+    struct RefCacheKey
+    {
+        quint64 revision = 0;
+        qint64 viewFirst = 0;
+        qsizetype span = 0;
+        double fraction = 0.0;
+        double plotLeft = 0.0;
+        double plotWidth = 0.0;
+        double dpr = 0.0;
+        double windowDt = 0.0;
+        QList<QPair<int, QRgb>> picks;
+        bool operator==(const RefCacheKey &other) const
+        {
+            return revision == other.revision && viewFirst == other.viewFirst && span == other.span
+                && fraction == other.fraction && plotLeft == other.plotLeft && plotWidth == other.plotWidth
+                && dpr == other.dpr && windowDt == other.windowDt && picks == other.picks;
+        }
+    };
+    const std::vector<ReferenceTrace> &referenceTraces(const TimeWindow::Range &range, const QList<int> &channels) const;
+    mutable RefCacheKey m_refCacheKey;
+    mutable bool m_refCacheValid = false;
+    mutable std::vector<ReferenceTrace> m_refCache;
     // 参考的哪几路要画 / 量：跟图上通道同名的(用那个通道的颜色)；一个都对不上就全部(灰色)
     QList<QPair<int, QColor>> referencePicks(const QList<int> &channels) const;
     // 参考第 r 路在现在第 frame 帧位置上的值(按 Δt 换算、前后插值)；参考在这里没有数据时 NaN
@@ -235,10 +265,12 @@ private:
     void movePanel(FloatingPanel &panel, const QPointF &topLeft);
 
     ColumnRaster m_columnRaster;  // 点多时画曲线用的画布(按列填像素)
+    CurveSpanBuffer m_curveSpans;  // GPU 4x 子采样着色器用的跨度环形缓冲
     // 上一帧按列填像素时的条件：这一帧都一样的话，上一帧的图左移、只重画右边几列(实时滚动)
     struct ScrollState
     {
         bool valid = false;
+        bool gpuCurveShader = false;
         QSize canvas;
         qreal dpr = 0;
         double yMin = 0, yMax = 0;
@@ -265,8 +297,8 @@ private:
     {
         int channel = 0;
         QColor color;
-        std::vector<float> lo, hi;
-        std::vector<Binning::EnvelopePoint> envelope;
+        std::vector<float> lo;  // 非降采样(!decimate)时存原始点；降采样直接读 bins
+        const std::deque<Binning::EnvelopeCache::Bin> *bins = nullptr;
         float low = 0, high = 0;
     };
     struct TraceCache
@@ -278,6 +310,7 @@ private:
         double framesPerColumn = 0;
         quint64 revision = 0;
         bool pointsOnly = false;
+        bool decimate = false;
         bool valid = false;
     };
     QElapsedTimer m_slowReportClock;
@@ -380,6 +413,7 @@ private:
     std::vector<MeasureRow> m_measureRows;
     QElapsedTimer m_measureClock;
     bool m_measurePending = false;
+    quint64 m_measureRevision = 0;
 
     bool m_infoVisible = true;
     int m_titleReserve = 0;
@@ -388,4 +422,162 @@ private:
     QElapsedTimer m_fpsClock;
     int m_paintsThisSecond = 0;
     int m_fps = 0;
+
+    // 复用每帧缓冲，避免高频绘制中反复堆分配
+    std::vector<QPointF> m_rasterPoints;
+    std::vector<std::pair<double, QString>> m_yLabels;
+    std::vector<std::pair<double, QString>> m_xLabels;
+    std::vector<std::pair<int, QRgb>> m_drawnChannels;
+    std::vector<QColor> m_curveColors;
+    QList<int> m_channelList;
+    QVector<QPointF> m_dotPoints;
+    QVector<QLineF> m_dotColumns;
+    QVector<QLineF> m_lineSegments;
+    std::vector<WaveformGpuLayer::GridRect> m_gpuGridRects;
+
+    // GPU 上 / 下层缓存状态
+    struct GpuUnderKey
+    {
+        QSize pixels;
+        qreal dpr = 0.0;
+        double plotBottom = 0.0;
+        QRgb axisColor = 0;
+        std::vector<std::pair<double, QString>> xLabels;
+        bool operator==(const GpuUnderKey &other) const
+        {
+            return pixels == other.pixels && dpr == other.dpr && plotBottom == other.plotBottom
+                && axisColor == other.axisColor && xLabels == other.xLabels;
+        }
+    };
+    struct GpuOverKey
+    {
+        QSize pixels;
+        qreal dpr = 0.0;
+        QRectF plot;
+        double yLow = 0.0;
+        double yHigh = 0.0;
+        int titleReserve = 0;
+        bool paused = false;
+        qint64 scrolledBack = 0;
+        int triggerState = 0;
+        bool autoY = true;
+        QString refFileName;
+        bool infoVisible = true;
+        int fps = 0;
+        qsizetype count = 0;
+        size_t traceCount = 0;
+        bool triggerEnabled = false;
+        int triggerChannel = -1;
+        double triggerLevel = 0.0;
+        double triggerMarker = 0.0;
+        QRect closeRect;
+        bool cursorsShown = false;
+        qint64 cursorA = 0;
+        qint64 cursorB = 0;
+        int activeCursor = 0;
+        QPointF cursorAnchor;
+        bool cursorCollapsed = false;
+        bool measureShown = false;
+        quint64 measureRevision = 0;
+        QPointF measureAnchor;
+        bool measureCollapsed = false;
+        bool hovering = false;
+        QPointF hoverPos;
+        QRgb bgColor = 0;
+        QRgb axisColor = 0;
+        QRgb overlayColor = 0;
+        QRgb legendColor = 0;
+        QRgb pausedColor = 0;
+        QRgb manualColor = 0;
+        QRgb successColor = 0;
+        QRgb cursorColor = 0;
+        QRgb crosshairColor = 0;
+        qint64 viewFirst = 0;
+        qsizetype span = 0;
+        double fraction = 0.0;
+        double windowDt = 0.0;
+        std::vector<std::pair<int, QRgb>> channels;
+        std::vector<quint64> revisions;
+        quint64 refRevision = 0;
+        std::vector<std::pair<double, QString>> xLabels;
+        bool operator==(const GpuOverKey &other) const
+        {
+            return pixels == other.pixels && dpr == other.dpr && plot == other.plot && yLow == other.yLow
+                && yHigh == other.yHigh && titleReserve == other.titleReserve && paused == other.paused
+                && scrolledBack == other.scrolledBack && triggerState == other.triggerState && autoY == other.autoY
+                && refFileName == other.refFileName && infoVisible == other.infoVisible && fps == other.fps
+                && count == other.count && traceCount == other.traceCount && triggerEnabled == other.triggerEnabled
+                && triggerChannel == other.triggerChannel && triggerLevel == other.triggerLevel
+                && triggerMarker == other.triggerMarker && closeRect == other.closeRect
+                && cursorsShown == other.cursorsShown && cursorA == other.cursorA && cursorB == other.cursorB
+                && activeCursor == other.activeCursor && cursorAnchor == other.cursorAnchor
+                && cursorCollapsed == other.cursorCollapsed && measureShown == other.measureShown
+                && measureRevision == other.measureRevision && measureAnchor == other.measureAnchor
+                && measureCollapsed == other.measureCollapsed && hovering == other.hovering
+                && hoverPos == other.hoverPos && bgColor == other.bgColor && axisColor == other.axisColor
+                && overlayColor == other.overlayColor && legendColor == other.legendColor
+                && pausedColor == other.pausedColor && manualColor == other.manualColor
+                && successColor == other.successColor && cursorColor == other.cursorColor
+                && crosshairColor == other.crosshairColor && viewFirst == other.viewFirst && span == other.span
+                && fraction == other.fraction && windowDt == other.windowDt && channels == other.channels
+                && revisions == other.revisions && refRevision == other.refRevision && xLabels == other.xLabels;
+        }
+    };
+    QSize m_gpuPixels;
+    QRectF m_gpuUnderRect;
+    bool m_gpuUnderChanged = false;
+    bool m_gpuUnderHasContent = false;
+    bool m_gpuUnderStripMode = false;
+    bool m_gpuUnderKeyValid = false;
+    GpuUnderKey m_gpuUnderKey;
+    QRect m_gpuOverDirty;
+    bool m_gpuOverChanged = false;
+    bool m_gpuOverHasContent = false;
+    bool m_gpuOverPrevFull = false;
+    QRect m_gpuOverPrevBounds;
+    bool m_gpuOverKeyValid = false;
+    GpuOverKey m_gpuOverKey;
+
+    // CPU 自适应静态底图缓存：仅在连续 2+ 帧底图完全相同时激活（悬停、游标拖动、静态曝光重绘零开销）
+    struct CpuBaseKey
+    {
+        QSize pixels;
+        qreal dpr = 0.0;
+        QRectF plot;
+        QRgb bgColor = 0;
+        QRgb gridColor = 0;
+        QRgb axisColor = 0;
+        QRgb overlayColor = 0;
+        qint64 viewFirst = 0;
+        qsizetype count = 0;
+        qsizetype lead = 0;
+        double fraction = 0.0;
+        double yLow = 0.0;
+        double yHigh = 0.0;
+        double opacity = 1.0;
+        bool pointsOnly = false;
+        bool hasFrameInterval = false;
+        double frameIntervalUs = 0.0;
+        std::vector<std::pair<double, QString>> xLabels;
+        quint64 refRevision = 0;
+        std::vector<std::pair<int, QRgb>> channels;
+        std::vector<quint64> revisions;
+        bool operator==(const CpuBaseKey &other) const
+        {
+            return pixels == other.pixels && dpr == other.dpr && plot == other.plot && bgColor == other.bgColor
+                && gridColor == other.gridColor && axisColor == other.axisColor
+                && overlayColor == other.overlayColor && viewFirst == other.viewFirst && count == other.count
+                && lead == other.lead && fraction == other.fraction && yLow == other.yLow && yHigh == other.yHigh
+                && opacity == other.opacity && pointsOnly == other.pointsOnly
+                && hasFrameInterval == other.hasFrameInterval && frameIntervalUs == other.frameIntervalUs
+                && xLabels == other.xLabels && refRevision == other.refRevision && channels == other.channels
+                && revisions == other.revisions;
+        }
+    };
+    CpuBaseKey m_cpuBaseKey;
+    bool m_cpuBaseKeyValid = false;
+    int m_cpuBaseStaticStreak = 0;
+    QImage m_cpuBaseCache;
+    bool m_cpuBaseCacheValid = false;
+    double m_cpuBaseYAxisRight = 48.0;
 };

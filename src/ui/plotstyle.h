@@ -65,9 +65,9 @@ inline double niceStep(double range, int targetTicks)
 // 纵轴刻度数字：画在绘图区里面的左边，挨着那条横网格线，底下垫一块半透明圆角底色，压在曲线上也看得清。
 // 最上、最下的刻度在绘图区边上，往里挪一点不出界。跟 avoid 撞上(名字、图例那些)就不画，返回空的；
 // 画了返回底色占的地方
-inline QRectF drawYLabel(QPainter &painter, const QRectF &plot, double y, const QString &text, const QRectF &avoid)
+inline QRectF drawYLabel(QPainter &painter, const QFontMetricsF &metrics, const QRectF &plot, double y,
+                         const QString &text, const QRectF &avoid)
 {
-    const QFontMetricsF metrics(painter.font());
     const double height = metrics.height() + 2;
     QRectF box(plot.left() + 4, y - height / 2, metrics.horizontalAdvance(text) + 10, height);
     if (box.top() < plot.top() + 2)
@@ -84,14 +84,24 @@ inline QRectF drawYLabel(QPainter &painter, const QRectF &plot, double y, const 
     return box;
 }
 
-// 横轴刻度数字：在 x 正下方居中；靠两头的往里挪，整个数字留在 [left, right] 里面(左右不留白了，不挪会被切掉一半)
-inline void drawXLabel(QPainter &painter, double x, double top, const QString &text, double left, double right)
+inline QRectF drawYLabel(QPainter &painter, const QRectF &plot, double y, const QString &text, const QRectF &avoid)
 {
-    const QFontMetricsF metrics(painter.font());
+    return drawYLabel(painter, QFontMetricsF(painter.font()), plot, y, text, avoid);
+}
+
+// 横轴刻度数字：在 x 正下方居中；靠两头的往里挪，整个数字留在 [left, right] 里面(左右不留白了，不挪会被切掉一半)
+inline void drawXLabel(QPainter &painter, const QFontMetricsF &metrics, double x, double top, const QString &text,
+                       double left, double right)
+{
     const double width = metrics.horizontalAdvance(text);
     const double start = std::clamp(x - width / 2, left, std::max(left, right - width));
     painter.setPen(axisText());
     painter.drawText(QRectF(start, top, width + 1, metrics.height()), Qt::AlignLeft | Qt::AlignTop, text);
+}
+
+inline void drawXLabel(QPainter &painter, double x, double top, const QString &text, double left, double right)
+{
+    drawXLabel(painter, QFontMetricsF(painter.font()), x, top, text, left, right);
 }
 
 } // namespace PlotStyle

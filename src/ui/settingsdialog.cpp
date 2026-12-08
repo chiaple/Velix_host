@@ -403,8 +403,8 @@ QWidget *SettingsDialog::makeGeneralPage()
     m_waveformGpu = new QCheckBox(tr("示波器使用显卡绘制"), widget);
     m_waveformGpu->setObjectName(QStringLiteral("waveformGpu"));
     m_waveformGpu->setChecked(Smoothing::waveformGpu());
-    m_waveformGpu->setToolTip(tr("由显卡合成示波器的曲线和刻度，大尺寸示波器的帧率更高。重启程序后生效。\n"
-                                 "显卡无法初始化时自动改用 CPU 绘制；显示异常时可关闭此项"));
+    m_waveformGpu->setToolTip(tr("由显卡着色器绘制示波器的曲线与网格，纵轴缩放时保持清晰线宽、增量上传新列并减少重绘开销，大尺寸示波器帧率更高。\n"
+                                 "重启程序后生效；显卡无法初始化或通道数超限时自动回退，显示异常时可关闭此项"));
     layout->insertWidget(layout->count() - 1, m_waveformGpu);
 
     // 界面语言：选项用各自语言的名字，换了语言也认得出

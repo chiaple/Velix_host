@@ -50,6 +50,48 @@ struct SubSpan
     }
 };
 
+template <typename MarkSubFn>
+void accumulatePolyline(const std::vector<QPointF> &points, int floorSub, int subs, MarkSubFn &&markSub)
+{
+    QPointF previous;
+    bool connected = false;
+    for (const QPointF &original : points) {
+        if (!std::isfinite(original.x()) || !std::isfinite(original.y())) {
+            connected = false;  // NaN：断线
+            continue;
+        }
+        // 横坐标换成子列：一个像素列分成 kSub 个子列
+        const QPointF point(original.x() * kSub, original.y());
+        // 点本身落在哪个子列(前后都断线的孤立点也要画出来)
+        const double sub = std::floor(point.x());
+        if (sub >= floorSub && sub < subs)
+            markSub(int(sub), point.y(), point.y());
+
+        if (connected) {
+            QPointF a = previous, b = point;
+            if (b.x() < a.x())
+                std::swap(a, b);
+            if (b.x() >= floorSub && a.x() < subs) {
+                const int first = int(std::max(double(floorSub), std::floor(a.x())));
+                const int last = int(std::min(double(subs - 1), std::floor(b.x())));
+                const double dx = b.x() - a.x();
+                const double slope = dx > 0 ? (b.y() - a.y()) / dx : 0.0;
+                for (int s = first; s <= last; ++s) {
+                    // 这条线段在第 s 个子列里的那一截：两头的纵坐标
+                    double y1 = a.y(), y2 = b.y();
+                    if (dx > 0) {
+                        y1 = a.y() + (std::max(a.x(), double(s)) - a.x()) * slope;
+                        y2 = a.y() + (std::min(b.x(), double(s + 1)) - a.x()) * slope;
+                    }
+                    markSub(s, std::min(y1, y2), std::max(y1, y2));
+                }
+            }
+        }
+        previous = point;
+        connected = true;
+    }
+}
+
 } // namespace
 
 void ColumnRaster::begin(const QSize &size, qreal dpr)
@@ -198,44 +240,9 @@ void ColumnRaster::drawPolyline(const std::vector<QPointF> &points, const QColor
         return;
     // 接着上一帧画时，只要写的那几列和它左边线宽能影响到的子列，再往左的不用算
     const int floorSub = std::max(0, (m_writeFrom - 1) * kSub - int(std::ceil(lineWidth * kSub)) - kSub);
-
-    QPointF previous;
-    bool connected = false;
-    for (const QPointF &original : points) {
-        if (!std::isfinite(original.x()) || !std::isfinite(original.y())) {
-            connected = false;  // NaN：断线
-            continue;
-        }
-        // 横坐标换成子列：一个像素列分成 kSub 个子列
-        const QPointF point(original.x() * kSub, original.y());
-        // 点本身落在哪个子列(前后都断线的孤立点也要画出来)
-        const double sub = std::floor(point.x());
-        if (sub >= floorSub && sub < subs)
-            markSub(int(sub), point.y(), point.y());
-
-        if (connected) {
-            QPointF a = previous, b = point;
-            if (b.x() < a.x())
-                std::swap(a, b);
-            if (b.x() >= floorSub && a.x() < subs) {
-                const int first = int(std::max(double(floorSub), std::floor(a.x())));
-                const int last = int(std::min(double(subs - 1), std::floor(b.x())));
-                const double dx = b.x() - a.x();
-                const double slope = dx > 0 ? (b.y() - a.y()) / dx : 0.0;
-                for (int s = first; s <= last; ++s) {
-                    // 这条线段在第 s 个子列里的那一截：两头的纵坐标
-                    double y1 = a.y(), y2 = b.y();
-                    if (dx > 0) {
-                        y1 = a.y() + (std::max(a.x(), double(s)) - a.x()) * slope;
-                        y2 = a.y() + (std::min(b.x(), double(s + 1)) - a.x()) * slope;
-                    }
-                    markSub(s, std::min(y1, y2), std::max(y1, y2));
-                }
-            }
-        }
-        previous = point;
-        connected = true;
-    }
+    accumulatePolyline(points, floorSub, subs, [this](int sub, double low, double high) {
+        markSub(sub, low, high);
+    });
     fillColumns(color, lineWidth);
 }
 
@@ -279,76 +286,84 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
     m_lastSub = -1;
 
     auto alpha = [](double coverage) { return uint(std::clamp(coverage, 0.0, 1.0) * 255.0 + 0.5); };
-    // 连续几行写同一个覆盖：一个循环写完
-    auto paintRows = [&](QRgb *column, int firstRow, int lastRow, uint a) {
-        QRgb *pixel = column + stride * firstRow;
-        if (a >= 255 && opaque) {
-            for (int y = firstRow; y <= lastRow; ++y, pixel += stride)
-                *pixel = solid;
-        } else if (a > 0) {
-            for (int y = firstRow; y <= lastRow; ++y, pixel += stride)
-                *pixel = blendAlpha(*pixel, solid, a);
-        }
-    };
 
-    // 2. 一列一列写：一列像素的覆盖 = 它的 kSub 个子列各自覆盖的平均(横向抗锯齿)，每个子列在纵向上
-    //    两头那一格按小数部分(纵向抗锯齿)。所有子列都整格盖满的几行直接涂(数据跳变大时绝大部分在这里)，
-    //    其余的行逐行把子列的覆盖加起来。相邻的列在内存里挨着，一列写完下一列还在缓存里
-    for (int c = std::max(m_writeFrom, from / kSub); c <= to / kSub; ++c) {
-        SubSpan span[kSub];
-        int rowFirst = height, rowLast = -1;
-        int solidFirst = 0, solidLast = height - 1;
-        for (int k = 0; k < kSub; ++k) {
-            const int s = c * kSub + k;
-            SubSpan &sub = span[k];
-            if (s < from || s > to || !(m_spanTop[size_t(s - from)] < m_spanBottom[size_t(s - from)])) {
-                solidLast = -1;  // 有子列没东西：这一列没有整格盖满的行
-                continue;
+    // 2. 按 kTileWidth(16 列 = 64 字节 / 行)水平分块，块内逐行扫描写入：
+    //    既保留按子列算覆盖的抗锯齿与全满直涂语义，又让内存写入始终沿行序落在单一缓存行里
+    const int colFirst = std::max(m_writeFrom, from / kSub);
+    const int colLast = std::min(m_width - 1, to / kSub);
+    for (int tileStart = colFirst; tileStart <= colLast; tileStart += kTileWidth) {
+        const int tileCount = std::min(kTileWidth, colLast - tileStart + 1);
+        SubSpan tileSpans[kTileWidth][kSub];
+        int rowFirst[kTileWidth];
+        int rowLast[kTileWidth];
+        int solidFirst[kTileWidth];
+        int solidLast[kTileWidth];
+        int tileRowFirst = height;
+        int tileRowLast = -1;
+
+        for (int t = 0; t < tileCount; ++t) {
+            const int c = tileStart + t;
+            int rf = height, rl = -1;
+            int sf = 0, sl = height - 1;
+            for (int k = 0; k < kSub; ++k) {
+                const int s = c * kSub + k;
+                SubSpan &sub = tileSpans[t][k];
+                if (s < from || s > to || !(m_spanTop[size_t(s - from)] < m_spanBottom[size_t(s - from)])) {
+                    sl = -1;  // 有子列没东西：这一列没有整格盖满的行
+                    continue;
+                }
+                const double top = m_spanTop[size_t(s - from)], bottom = m_spanBottom[size_t(s - from)];
+                sub.empty = false;
+                sub.topRow = int(std::floor(top));
+                sub.bottomRow = std::min(height - 1, int(std::ceil(bottom)) - 1);
+                if (sub.topRow == sub.bottomRow) {
+                    sub.topAlpha = alpha(bottom - top);  // 整段落在一格里
+                    sub.bottomRow = -1;
+                } else {
+                    sub.topAlpha = alpha(double(sub.topRow + 1) - top);
+                    sub.bottomAlpha = alpha(bottom - double(sub.bottomRow));
+                    sub.fullFirst = sub.topRow + 1;
+                    sub.fullLast = sub.bottomRow - 1;
+                }
+                rf = std::min(rf, sub.topRow);
+                rl = std::max(rl, std::max(sub.topRow, sub.bottomRow));
+                sf = std::max(sf, sub.fullFirst);
+                sl = std::min(sl, sub.fullLast);
             }
-            const double top = m_spanTop[size_t(s - from)], bottom = m_spanBottom[size_t(s - from)];
-            sub.empty = false;
-            sub.topRow = int(std::floor(top));
-            sub.bottomRow = std::min(height - 1, int(std::ceil(bottom)) - 1);
-            if (sub.topRow == sub.bottomRow) {
-                sub.topAlpha = alpha(bottom - top);  // 整段落在一格里
-                sub.bottomRow = -1;
-            } else {
-                sub.topAlpha = alpha(double(sub.topRow + 1) - top);
-                sub.bottomAlpha = alpha(bottom - double(sub.bottomRow));
-                sub.fullFirst = sub.topRow + 1;
-                sub.fullLast = sub.bottomRow - 1;
+            rowFirst[t] = rf;
+            rowLast[t] = rl;
+            solidFirst[t] = sf;
+            solidLast[t] = sl;
+            if (rf <= rl) {
+                m_colTop[size_t(c + m_offset)] = std::min(m_colTop[size_t(c + m_offset)], rf);
+                m_colBottom[size_t(c + m_offset)] = std::max(m_colBottom[size_t(c + m_offset)], rl);
+                tileRowFirst = std::min(tileRowFirst, rf);
+                tileRowLast = std::max(tileRowLast, rl);
             }
-            rowFirst = std::min(rowFirst, sub.topRow);
-            rowLast = std::max(rowLast, std::max(sub.topRow, sub.bottomRow));
-            solidFirst = std::max(solidFirst, sub.fullFirst);
-            solidLast = std::min(solidLast, sub.fullLast);
         }
-        if (rowFirst > rowLast)
+        if (tileRowFirst > tileRowLast)
             continue;
-        m_colTop[size_t(c + m_offset)] = std::min(m_colTop[size_t(c + m_offset)], rowFirst);
-        m_colBottom[size_t(c + m_offset)] = std::max(m_colBottom[size_t(c + m_offset)], rowLast);
 
-        QRgb *column = bits + c;
-        auto blendRows = [&](int firstRow, int lastRow) {
-            QRgb *pixel = column + stride * firstRow;
-            for (int y = firstRow; y <= lastRow; ++y, pixel += stride) {
-                uint sum = 0;
-                for (const SubSpan &sub : span)
-                    if (!sub.empty)
-                        sum += sub.at(y);
-                const uint a = (sum + kSub / 2) / kSub;
+        for (int y = tileRowFirst; y <= tileRowLast; ++y) {
+            QRgb *row = bits + qsizetype(y) * stride + tileStart;
+            for (int t = 0; t < tileCount; ++t) {
+                if (y < rowFirst[t] || y > rowLast[t])
+                    continue;
+                uint a;
+                if (y >= solidFirst[t] && y <= solidLast[t]) {
+                    a = 255;
+                } else {
+                    uint sum = 0;
+                    for (const SubSpan &sub : tileSpans[t])
+                        if (!sub.empty)
+                            sum += sub.at(y);
+                    a = (sum + kSub / 2) / kSub;
+                }
                 if (a >= 255 && opaque)
-                    *pixel = solid;
+                    row[t] = solid;
                 else if (a > 0)
-                    *pixel = blendAlpha(*pixel, solid, a);
+                    row[t] = blendAlpha(row[t], solid, a);
             }
-        };
-        if (solidFirst <= solidLast) {
-            blendRows(rowFirst, solidFirst - 1);
-            paintRows(column, solidFirst, solidLast, 255);
-            blendRows(solidLast + 1, rowLast);
-        } else {
-            blendRows(rowFirst, rowLast);
         }
     }
 }
@@ -387,3 +402,234 @@ QRect ColumnRaster::paintedBounds() const
         bounds = bounds.united(rect);
     return bounds;
 }
+
+void CurveSpanBuffer::begin(int width, int channelCount)
+{
+    const int w = qMax(0, width);
+    const int channels = qBound(0, channelCount, kMaxChannels);
+    const int storage = w > 0 ? w + qMax(ColumnRaster::kStripWidth, w / 2) : 0;
+    if (m_width != w || m_channelCount != channels || m_storageWidth != storage) {
+        m_width = w;
+        m_channelCount = channels;
+        m_storageWidth = storage;
+        m_offset = 0;
+        m_spans.resize(size_t(storageRows()) * size_t(m_storageWidth) * 4);
+        m_low.assign(size_t(m_width) * kSubsamples, kInf);
+        m_high.assign(m_low.size(), -kInf);
+        clearPhysical(0, m_storageWidth - 1);
+    } else {
+        clearColumns(0, m_width - 1);
+    }
+    m_writeFrom = 0;
+    markDirty(m_offset, m_offset + m_width - 1);
+    ++m_generation;
+}
+
+bool CurveSpanBuffer::beginScrolled(int width, int channelCount, int shift, int redrawFrom)
+{
+    if (width != m_width || channelCount != m_channelCount || m_channelCount <= 0 || m_channelCount > kMaxChannels
+        || shift < 0 || shift >= width || redrawFrom < 0 || redrawFrom > width - shift)
+        return false;
+    if (shift > 0 && m_offset + shift + width <= m_storageWidth) {
+        m_offset += shift;
+    } else if (shift > 0) {
+        const int from = m_offset + shift;
+        const int keep = width - shift;
+        for (int r = 0; r < storageRows(); ++r) {
+            float *row = m_spans.data() + size_t(r) * size_t(m_storageWidth) * 4;
+            std::memmove(row, row + size_t(from) * 4, size_t(keep) * 4 * sizeof(float));
+        }
+        clearPhysical(keep, m_storageWidth - 1);
+        m_offset = 0;
+        markDirty(0, width - 1);
+    }
+    clearColumns(redrawFrom, width - 1);
+    m_writeFrom = redrawFrom;
+    markDirty(m_offset + redrawFrom, m_offset + width - 1);
+    ++m_generation;
+    return true;
+}
+
+void CurveSpanBuffer::clearColumns(int from, int to)
+{
+    if (from <= to)
+        clearPhysical(from + m_offset, to + m_offset);
+}
+
+void CurveSpanBuffer::clearPhysical(int from, int to)
+{
+    from = std::max(0, from);
+    to = std::min(m_storageWidth - 1, to);
+    markDirty(from, to);
+    for (int r = 0; r < storageRows(); ++r) {
+        float *row = m_spans.data() + size_t(r) * size_t(m_storageWidth) * 4;
+        for (int x = from; x <= to; ++x) {
+            float *px = row + size_t(x) * 4;
+            px[0] = kEmptyLow;
+            px[1] = kEmptyHigh;
+            px[2] = kEmptyLow;
+            px[3] = kEmptyHigh;
+        }
+    }
+}
+
+void CurveSpanBuffer::markDirty(int from, int to)
+{
+    if (from > to)
+        return;
+    if (m_dirtyFrom > m_dirtyTo) {
+        m_dirtyFrom = from;
+        m_dirtyTo = to;
+    } else {
+        m_dirtyFrom = std::min(m_dirtyFrom, from);
+        m_dirtyTo = std::max(m_dirtyTo, to);
+    }
+}
+
+QRect CurveSpanBuffer::takeDirty()
+{
+    const int from = std::max(0, m_dirtyFrom);
+    const int to = std::min(m_storageWidth - 1, m_dirtyTo);
+    m_dirtyFrom = 0;
+    m_dirtyTo = -1;
+    if (from > to || m_storageWidth <= 0 || m_channelCount <= 0)
+        return {};
+    return QRect(from, 0, to - from + 1, storageRows());
+}
+
+void CurveSpanBuffer::drawPolyline(int channel, const std::vector<QPointF> &points, double lineWidth)
+{
+    if (channel < 0 || channel >= m_channelCount || m_width <= 0 || m_storageWidth <= 0)
+        return;
+    const int subs = m_width * kSubsamples;
+    const int radius = std::max(0, int(std::ceil((lineWidth * kSubsamples - 1.0) / 2.0)));
+    const int floorSub = std::max(0, (m_writeFrom - 1) * kSubsamples - int(std::ceil(lineWidth * kSubsamples)) - kSubsamples);
+    int firstSub = subs;
+    int lastSub = -1;
+    accumulatePolyline(points, floorSub, subs, [&](int sub, double low, double high) {
+        double &l = m_low[size_t(sub)];
+        double &h = m_high[size_t(sub)];
+        l = std::min(l, low);
+        h = std::max(h, high);
+        firstSub = std::min(firstSub, sub);
+        lastSub = std::max(lastSub, sub);
+    });
+    if (firstSub > lastSub)
+        return;
+
+    const int from = std::max(0, firstSub - radius);
+    const int to = std::min(subs - 1, lastSub + radius);
+    const int colFirst = std::max(m_writeFrom, from / kSubsamples);
+    const int colLast = std::min(m_width - 1, to / kSubsamples);
+    float *row0 = m_spans.data() + size_t(channel * 2) * size_t(m_storageWidth) * 4;
+    float *row1 = m_spans.data() + size_t(channel * 2 + 1) * size_t(m_storageWidth) * 4;
+
+    for (int c = colFirst; c <= colLast; ++c) {
+        const int phys = m_offset + c;
+        for (int k = 0; k < kSubsamples; ++k) {
+            const int s = c * kSubsamples + k;
+            if (s < from || s > to)
+                continue;
+            double low = kInf, high = -kInf;
+            const int left = std::max(firstSub, s - radius);
+            const int right = std::min(lastSub, s + radius);
+            for (int n = left; n <= right; ++n) {
+                low = std::min(low, m_low[size_t(n)]);
+                high = std::max(high, m_high[size_t(n)]);
+            }
+            if (low <= high) {
+                float *dst = (k < 2 ? row0 : row1) + size_t(phys) * 4 + size_t((k & 1) * 2);
+                if (dst[0] <= dst[1]) {
+                    dst[0] = std::min(dst[0], float(low));
+                    dst[1] = std::max(dst[1], float(high));
+                } else {
+                    dst[0] = float(low);
+                    dst[1] = float(high);
+                }
+            }
+        }
+    }
+
+    for (int s = firstSub; s <= lastSub; ++s) {
+        m_low[size_t(s)] = kInf;
+        m_high[size_t(s)] = -kInf;
+    }
+    markDirty(m_offset + colFirst, m_offset + colLast);
+}
+
+QImage CurveSpanBuffer::renderCpuReference(int height, qreal dpr, const std::vector<QColor> &colors,
+                                           double yLow, double yHigh, double lineWidth) const
+{
+    if (m_width <= 0 || height <= 0 || m_channelCount <= 0 || !(yHigh > yLow))
+        return {};
+    QImage image(m_width, height, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    image.setDevicePixelRatio(dpr);
+
+    const int count = std::min(m_channelCount, int(colors.size()));
+    if (count <= 0)
+        return image;
+    const float half = float(lineWidth * 0.5);
+    const double midD = 0.5 * (yLow + yHigh);
+    const float yRef = float(midD);
+    const float yScale = float(-double(height) / (yHigh - yLow));
+    const float yBias = float(0.5 * double(height) + (double(yRef) - midD) * double(yScale));
+    const float fHeight = float(height);
+
+    struct Premul
+    {
+        float r, g, b, a;
+    };
+    std::vector<Premul> premul(static_cast<size_t>(count));
+    for (int c = 0; c < count; ++c) {
+        const float a = float(colors[size_t(c)].alphaF());
+        premul[size_t(c)] = {float(colors[size_t(c)].redF()) * a, float(colors[size_t(c)].greenF()) * a,
+                             float(colors[size_t(c)].blueF()) * a, a};
+    }
+
+    for (int y = 0; y < height; ++y) {
+        QRgb *dst = reinterpret_cast<QRgb *>(image.scanLine(y));
+        const float py = float(y);
+        for (int x = 0; x < m_width; ++x) {
+            const int phys = m_offset + x;
+            float outR = 0.0f, outG = 0.0f, outB = 0.0f, outA = 0.0f;
+            for (int ch = 0; ch < count; ++ch) {
+                const float *s01 = m_spans.data() + (size_t(ch * 2) * size_t(m_storageWidth) + size_t(phys)) * 4;
+                const float *s23 = m_spans.data() + (size_t(ch * 2 + 1) * size_t(m_storageWidth) + size_t(phys)) * 4;
+                const float pairs[8] = {s01[0], s01[1], s01[2], s01[3], s23[0], s23[1], s23[2], s23[3]};
+                float cov = 0.0f;
+                for (int k = 0; k < 4; ++k) {
+                    const float lo = pairs[k * 2];
+                    const float hi = pairs[k * 2 + 1];
+                    if (lo <= hi) {
+                        const float y0 = (lo - yRef) * yScale + yBias;
+                        const float y1 = (hi - yRef) * yScale + yBias;
+                        const float top = std::max(0.0f, std::min(y0, y1) - half);
+                        const float bottom = std::min(fHeight, std::max(y0, y1) + half);
+                        if (top < bottom)
+                            cov += std::clamp(std::min(bottom, py + 1.0f) - std::max(top, py), 0.0f, 1.0f);
+                    }
+                }
+                const float avg = cov * 0.25f;
+                if (avg > 0.0f) {
+                    const Premul &p = premul[size_t(ch)];
+                    const float sa = p.a * avg;
+                    const float inv = 1.0f - sa;
+                    outR = p.r * avg + outR * inv;
+                    outG = p.g * avg + outG * inv;
+                    outB = p.b * avg + outB * inv;
+                    outA = sa + outA * inv;
+                }
+            }
+            if (outA > 0.0f) {
+                const int a = std::clamp(int(std::lround(outA * 255.0f)), 0, 255);
+                const int r = std::clamp(int(std::lround(outR * 255.0f)), 0, 255);
+                const int g = std::clamp(int(std::lround(outG * 255.0f)), 0, 255);
+                const int b = std::clamp(int(std::lround(outB * 255.0f)), 0, 255);
+                dst[x] = qRgba(r, g, b, a);
+            }
+        }
+    }
+    return image;
+}
+

@@ -97,6 +97,7 @@ void WaveformView::invalidateMeasurements()
     m_measureRows.clear();
     m_measureApplied.reset();
     m_measurePending = false;
+    ++m_measureRevision;
 }
 
 const Measure::Result *WaveformView::measurement(int channel) const
@@ -188,7 +189,7 @@ QRectF WaveformView::panelBounds() const
 {
     const QRectF plot = plotRect();
     QRectF bounds = plot.adjusted(10, 10, -10, -10);
-    const QFontMetricsF metrics(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    const QFontMetricsF metrics(fixedFont());
     double top = plot.top() + metrics.height() + 16;
     if (m_closeControl) {
         const QPoint corner = mapFromGlobal(m_closeControl->mapToGlobal(QPoint()));
@@ -443,24 +444,43 @@ double WaveformView::referenceValueAt(int r, double frame) const
     return double(samples[k]) * (1.0 - t) + double(samples[k + 1]) * t;
 }
 
-std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const TimeWindow::Range &range,
-                                                                         const QList<int> &channels) const
+const std::vector<WaveformView::ReferenceTrace> &WaveformView::referenceTraces(const TimeWindow::Range &range,
+                                                                                const QList<int> &channels) const
 {
-    std::vector<ReferenceTrace> result;
-    if (m_reference.isEmpty() || range.count < 2)
-        return result;
+    if (m_reference.isEmpty() || range.count < 2) {
+        m_refCache.clear();
+        m_refCacheValid = false;
+        return m_refCache;
+    }
     const QRectF plot = plotRect();
-
     const QList<QPair<int, QColor>> picked = referencePicks(channels);
+    const double windowDt = m_window->frameIntervalUs();
+    const double dpr = devicePixelRatioF();
+
+    RefCacheKey key;
+    key.revision = m_referenceRevision;
+    key.viewFirst = range.viewFirst();
+    key.span = range.span();
+    key.fraction = range.fraction;
+    key.plotLeft = plot.left();
+    key.plotWidth = plot.width();
+    key.dpr = dpr;
+    key.windowDt = windowDt;
+    key.picks.reserve(picked.size());
+    for (const auto &[index, color] : picked)
+        key.picks.append({index, color.rgba()});
+    if (m_refCacheValid && m_refCacheKey == key)
+        return m_refCache;
+
+    m_refCache.clear();
+    m_refCache.reserve(size_t(picked.size()));
 
     // 现在的第 frame 帧对应参考的第几帧(带小数)：两边都有 Δt 而且不一样时按时间换算
-    const double windowDt = m_window->frameIntervalUs();
     const double scale = windowDt > 0.0 && m_reference.intervalUs > 0.0 ? windowDt / m_reference.intervalUs : 1.0;
     auto referenceIndex = [&](double frame) { return (frame - double(m_reference.anchor)) * scale; };
     const double firstFrame = double(range.viewFirst()) - range.fraction;  // 画面最左边(不够一屏时左边空着)
     const double framesPerPixel = double(range.span() - 1) / plot.width();
-    const double referencePerPixel = framesPerPixel * scale / devicePixelRatioF();
-    const double dpr = devicePixelRatioF();
+    const double referencePerPixel = framesPerPixel * scale / dpr;
     const double denseOrigin = std::round((plot.left() - firstFrame / framesPerPixel) * dpr) / dpr;
     const qsizetype total = m_reference.frames();
 
@@ -472,6 +492,7 @@ std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const Ti
             // 点不多：每个点一个，连成线
             const qsizetype from = qMax<qsizetype>(0, qsizetype(std::floor(referenceIndex(firstFrame))) - 1);
             const qsizetype to = qMin<qsizetype>(total - 1, qsizetype(std::ceil(referenceIndex(firstFrame + double(range.span())))) + 1);
+            trace.points.reserve(int(qMax<qsizetype>(0, to - from + 1)));
             for (qsizetype k = from; k <= to; ++k) {
                 const double frame = double(k) / scale + double(m_reference.anchor);
                 trace.points.append(QPointF(plot.left() + (frame - firstFrame) / framesPerPixel, double(samples[size_t(k)])));
@@ -480,14 +501,17 @@ std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const Ti
             const qsizetype from = qMax<qsizetype>(0, qsizetype(std::floor(referenceIndex(firstFrame))) - 1);
             const qsizetype to = qMin<qsizetype>(total - 1, qsizetype(std::ceil(referenceIndex(firstFrame + double(range.span())))) + 1);
             const auto envelope = Binning::orderedEnvelope(samples, from, to - from + 1, from, referencePerPixel);
+            trace.points.reserve(int(envelope.size()));
             for (const auto &point : envelope) {
                 const double frame = double(from + point.offset) / scale + double(m_reference.anchor);
                 trace.points.append(QPointF(denseOrigin + frame / framesPerPixel, double(point.value)));
             }
         }
-        result.push_back(std::move(trace));
+        m_refCache.push_back(std::move(trace));
     }
-    return result;
+    m_refCacheKey = std::move(key);
+    m_refCacheValid = true;
+    return m_refCache;
 }
 
 double WaveformView::triggerHandleRight() const
@@ -589,6 +613,7 @@ void WaveformView::applyMeasurements(Measurement result)
     m_measureApplied = result.key;
     m_measureRows = std::move(result.rows);
     m_measurePending = false;
+    ++m_measureRevision;
     requestVisualFrame();
     emit measurementsReady();
 }
@@ -690,7 +715,7 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
                                tr("积分"), tr("绝对积分"), tr("标准差"), tr("绝对峰值"), tr("上升时间"),
                                tr("下降时间")}});
     double integralUnitWidth = 0.0;
-    const QFontMetricsF measureMetrics(painter.font());
+    const QFontMetricsF metrics(painter.font());
     for (const MeasureRow &measured : m_measureRows) {
         if (measured.channel >= m_store->count())
             continue;
@@ -703,7 +728,7 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
         QString unit = reference ? measured.unit : m_store->channel(measured.channel).unit;
         if (!unit.isEmpty()) unit += QChar(0x00b7);
         unit += timed ? QStringLiteral("s") : tr("帧");
-        integralUnitWidth = std::max(integralUnitWidth, measureMetrics.horizontalAdvance(QLatin1Char(' ') + unit));
+        integralUnitWidth = std::max(integralUnitWidth, metrics.horizontalAdvance(QLatin1Char(' ') + unit));
         if (r.count == 0) {
             for (int col = 1; col < kColumns; ++col)
                 row.cells[col] = none;
@@ -749,7 +774,6 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
         rows.push_back(more);
     }
 
-    const QFontMetricsF metrics(painter.font());
     const double swatch = metrics.height() * 0.6;
     double widths[kColumns] = {};
     // 5 位有效数字最宽可能用到符号、尾数和三位指数，预留完整宽度。

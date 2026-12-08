@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -75,6 +76,12 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         m_traceCache.clear();
+        m_refCacheValid = false;
+        m_cpuBaseCacheValid = false;
+        m_cpuBaseKeyValid = false;
+        m_cpuBaseStaticStreak = 0;
+        m_gpuUnderKeyValid = false;
+        m_gpuOverKeyValid = false;
         m_scrollState.valid = false;
         invalidateMeasurements(); // 重连、清空或通道变化后，不复用旧连接的测量结果。
         m_displayRange.reset();
@@ -241,6 +248,15 @@ void WaveformView::hideEvent(QHideEvent *event)
     m_timer->stop();
     setDisplayFrameClock(nullptr);
     m_columnRaster = ColumnRaster(); // 后台页面不占着画曲线的画布
+    m_curveSpans = CurveSpanBuffer();
+    m_cpuBaseCache = QImage();
+    m_cpuBaseCacheValid = false;
+    m_cpuBaseKeyValid = false;
+    m_cpuBaseStaticStreak = 0;
+    m_gpuUnderKeyValid = false;
+    m_gpuOverKeyValid = false;
+    m_gpuOverPrevBounds = QRect();
+    m_gpuOverPrevFull = false;
     m_scrollState.valid = false;
     m_measureAnalysis->invalidate();
     m_measureRequested.reset();
@@ -697,6 +713,12 @@ bool WaveformView::event(QEvent *event)
 
 // ---------- 绘制 ----------
 
+const QFont &WaveformView::fixedFont()
+{
+    static const QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    return font;
+}
+
 void WaveformView::scheduleRepaint()
 {
     if (m_gpu)
@@ -708,25 +730,44 @@ void WaveformView::scheduleRepaint()
 void WaveformView::enableGpu()
 {
     m_gpu = new WaveformGpuLayer(this, [this](QSize pixels) {
-        // 两张图跟显卡绘制层的画面一样大(物理像素)，按逻辑像素画
-        const qreal dpr = devicePixelRatioF();
-        for (QImage *image : {&m_gpuUnder, &m_gpuOver}) {
-            if (image->size() != pixels)
-                *image = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
-            image->setDevicePixelRatio(dpr);
-            image->fill(Qt::transparent);
-        }
+        m_gpuPixels = pixels;
         m_gpuTraces = GpuTraces();
+        m_gpuGridRects.clear();
+        m_gpuUnderChanged = false;
+        m_gpuUnderHasContent = false;
+        m_gpuUnderRect = QRectF();
+        m_gpuOverChanged = false;
+        m_gpuOverHasContent = false;
+        m_gpuOverDirty = QRect();
         {
-            QPainter painter(&m_gpuUnder);
-            paintScene(painter, true);
+            QPainter dummy;
+            paintScene(dummy, true);
         }
         WaveformGpuLayer::Frame frame;
-        frame.under = &m_gpuUnder;
-        frame.over = &m_gpuOver;
+        if (!m_gpuGridRects.empty())
+            frame.gridRects = &m_gpuGridRects;
+        if (m_gpuUnderHasContent && !m_gpuUnder.isNull()) {
+            frame.under = &m_gpuUnder;
+            frame.underRect = m_gpuUnderRect;
+            frame.underChanged = m_gpuUnderChanged;
+        }
+        frame.showOver = m_gpuOverHasContent;
+        if (m_gpuOverHasContent && !m_gpuOver.isNull()) {
+            frame.over = &m_gpuOver;
+            frame.overChanged = m_gpuOverChanged;
+            frame.overDirty = m_gpuOverDirty;
+        }
         frame.background = background(this);
         if (m_gpuTraces.valid) {
-            frame.traces = &m_columnRaster;
+            if (m_gpuTraces.useCurveShader) {
+                frame.curveSpans = &m_curveSpans;
+                frame.curveColors = &m_curveColors;
+                frame.curveYLow = m_gpuTraces.yLow;
+                frame.curveYHigh = m_gpuTraces.yHigh;
+                frame.curveLineWidth = m_gpuTraces.lineWidth;
+            } else {
+                frame.traces = &m_columnRaster;
+            }
             frame.traceRect = m_gpuTraces.rect;
             frame.traceClip = m_gpuTraces.clip;
             frame.traceOpacity = m_gpuTraces.opacity;
@@ -750,6 +791,11 @@ void WaveformView::disableGpu()
     m_gpu = nullptr;
     m_gpuUnder = QImage();
     m_gpuOver = QImage();
+    m_curveSpans = CurveSpanBuffer();
+    m_gpuUnderKeyValid = false;
+    m_gpuOverKeyValid = false;
+    m_gpuOverPrevBounds = QRect();
+    m_gpuOverPrevFull = false;
     m_scrollState.valid = false;
     QWidget::update();
 }
@@ -810,7 +856,10 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     m_countFramePending = false; // 背景、遮挡恢复及鼠标重绘不冒充新的波形帧。
     countFrameRate();
 
-    painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    const bool gpuLayerActive = gpu && m_gpu != nullptr;
+    const QFontMetricsF fontMetrics(fixedFont());
+    if (!gpuLayerActive && painter.isActive())
+        painter.setFont(fixedFont());
 
     const QRectF plot = plotRect();
     if (advanceAnimation) m_yAnimating = false; // 背景重绘沿用上一帧坐标轴，不能额外推进动画。
@@ -825,6 +874,26 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     const double lead = double(range.lead);
     m_lastPresentedEnd = double(range.firstFrameNumber + range.count) - range.fraction;
 
+    auto paintGpuHint = [&](const QString &text) {
+        if (m_gpuPixels.isEmpty())
+            return;
+        if (m_gpuOver.size() != m_gpuPixels)
+            m_gpuOver = QImage(m_gpuPixels, QImage::Format_ARGB32_Premultiplied);
+        m_gpuOver.setDevicePixelRatio(devicePixelRatioF());
+        m_gpuOver.fill(Qt::transparent);
+        QPainter op(&m_gpuOver);
+        op.setFont(fixedFont());
+        drawHint(op, text);
+        m_gpuOverHasContent = true;
+        m_gpuOverChanged = true;
+        m_gpuOverDirty = QRect();
+        m_gpuOverKeyValid = false;
+        m_gpuOverPrevFull = true;
+        m_gpuOverPrevBounds = QRect();
+        m_gpuUnderHasContent = false;
+        m_gpuUnderKeyValid = false;
+    };
+
     if (plot.width() < 20 || plot.height() < 20) { m_yAnimating = false; return; }
     if (count < 2) {
         m_yAnimating = false;
@@ -832,8 +901,12 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         invalidateMeasurements();
         m_ySmoother.reset();  // 数据清空了：下次有数据直接到位，不从清空前的范围滑过来
         m_yTarget.reset();
-        drawHint(painter, m_window->isPaused() ? tr("显示已暂停\n点击底部「继续」查看数据")
-                                              : tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
+        const QString hint = m_window->isPaused() ? tr("显示已暂停\n点击底部「继续」查看数据")
+                                                  : tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字");
+        if (gpuLayerActive)
+            paintGpuHint(hint);
+        else
+            drawHint(painter, hint);
         return;
     }
 
@@ -851,21 +924,18 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     const double framesPerColumn = double(span - 1) / physicalWidth;
     const double firstColumn = std::floor(double(range.firstFrameNumber) / framesPerColumn);
     const int columnCount = columns + 2;  // 两头各多一组：左边露半组、右边露半组
-    std::vector<double> columnX;
+    double snappedColumnX0 = 0.0;
     if (decimate && m_pointsOnly) {
-        // 每组正好一物理像素宽：只算第一组的位置，对齐到屏幕像素(高分屏按物理像素)，后面每组严格加一个物理像素。
-        // 每组各算各的小数再各自取整的话，个别组会因为浮点误差取整到隔壁像素，画面里随机地左右跳，看着在闪
+        // 每组正好一物理像素宽：只算第一组的位置，对齐到屏幕像素(高分屏按物理像素)，后面每组严格加一个物理像素
         const double centerFrame = (firstColumn + 0.5) * framesPerColumn;
         const double x0 = plot.left() + (centerFrame - double(range.viewFirst()) + fraction)
                                             * plot.width() / double(span - 1);
-        const double snapped = std::round(x0 * dpr) / dpr;
-        columnX.resize(size_t(columnCount));
-        for (int k = 0; k < columnCount; ++k)
-            columnX[size_t(k)] = snapped + double(k) / dpr;
+        snappedColumnX0 = std::round(x0 * dpr) / dpr;
     }
 
     m_traceCache.resize(size_t(m_store->count()));
     std::vector<std::reference_wrapper<const Trace>> traces;
+    traces.reserve(size_t(m_store->count()));
     float yMin = std::numeric_limits<float>::max();
     float yMax = std::numeric_limits<float>::lowest();
     auto widenRange = [&](float v) {
@@ -880,65 +950,51 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
             continue;
         const ChannelStore::Channel &channel = m_store->channel(c);
 
+        const qsizetype traceFirst = (decimate && m_pointsOnly) ? first : (first - extra);
+        const qsizetype traceCount = (decimate && m_pointsOnly) ? count : (count + extra);
+        const qint64 traceFirstFrame = (decimate && m_pointsOnly) ? firstFrameNumber : (firstFrameNumber - extra);
+
         auto &cached = m_traceCache[size_t(c)];
-        const auto revision = channel.samples.rangeRevision(first - extra, count + extra);
-        if (!cached.valid || cached.firstFrame != firstFrameNumber - extra || cached.count != count + extra
+        const quint64 revision = channel.samples.rangeRevision(traceFirst, traceCount);
+        if (!cached.valid || cached.firstFrame != traceFirstFrame || cached.count != traceCount
             || cached.framesPerColumn != framesPerColumn || cached.pointsOnly != m_pointsOnly
-            || cached.revision != revision) {
-            Trace trace;
-            trace.channel = c;
-            trace.color = channel.color;
-            trace.low = std::numeric_limits<float>::max();
-            trace.high = std::numeric_limits<float>::lowest();
-            auto widenTrace = [&](float value) {
-                if (std::isfinite(value)) {
-                    trace.low = std::min(trace.low, value);
-                    trace.high = std::max(trace.high, value);
-                }
-            };
-            if (decimate && !m_pointsOnly) {
-                trace.envelope = cached.envelopeCache.update(channel.samples, first - extra, count + extra,
-                                                           range.firstFrameNumber - extra, framesPerColumn);
-                for (const auto &point : trace.envelope) widenTrace(point.value);
-            } else if (decimate) {
-                trace.lo.assign(size_t(columnCount), kNaN);
-                trace.hi.assign(size_t(columnCount), kNaN);
-                // 第 frame 帧落在哪一组(见上面 columnX 的说明)。帧号是一帧帧往上数的，不用每个点都做除法：
-                // 记着下一组从第几帧开始(nextStart)，数到了就换到下一组，每个点只比一下
-                double frame = double(range.firstFrameNumber);
-                size_t column = 0;
-                double nextStart = (firstColumn + 1.0) * framesPerColumn;
-                channel.samples.forEach(first, count, [&](float v) {
-                    while (frame >= nextStart && column + 1 < size_t(columnCount)) {
-                        ++column;
-                        nextStart = (firstColumn + double(column) + 1.0) * framesPerColumn;
-                    }
-                    frame += 1.0;
-                    if (!std::isfinite(v))
-                        return;
-                    float &lo = trace.lo[column];
-                    float &hi = trace.hi[column];
-                    if (std::isnan(lo)) {
-                        lo = hi = v;
-                    } else {
+            || cached.decimate != decimate || cached.revision != revision) {
+            cached.trace.channel = c;
+            cached.trace.color = channel.color;
+            cached.trace.lo.clear();
+            cached.trace.bins = nullptr;
+            cached.trace.low = std::numeric_limits<float>::max();
+            cached.trace.high = std::numeric_limits<float>::lowest();
+            if (decimate) {
+                const qint64 binOrigin = m_pointsOnly ? range.firstFrameNumber : (range.firstFrameNumber - extra);
+                cached.envelopeCache.updateBins(channel.samples, traceFirst, traceCount, binOrigin, framesPerColumn);
+                cached.trace.bins = &cached.envelopeCache.bins();
+                cached.trace.low = cached.envelopeCache.low();
+                cached.trace.high = cached.envelopeCache.high();
+            } else {
+                cached.trace.lo.reserve(size_t(traceCount));
+                float lo = std::numeric_limits<float>::max();
+                float hi = std::numeric_limits<float>::lowest();
+                channel.samples.forEach(traceFirst, traceCount, [&](float v) {
+                    cached.trace.lo.push_back(v);
+                    if (std::isfinite(v)) {
                         lo = std::min(lo, v);
                         hi = std::max(hi, v);
                     }
                 });
-                std::for_each(trace.hi.begin(), trace.hi.end(), widenTrace);
-            } else {
-                trace.lo.reserve(size_t(count + extra));
-                channel.samples.forEach(first - extra, count + extra, [&](float v) { trace.lo.push_back(v); });
+                cached.trace.low = lo;
+                cached.trace.high = hi;
             }
-            std::for_each(trace.lo.begin(), trace.lo.end(), widenTrace);
-            cached.trace = std::move(trace);
-            cached.firstFrame = firstFrameNumber - extra;
-            cached.count = count + extra;
+            cached.firstFrame = traceFirstFrame;
+            cached.count = traceCount;
             cached.framesPerColumn = framesPerColumn;
             cached.pointsOnly = m_pointsOnly;
+            cached.decimate = decimate;
             cached.revision = revision;
             cached.valid = true;
             ++m_tracePreparationCount;
+        } else {
+            cached.trace.color = channel.color;
         }
         if (cached.trace.low <= cached.trace.high) {
             widenRange(cached.trace.low);
@@ -948,10 +1004,15 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     }
 
     // 参考波形：先算好要画的线，自动纵轴把它也算进去，不然参考比现在的大时会画到图外面
-    QList<int> drawnChannels;
-    for (const Trace &trace : traces)
-        drawnChannels.append(trace.channel);
-    const std::vector<ReferenceTrace> references = referenceTraces(range, drawnChannels);
+    m_channelList.clear();
+    m_drawnChannels.clear();
+    m_channelList.reserve(int(traces.size()));
+    m_drawnChannels.reserve(traces.size());
+    for (const Trace &trace : traces) {
+        m_channelList.append(trace.channel);
+        m_drawnChannels.emplace_back(trace.channel, trace.color.rgba());
+    }
+    const std::vector<ReferenceTrace> &references = referenceTraces(range, m_channelList);
     for (const ReferenceTrace &reference : references) {
         for (const QPointF &point : reference.points)
             widenRange(float(point.y()));
@@ -963,6 +1024,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         invalidateMeasurements();
         m_ySmoother.reset();
         m_yTarget.reset();
+        QString hint;
         if (!m_showAll && !m_shown.isEmpty()) {
             // 选了通道，只是这些通道现在还没有(设备没连、还没发到这么多路)：说清楚在等哪个
             QStringList waiting;
@@ -970,10 +1032,14 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
                 waiting << QStringLiteral("CH%1").arg(channel);
             if (waiting.size() > 3)
                 waiting = waiting.mid(0, 3) << tr("…");
-            drawHint(painter, tr("等待 %1 的数据…\n设备发来这个通道就会画出来").arg(waiting.join(tr("、"))));
+            hint = tr("等待 %1 的数据…\n设备发来这个通道就会画出来").arg(waiting.join(tr("、")));
         } else {
-            drawHint(painter, tr("此图尚未选择通道\n右键选择「通道」，勾选要显示的通道"));
+            hint = tr("此图尚未选择通道\n右键选择「通道」，勾选要显示的通道");
         }
+        if (gpuLayerActive)
+            paintGpuHint(hint);
+        else
+            drawHint(painter, hint);
         return;
     }
     if (advanceAnimation) {
@@ -1013,61 +1079,32 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     const double xScale = plot.width() / double(span - 1);
     const double denseOrigin = std::round((plot.left() - (double(range.viewFirst()) - fraction) * xScale) * dpr) / dpr;
 
-    // ---- 3. 网格和刻度 ----
-    // 网格线都是横平竖直的一像素细线：画到屏幕上时直接填一像素宽的长条，一次写一整段内存。
-    // QPainter 画细线是一个像素一个像素地填，高分屏上一根竖线八百多个像素，网格加起来占了画一帧一成多的时间。
-    // 导出 SVG / PDF 时照旧画线(保留矢量)
-    const bool rasterGrid = painter.paintEngine()->type() == QPaintEngine::Raster;
-    const QColor gridColor = grid();
-    auto snap = [dpr](double v) { return std::floor(v * dpr) / dpr; };
-    auto gridHLine = [&](double y, double x1, double x2) {
-        if (rasterGrid) {
-            painter.fillRect(QRectF(snap(x1), snap(y), snap(x2) - snap(x1) + 1.0 / dpr, 1.0 / dpr), gridColor);
-        } else {
-            painter.setPen(QPen(gridColor, 0));
-            painter.drawLine(QPointF(x1, y), QPointF(x2, y));
-        }
-    };
-    auto gridVLine = [&](double x, double y1, double y2) {
-        if (rasterGrid) {
-            painter.fillRect(QRectF(snap(x), snap(y1), 1.0 / dpr, snap(y2) - snap(y1) + 1.0 / dpr), gridColor);
-        } else {
-            painter.setPen(QPen(gridColor, 0));
-            painter.drawLine(QPointF(x, y1), QPointF(x, y2));
-        }
-    };
-    gridHLine(plot.top(), plot.left(), plot.right());
-    gridHLine(plot.bottom(), plot.left(), plot.right());
-    gridVLine(plot.left(), plot.top() + 1.0 / dpr, plot.bottom() - 1.0 / dpr);
-    gridVLine(plot.right(), plot.top() + 1.0 / dpr, plot.bottom() - 1.0 / dpr);
+    const bool rasterEngine = gpuLayerActive || (painter.paintEngine() && painter.paintEngine()->type() == QPaintEngine::Raster);
+    const bool columnFill = !m_pointsOnly && rasterEngine && double(span - 1) >= physicalWidth / 4.0;
 
+    // 预先整理 Y 轴与 X 轴刻度文字（网格线和标签复用同一份列表）
     const double yStep = niceStep(yHigh - yLow, qBound(2, int(plot.height() / 28), 5));  // 矮的图上少几个刻度
-    // 有效数字位数跟着刻度间隔走：放大很多倍时 1.0001 和 1.0002 也要能分清
     const double magnitude = qMax(std::abs(yLow), std::abs(yHigh));
     const int digits = qBound(3, int(std::ceil(std::log10(magnitude / yStep))) + 2, 12);
-    // 网格线先画；刻度数字等曲线画完再画(见第 5 步)，压在曲线上面才看得清
-    std::vector<std::pair<double, QString>> yLabels;
+    m_yLabels.clear();
     for (double y = std::ceil(yLow / yStep) * yStep; y <= yHigh; y += yStep) {
         const double py = mapY(y);
-        gridHLine(py, plot.left(), plot.right());
-        yLabels.emplace_back(py, QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', digits));
+        m_yLabels.emplace_back(py, QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', digits));
     }
 
+    m_xLabels.clear();
     if (m_window->hasFrameInterval()) {
-        // 设了 Δt：刻度按时间取整(0、0.5 ms、1 ms……)，再换回帧号算位置。刻度不一定正好落在某一帧上。
-        // 开了时间戳通道时第几帧是什么时刻按时间戳算(丢帧、发得不匀时刻度间距跟着变)
         const qint64 lastFrame = firstFrameNumber + count - 1;
         const double tFirst = m_window->timeOfFrame(double(firstFrameNumber));
         const double tLast = m_window->timeOfFrame(double(lastFrame));
-        // 刻度间隔按整屏算：不够一屏时(左边空着)间隔也不跟着数据变
-        const double tStep = range.lead > 0 ? niceStep(double(span) * m_window->secondsOfFrame(1.0), 6)
-                                            : niceStep(tLast > tFirst ? tLast - tFirst : double(count) * m_window->secondsOfFrame(1.0), 6);
+        const double tStep = range.lead > 0
+            ? niceStep(double(span) * m_window->secondsOfFrame(1.0), 6)
+            : niceStep(tLast > tFirst ? tLast - tFirst : double(count) * m_window->secondsOfFrame(1.0), 6);
         for (double t = std::ceil(tFirst / tStep) * tStep; tStep > 0.0 && t <= tLast + tStep * 1e-9; t += tStep) {
             const double px = mapX(m_window->frameOfTime(t, firstFrameNumber, lastFrame) - double(firstFrameNumber));
-            if (px > plot.right() + 0.5)  // 往右挪了零点几帧：最右边那个刻度可能挪出去了
+            if (px > plot.right() + 0.5)
                 continue;
-            gridVLine(px, plot.top(), plot.bottom());
-            drawXLabel(painter, px, plot.bottom() + 4, FrameTime::format(t, tStep), 0, width());
+            m_xLabels.emplace_back(px, FrameTime::format(t, tStep));
         }
     } else {
         const double xStep = niceStep(double(span), 6);
@@ -1075,20 +1112,121 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
             const double px = mapX(x - firstFrameNumber);
             if (px > plot.right() + 0.5)
                 continue;
-            gridVLine(px, plot.top(), plot.bottom());
-            drawXLabel(painter, px, plot.bottom() + 4, QString::number(qint64(x)), 0, width());
+            m_xLabels.emplace_back(px, QString::number(qint64(x)));
         }
     }
 
-    // ---- 4a. 参考波形：虚线，压在现在的曲线下面 ----
-    if (!references.empty()) {
-        painter.save();
-        painter.setClipRect(plot);
-        painter.setRenderHint(QPainter::Antialiasing);
+    // ---- CPU 自适应静态底图缓存：实时滚动零额外复制，暂停悬停 / 拖游标 / 重绘直接贴缓存 ----
+    std::vector<quint64> currentRevisions;
+    currentRevisions.reserve(traces.size());
+    for (const Trace &trace : traces)
+        currentRevisions.push_back(m_traceCache[size_t(trace.channel)].revision);
+
+    bool cpuBaseHit = false;
+    bool cpuBaseBuilding = false;
+    QPainter cpuBasePainter;
+    const QColor baseFill = background(this);
+    if (!gpu && rasterEngine && baseFill.alpha() == 255 && !property("velixExporting").toBool()) {
+        if (columnFill && !m_scrollState.valid) {
+            // 测试通过清空 m_scrollState.valid 强制全图重画校验与滚动像素一致性，绕过静态底图缓存
+            m_cpuBaseCacheValid = false;
+            m_cpuBaseKeyValid = false;
+            m_cpuBaseStaticStreak = 0;
+        } else {
+            const QSize basePixels(qMax(1, int(std::round(double(width()) * dpr))),
+                                   qMax(1, int(std::round(double(height()) * dpr))));
+            CpuBaseKey baseKey;
+            baseKey.pixels = basePixels;
+            baseKey.dpr = dpr;
+            baseKey.plot = plot;
+            baseKey.bgColor = baseFill.rgba();
+            baseKey.gridColor = grid().rgba();
+            baseKey.axisColor = axisText().rgba();
+            baseKey.overlayColor = overlayBackground().rgba();
+            baseKey.viewFirst = range.viewFirst();
+            baseKey.count = range.count;
+            baseKey.lead = range.lead;
+            baseKey.fraction = range.fraction;
+            baseKey.yLow = yLow;
+            baseKey.yHigh = yHigh;
+            baseKey.opacity = m_window->transitionOpacity();
+            baseKey.pointsOnly = m_pointsOnly;
+            baseKey.hasFrameInterval = m_window->hasFrameInterval();
+            baseKey.frameIntervalUs = m_window->frameIntervalUs();
+            baseKey.xLabels = m_xLabels;
+            baseKey.refRevision = m_reference.isEmpty() ? 0 : m_referenceRevision;
+            baseKey.channels = m_drawnChannels;
+            baseKey.revisions = currentRevisions;
+
+            if (!m_cpuBaseKeyValid || !(m_cpuBaseKey == baseKey)) {
+                m_cpuBaseKey = std::move(baseKey);
+                m_cpuBaseKeyValid = true;
+                m_cpuBaseStaticStreak = 1;
+                m_cpuBaseCacheValid = false;
+            } else {
+                ++m_cpuBaseStaticStreak;
+                if (m_cpuBaseCacheValid && m_cpuBaseCache.size() == basePixels) {
+                    painter.drawImage(QPointF(0, 0), m_cpuBaseCache);
+                    m_yAxisRight = m_cpuBaseYAxisRight;
+                    cpuBaseHit = true;
+                } else {
+                    if (m_cpuBaseCache.size() != basePixels)
+                        m_cpuBaseCache = QImage(basePixels, QImage::Format_RGB32);
+                    m_cpuBaseCache.setDevicePixelRatio(dpr);
+                    m_cpuBaseCache.fill(baseFill);
+                    cpuBasePainter.begin(&m_cpuBaseCache);
+                    cpuBasePainter.setFont(fixedFont());
+                    cpuBaseBuilding = true;
+                }
+            }
+        }
+    }
+
+    // ---- 3. 网格与底层（CPU 路径直接绘制；GPU 路径送往批次网格矩形 + 按需底部 X 轴条） ----
+    const QColor gridColor = grid();
+    const auto snap = [dpr](double v) { return std::floor(v * dpr) / dpr; };
+    auto drawGridAndXLabels = [&](QPainter &targetPainter) {
+        const bool targetRaster = targetPainter.paintEngine() && targetPainter.paintEngine()->type() == QPaintEngine::Raster;
+        auto gridHLine = [&](double y, double x1, double x2) {
+            if (targetRaster) {
+                targetPainter.fillRect(QRectF(snap(x1), snap(y), snap(x2) - snap(x1) + 1.0 / dpr, 1.0 / dpr), gridColor);
+            } else {
+                targetPainter.setPen(QPen(gridColor, 0));
+                targetPainter.drawLine(QPointF(x1, y), QPointF(x2, y));
+            }
+        };
+        auto gridVLine = [&](double x, double y1, double y2) {
+            if (targetRaster) {
+                targetPainter.fillRect(QRectF(snap(x), snap(y1), 1.0 / dpr, snap(y2) - snap(y1) + 1.0 / dpr), gridColor);
+            } else {
+                targetPainter.setPen(QPen(gridColor, 0));
+                targetPainter.drawLine(QPointF(x, y1), QPointF(x, y2));
+            }
+        };
+        gridHLine(plot.top(), plot.left(), plot.right());
+        gridHLine(plot.bottom(), plot.left(), plot.right());
+        gridVLine(plot.left(), plot.top() + 1.0 / dpr, plot.bottom() - 1.0 / dpr);
+        gridVLine(plot.right(), plot.top() + 1.0 / dpr, plot.bottom() - 1.0 / dpr);
+        for (const auto &[py, label] : m_yLabels) {
+            Q_UNUSED(label);
+            gridHLine(py, plot.left(), plot.right());
+        }
+        for (const auto &[px, text] : m_xLabels) {
+            gridVLine(px, plot.top(), plot.bottom());
+            drawXLabel(targetPainter, fontMetrics, px, plot.bottom() + 4, text, 0, width());
+        }
+    };
+
+    auto drawReferenceTraces = [&](QPainter &targetPainter) {
+        if (references.empty())
+            return;
+        targetPainter.save();
+        targetPainter.setClipRect(plot);
+        targetPainter.setRenderHint(QPainter::Antialiasing);
         for (const ReferenceTrace &reference : references) {
             QColor color = reference.color;
             color.setAlphaF(color.alphaF() * 0.7f);
-            painter.setPen(QPen(color, 1.2, Qt::DashLine));
+            targetPainter.setPen(QPen(color, 1.2, Qt::DashLine));
             QPainterPath path;
             bool penDown = false;
             auto addPoint = [&](double px, double v) {
@@ -1103,66 +1241,249 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
                     path.moveTo(point);
                 penDown = true;
             };
-            for (const QPointF &point : reference.points) addPoint(point.x(), point.y());
-            painter.drawPath(path);
+            for (const QPointF &point : reference.points)
+                addPoint(point.x(), point.y());
+            targetPainter.drawPath(path);
         }
-        painter.restore();
-    }
+        targetPainter.restore();
+    };
 
-    // ---- 4. 画曲线：遇到 NaN 断开 ----
-    painter.save();
-    painter.setClipRect(plot);
-    painter.setOpacity(m_window->transitionOpacity());  // 继续时离最新很远：曲线淡入
-    // 点多(每个物理像素列至少四分之一个点)时按列填像素(见 ColumnRaster)：数据跳变很大、纵轴每帧都在变，
-    // 也只是逐行写内存，不会像抗锯齿描线那样一帧几十毫秒。
-    // 点少(放大看细节)时线段又长又少，交给 QPainter 抗锯齿描线，斜线更圆滑，耗时也小。
-    // 导出 SVG / PDF 时画的不是位图，照旧描线，保留矢量
-    const bool columnFill = !m_pointsOnly && painter.paintEngine()->type() == QPaintEngine::Raster
-        && double(span - 1) >= physicalWidth / 4.0;
-    if (columnFill) {
-        QElapsedTimer fillClock; fillClock.start();
+    auto drawVectorTraces = [&](QPainter &targetPainter) {
+        targetPainter.save();
+        targetPainter.setClipRect(plot);
+        targetPainter.setOpacity(m_window->transitionOpacity());
+        targetPainter.setRenderHint(QPainter::Antialiasing, !m_pointsOnly);
+        for (const Trace &trace : traces) {
+            if (m_pointsOnly) {
+                m_dotPoints.clear();
+                m_dotColumns.clear();
+                if (decimate && trace.bins) {
+                    const qint64 colBase = qint64(firstColumn);
+                    for (const auto &bin : *trace.bins) {
+                        if (!bin.hasFinite())
+                            continue;
+                        const int k = int(std::clamp<qint64>(bin.number - colBase, 0, columnCount - 1));
+                        const double px = snappedColumnX0 + double(k) / dpr;
+                        const double yLo = mapY(double(bin.low));
+                        if (bin.low == bin.high)
+                            m_dotPoints.append(QPointF(px, yLo));
+                        else
+                            m_dotColumns.append(QLineF(px, yLo, px, mapY(double(bin.high))));
+                    }
+                } else {
+                    m_dotPoints.reserve(int(trace.lo.size()));
+                    for (size_t i = 0; i < trace.lo.size(); ++i) {
+                        if (std::isfinite(trace.lo[i]))
+                            m_dotPoints.append(QPointF(mapX(double(i) - double(extra)), mapY(double(trace.lo[i]))));
+                    }
+                }
+                QPen dot(trace.color, 3.0);
+                dot.setCapStyle(Qt::RoundCap);
+                targetPainter.setPen(dot);
+                targetPainter.drawPoints(m_dotPoints);
+                targetPainter.setPen(QPen(trace.color, 2.0));
+                targetPainter.drawLines(m_dotColumns);
+                continue;
+            }
+            QPen curvePen(trace.color, 1.0);
+            curvePen.setCapStyle(Qt::FlatCap);
+            targetPainter.setPen(curvePen);
+            m_lineSegments.clear();
+            QPointF previous;
+            bool penDown = false;
+            auto addPoint = [&](double px, float v) {
+                if (!std::isfinite(v)) {
+                    penDown = false;
+                    return;
+                }
+                const QPointF point(px, mapY(double(v)));
+                if (penDown)
+                    m_lineSegments.append(QLineF(previous, point));
+                previous = point;
+                penDown = true;
+            };
+            if (decimate && trace.bins) {
+                m_lineSegments.reserve(int(trace.bins->size() * 4));
+                for (const auto &bin : *trace.bins) {
+                    const qint64 binStart = bin.firstFrame;
+                    const qsizetype n = bin.pointCount();
+                    for (qsizetype j = 0; j < n; ++j) {
+                        const Binning::EnvelopePoint &pt = bin.pointAt(j);
+                        addPoint(denseOrigin + double(binStart + pt.offset) * xScale, pt.value);
+                    }
+                }
+            } else {
+                m_lineSegments.reserve(int(trace.lo.size()));
+                for (size_t i = 0; i < trace.lo.size(); ++i)
+                    addPoint(denseOrigin + double(firstFrameNumber - extra + qint64(i)) * xScale, trace.lo[i]);
+            }
+            targetPainter.drawLines(m_lineSegments);
+        }
+        targetPainter.restore();
+    };
+
+    auto drawYLabels = [&](QPainter &targetPainter, QRectF *boundsOut) {
+        const QFontMetrics tagMetrics = targetPainter.fontMetrics();
+        const double tagHeight = tagMetrics.height() + 4;
+        const double tagTop = plot.top() + 6;
+        const QRectF topRow(plot.left(), plot.top(), plot.width(), tagTop + tagHeight + 2 - plot.top());
+        m_yAxisRight = plot.left() + 48;
+        for (const auto &[py, text] : m_yLabels) {
+            const QRectF box = drawYLabel(targetPainter, fontMetrics, plot, py, text, topRow);
+            if (!box.isEmpty()) {
+                m_yAxisRight = std::max(m_yAxisRight, box.right());
+                if (boundsOut)
+                    *boundsOut = boundsOut->isEmpty() ? box : boundsOut->united(box);
+            }
+        }
+    };
+
+    auto renderColumnTraces = [&](QPainter *targetPainter) {
+        QElapsedTimer fillClock;
+        fillClock.start();
         const QSize canvas(int(std::ceil(plot.width() * dpr)), int(std::ceil(plot.height() * dpr)));
-        // 画布按纵轴要去的地方(自动纵轴的目标范围)画，不按正在滑的范围：纵轴滑的那零点几秒里，
-        // 画布只在开始时整张画一次，之后每帧只画新进来的几列，贴到窗口上时再按现在的范围竖着拉伸。
-        // 不然纵轴每滑一步都得整张重画，数据密、跳变大时一帧十几毫秒，一超出范围就卡一下。
-        // 目标范围一定包住了所有数据，拉伸时不会有曲线被切掉；滑到位以后两个范围一样，就是原样贴
+        const qint64 origin = std::llround(denseOrigin * dpr);
+        const bool useGpuCurveShader = gpuLayerActive && columnFill && m_gpu->supportsCurveShader()
+            && int(traces.size()) <= CurveSpanBuffer::kMaxChannels;
+
+        if (useGpuCurveShader) {
+            m_curveColors.clear();
+            m_curveColors.reserve(traces.size());
+            for (const Trace &trace : traces)
+                m_curveColors.push_back(trace.color);
+
+            const ScrollState &last = m_scrollState;
+            const bool canReuseAll = last.valid && last.gpuCurveShader && last.canvas == canvas && last.dpr == dpr
+                && last.framesPerColumn == framesPerColumn && last.decimate == decimate
+                && last.channels == m_drawnChannels && last.total == m_store->totalFrames()
+                && origin == last.origin && last.revisions == currentRevisions
+                && m_curveSpans.width() == canvas.width() && m_curveSpans.channelCount() == int(traces.size());
+            if (!canReuseAll) {
+                bool scrolled = false;
+                int writeFrom = 0;
+                if (last.valid && last.gpuCurveShader && last.canvas == canvas && last.dpr == dpr
+                    && last.framesPerColumn == framesPerColumn && last.decimate == decimate
+                    && last.channels == m_drawnChannels && origin <= last.origin
+                    && last.origin - origin < canvas.width() / 2) {
+                    const int shift = int(last.origin - origin);
+                    const double recent = double(last.total - RingBuffer<float>::kChunkSize);
+                    const int recentColumn = int(std::floor((denseOrigin + recent * xScale - plot.left()) * dpr));
+                    int redrawFrom = std::min(canvas.width() - shift, recentColumn) - 4;
+                    const double lastFrame = ((double(redrawFrom + 2) / dpr + plot.left()) - denseOrigin) / xScale
+                        + std::ceil(framesPerColumn) + 1.0;
+                    const qsizetype keep = qBound<qsizetype>(0, qsizetype(lastFrame) - (firstFrameNumber - extra) + 1,
+                                                            count + extra);
+                    for (size_t i = 0; redrawFrom > 0 && i < traces.size(); ++i) {
+                        const auto &samples = m_store->channel(traces[i].get().channel).samples;
+                        const qsizetype changed = samples.firstChangedSince(first - extra, keep, last.revisions[i]);
+                        if (changed < 0)
+                            continue;
+                        const double frame = double(firstFrameNumber - extra + changed) - std::ceil(framesPerColumn) - 1.0;
+                        const int column = int(std::floor((denseOrigin + frame * xScale - plot.left()) * dpr)) - 4;
+                        redrawFrom = std::min(redrawFrom, column);
+                    }
+                    if (redrawFrom > 0)
+                        scrolled = m_curveSpans.beginScrolled(canvas.width(), int(traces.size()), shift, redrawFrom);
+                    if (scrolled)
+                        writeFrom = redrawFrom;
+                }
+                if (!scrolled)
+                    m_curveSpans.begin(canvas.width(), int(traces.size()));
+                m_scrolledFrames += scrolled ? 1 : 0;
+
+                const double absFromFrame = writeFrom > 0
+                    ? ((double(writeFrom) - dpr - 4.0) / dpr + plot.left() - denseOrigin) / xScale
+                    : -1.0;
+                for (size_t ti = 0; ti < traces.size(); ++ti) {
+                    const Trace &trace = traces[ti];
+                    m_rasterPoints.clear();
+                    auto add = [&](double frame, float value) {
+                        m_rasterPoints.emplace_back((denseOrigin + frame * xScale - plot.left()) * dpr, double(value));
+                    };
+                    if (decimate && trace.bins) {
+                        m_rasterPoints.reserve(trace.bins->size() * 4);
+                        auto binIt = trace.bins->begin();
+                        if (writeFrom > 0) {
+                            binIt = std::lower_bound(trace.bins->begin(), trace.bins->end(), absFromFrame,
+                                                     [](const Binning::EnvelopeCache::Bin &b, double f) {
+                                                         return double(b.firstFrame + b.count) <= f;
+                                                     });
+                            if (binIt != trace.bins->begin())
+                                --binIt;
+                        }
+                        for (; binIt != trace.bins->end(); ++binIt) {
+                            const qint64 binStart = binIt->firstFrame;
+                            const qsizetype n = binIt->pointCount();
+                            for (qsizetype j = 0; j < n; ++j) {
+                                const Binning::EnvelopePoint &pt = binIt->pointAt(j);
+                                add(double(binStart + pt.offset), pt.value);
+                            }
+                        }
+                    } else {
+                        m_rasterPoints.reserve(trace.lo.size());
+                        size_t start = 0;
+                        if (writeFrom > 0) {
+                            const double relFrame = absFromFrame - double(firstFrameNumber - extra);
+                            if (relFrame > 1.0)
+                                start = std::min(trace.lo.size(), size_t(std::floor(relFrame)) - 1);
+                        }
+                        for (size_t i = start; i < trace.lo.size(); ++i)
+                            add(double(firstFrameNumber - extra + qint64(i)), trace.lo[i]);
+                    }
+                    m_curveSpans.drawPolyline(int(ti), m_rasterPoints, dpr);
+                    m_columnPointCount += m_rasterPoints.size();
+                }
+            }
+
+            m_gpuTraces.valid = true;
+            m_gpuTraces.useCurveShader = true;
+            m_gpuTraces.rect = QRectF(plot.left(), plot.top(), canvas.width() / dpr, plot.height());
+            m_gpuTraces.clip = plot;
+            m_gpuTraces.opacity = m_window->transitionOpacity();
+            m_gpuTraces.yLow = yLow;
+            m_gpuTraces.yHigh = yHigh;
+            m_gpuTraces.lineWidth = dpr;
+
+            m_lastFillMs = fillClock.nsecsElapsed() / 1e6;
+            m_scrollState.valid = true;
+            m_scrollState.gpuCurveShader = true;
+            m_scrollState.canvas = canvas;
+            m_scrollState.dpr = dpr;
+            m_scrollState.yMin = yLow;
+            m_scrollState.yMax = yHigh;
+            m_scrollState.framesPerColumn = framesPerColumn;
+            m_scrollState.decimate = decimate;
+            m_scrollState.origin = origin;
+            m_scrollState.total = m_store->totalFrames();
+            m_scrollState.channels = m_drawnChannels;
+            m_scrollState.revisions = currentRevisions;
+            return;
+        }
+
         const bool towardTarget = m_autoY && m_yTarget.isValid() && m_yTarget.high() > m_yTarget.low();
         const double rasterLow = towardTarget ? m_yTarget.low() : yLow;
         const double rasterHigh = towardTarget ? m_yTarget.high() : yHigh;
-        auto rasterY = [&](float value) {  // 画布上的纵坐标(物理像素)
+        auto rasterY = [&](float value) {
             return (rasterHigh - double(value)) * plot.height() / (rasterHigh - rasterLow) * dpr;
         };
-        // 实时滚动：新的一帧只是上一帧整体左移几个像素、右边多了几列新数据。
-        // 纵轴、每列点数、画哪些通道和颜色都没变，左边那部分的数据也没被改写(比如 function 重算)时，
-        // 上一帧的图左移，只重画右边几列(见 ColumnRaster::beginScrolled)；不然整个重画
-        const qint64 origin = std::llround(denseOrigin * dpr);  // 时间原点在物理像素上的位置，每帧整像素地往左挪
-        std::vector<std::pair<int, QRgb>> drawn;
-        for (const Trace &trace : traces)
-            drawn.emplace_back(trace.channel, trace.color.rgba());
         bool scrolled = false;
-        int writeFrom = 0;  // 左移接着画时从第几列(物理像素)开始重画
+        int writeFrom = 0;
         const ScrollState &last = m_scrollState;
-        if (last.valid && last.canvas == canvas && last.dpr == dpr && last.yMin == rasterLow && last.yMax == rasterHigh
-            && last.framesPerColumn == framesPerColumn && last.decimate == decimate && last.channels == drawn
-            && origin <= last.origin && last.origin - origin < canvas.width() / 2) {
+        if (last.valid && !last.gpuCurveShader && last.canvas == canvas && last.dpr == dpr && last.yMin == rasterLow
+            && last.yMax == rasterHigh && last.framesPerColumn == framesPerColumn && last.decimate == decimate
+            && last.channels == m_drawnChannels && origin <= last.origin && last.origin - origin < canvas.width() / 2) {
             const int shift = int(last.origin - origin);
-            // 右边要重画的：新进来的 shift 列，加上旧图最右边还没收全的一组、线宽影响到的几列。
-            // 数据的版本号按块记(RingBuffer::kChunkSize 帧一块)，新数据所在那一块整块都算变过，
-            // 所以从上一帧最后收到的那块开头起都重画，左边只检查更早的数据有没有被改写
             const double recent = double(last.total - RingBuffer<float>::kChunkSize);
             const int recentColumn = int(std::floor((denseOrigin + recent * xScale - plot.left()) * dpr));
             int redrawFrom = std::min(canvas.width() - shift, recentColumn) - 4;
-            // 左边留着的那部分用到的数据(多算一组和线宽)，从上一帧到现在有没有被改写。
-            // 改写过(function 在后台算完晚一点写回去)：从最早改过的那一块往右重画，更左边的照样留着
             const double lastFrame = ((double(redrawFrom + 2) / dpr + plot.left()) - denseOrigin) / xScale
-                                     + std::ceil(framesPerColumn) + 1.0;
+                + std::ceil(framesPerColumn) + 1.0;
             const qsizetype keep = qBound<qsizetype>(0, qsizetype(lastFrame) - (firstFrameNumber - extra) + 1, count + extra);
             for (size_t i = 0; redrawFrom > 0 && i < traces.size(); ++i) {
                 const auto &samples = m_store->channel(traces[i].get().channel).samples;
                 const qsizetype changed = samples.firstChangedSince(first - extra, keep, last.revisions[i]);
                 if (changed < 0)
                     continue;
-                // 改过的那一帧前面一组也会画到它的列里(降采样按组画最小到最大)，多退一组和线宽
                 const double frame = double(firstFrameNumber - extra + changed) - std::ceil(framesPerColumn) - 1.0;
                 const int column = int(std::floor((denseOrigin + frame * xScale - plot.left()) * dpr)) - 4;
                 redrawFrom = std::min(redrawFrom, column);
@@ -1175,230 +1496,410 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         if (!scrolled)
             m_columnRaster.begin(canvas, dpr);
         m_scrolledFrames += scrolled ? 1 : 0;
-        std::vector<QPointF> points;
-        // 左移接着画时只重画右边几列：只把那附近的点交给 ColumnRaster(往左多留线宽和一个点连线)，
-        // 不用每帧把整个窗口上万个点都换算一遍坐标再一个个跳过
-        const double fromFrame = writeFrom > 0
-            ? ((double(writeFrom) - dpr - 4.0) / dpr + plot.left() - denseOrigin) / xScale - double(firstFrameNumber - extra)
-            : -1.0;  // 相对 firstFrameNumber - extra 的帧位置
+        const double absFromFrame = writeFrom > 0
+            ? ((double(writeFrom) - dpr - 4.0) / dpr + plot.left() - denseOrigin) / xScale
+            : -1.0;
         for (const Trace &trace : traces) {
-            points.clear();
-            points.reserve(decimate ? trace.envelope.size() : trace.lo.size());
-            // 画布左上角是绘图区左上角；纵坐标是 NaN 时 mapY 也是 NaN，画的时候在那里断线
+            m_rasterPoints.clear();
             auto add = [&](double frame, float value) {
-                points.emplace_back((denseOrigin + frame * xScale - plot.left()) * dpr, rasterY(value));
+                m_rasterPoints.emplace_back((denseOrigin + frame * xScale - plot.left()) * dpr, rasterY(value));
             };
-            if (decimate) {
-                auto begin = trace.envelope.begin();
-                if (fromFrame > 0.0) {
-                    begin = std::lower_bound(trace.envelope.begin(), trace.envelope.end(), fromFrame,
-                                             [](const auto &point, double frame) { return double(point.offset) < frame; });
-                    if (begin != trace.envelope.begin())
-                        --begin;  // 前一个点：跟重画区里的第一个点连上
+            if (decimate && trace.bins) {
+                m_rasterPoints.reserve(trace.bins->size() * 4);
+                auto binIt = trace.bins->begin();
+                if (writeFrom > 0) {
+                    binIt = std::lower_bound(trace.bins->begin(), trace.bins->end(), absFromFrame,
+                                             [](const Binning::EnvelopeCache::Bin &b, double f) {
+                                                 return double(b.firstFrame + b.count) <= f;
+                                             });
+                    if (binIt != trace.bins->begin())
+                        --binIt;
                 }
-                for (auto it = begin; it != trace.envelope.end(); ++it)
-                    add(double(firstFrameNumber - extra) + double(it->offset), it->value);
+                for (; binIt != trace.bins->end(); ++binIt) {
+                    const qint64 binStart = binIt->firstFrame;
+                    const qsizetype n = binIt->pointCount();
+                    for (qsizetype j = 0; j < n; ++j) {
+                        const Binning::EnvelopePoint &pt = binIt->pointAt(j);
+                        add(double(binStart + pt.offset), pt.value);
+                    }
+                }
             } else {
-                const size_t start = fromFrame > 1.0 ? std::min(trace.lo.size(), size_t(std::floor(fromFrame)) - 1) : 0;
+                m_rasterPoints.reserve(trace.lo.size());
+                size_t start = 0;
+                if (writeFrom > 0) {
+                    const double relFrame = absFromFrame - double(firstFrameNumber - extra);
+                    if (relFrame > 1.0)
+                        start = std::min(trace.lo.size(), size_t(std::floor(relFrame)) - 1);
+                }
                 for (size_t i = start; i < trace.lo.size(); ++i)
                     add(double(firstFrameNumber - extra + qint64(i)), trace.lo[i]);
             }
-            m_columnRaster.drawPolyline(points, trace.color, dpr);  // 线宽 1 个逻辑像素
-            m_columnPointCount += points.size();
+            m_columnRaster.drawPolyline(m_rasterPoints, trace.color, dpr);
+            m_columnPointCount += m_rasterPoints.size();
         }
-        // 只贴画了曲线的几块，不贴整张透明画布。纵轴还在往目标滑：竖着拉伸到现在的范围
-        // (画布第 r 行是数值 v，现在 v 该画在 top + (yHigh - v) / (yHigh - yLow) × 高 那里，对 r 是线性的)
+
         const bool stretched = rasterLow != yLow || rasterHigh != yHigh;
         if (gpu) {
-            // 显卡绘制：画布由显卡贴上去(只上传新画的几列)，这里只记下贴在哪里。拉伸跟下面 QPainter 的变换一样
             const double scale = (rasterHigh - rasterLow) / (yHigh - yLow);
             const double top = stretched ? plot.top() + (yHigh - rasterHigh) / (yHigh - yLow) * plot.height() : plot.top();
             m_gpuTraces.valid = true;
+            m_gpuTraces.useCurveShader = false;
             m_gpuTraces.rect = QRectF(plot.left(), top, canvas.width() / dpr, canvas.height() / dpr * (stretched ? scale : 1.0));
             m_gpuTraces.clip = plot;
             m_gpuTraces.opacity = m_window->transitionOpacity();
-        } else if (stretched) {
-            painter.save();
-            painter.setRenderHint(QPainter::SmoothPixmapTransform);
-            const double scale = (rasterHigh - rasterLow) / (yHigh - yLow);
-            painter.translate(0.0, plot.top() + (yHigh - rasterHigh) / (yHigh - yLow) * plot.height());
-            painter.scale(1.0, scale);
-            painter.translate(0.0, -plot.top());
-        }
-        if (!gpu) {
+        } else if (targetPainter) {
+            targetPainter->save();
+            targetPainter->setClipRect(plot);
+            targetPainter->setOpacity(m_window->transitionOpacity());
+            if (stretched) {
+                targetPainter->setRenderHint(QPainter::SmoothPixmapTransform);
+                const double scale = (rasterHigh - rasterLow) / (yHigh - yLow);
+                targetPainter->translate(0.0, plot.top() + (yHigh - rasterHigh) / (yHigh - yLow) * plot.height());
+                targetPainter->scale(1.0, scale);
+                targetPainter->translate(0.0, -plot.top());
+            }
             for (const QRect &part : m_columnRaster.paintedRects())
-                painter.drawImage(QPointF(plot.left() + part.left() / dpr, plot.top() + part.top() / dpr),
-                                  m_columnRaster.image(), part);
+                targetPainter->drawImage(QPointF(plot.left() + part.left() / dpr, plot.top() + part.top() / dpr),
+                                         m_columnRaster.image(), part);
+            targetPainter->restore();
         }
-        if (stretched && !gpu)
-            painter.restore();
+
         m_lastFillMs = fillClock.nsecsElapsed() / 1e6;
         m_scrollState.valid = true;
+        m_scrollState.gpuCurveShader = false;
         m_scrollState.canvas = canvas;
         m_scrollState.dpr = dpr;
-        m_scrollState.yMin = rasterLow;  // 画布按哪个纵轴范围画的
+        m_scrollState.yMin = rasterLow;
         m_scrollState.yMax = rasterHigh;
         m_scrollState.framesPerColumn = framesPerColumn;
         m_scrollState.decimate = decimate;
         m_scrollState.origin = origin;
         m_scrollState.total = m_store->totalFrames();
-        m_scrollState.channels = std::move(drawn);
-        m_scrollState.revisions.clear();
-        for (const Trace &trace : traces)
-            m_scrollState.revisions.push_back(m_store->channel(trace.channel).samples.rangeRevision(first - extra, count + extra));
-    } else {
-        m_scrollState.valid = false;
-        painter.setRenderHint(QPainter::Antialiasing, !m_pointsOnly);
-        for (const Trace &trace : traces) {
-            if (m_pointsOnly) {
-                // 只画点：每个采样点一个圆点；降采样时一列里的点从最小值到最大值画成一小竖线(那一列有很多点)
-                QVector<QPointF> points;
-                QVector<QLineF> columns;
-                if (decimate) {
-                    for (int c = 0; c < int(trace.lo.size()); ++c) {
-                        const float lo = trace.lo[size_t(c)];
-                        const float hi = trace.hi[size_t(c)];
-                        if (!std::isfinite(lo))
-                            continue;
-                        const double px = columnX[size_t(c)];
-                        if (hi == lo)
-                            points.append(QPointF(px, mapY(double(lo))));
-                        else
-                            columns.append(QLineF(px, mapY(double(lo)), px, mapY(double(hi))));
-                    }
-                } else {
-                    for (size_t i = 0; i < trace.lo.size(); ++i) {
-                        if (std::isfinite(trace.lo[i]))
-                            points.append(QPointF(mapX(double(i) - double(extra)), mapY(double(trace.lo[i]))));
-                    }
-                }
-                QPen dot(trace.color, 3.0);
-                dot.setCapStyle(Qt::RoundCap);  // 圆点
-                painter.setPen(dot);
-                painter.drawPoints(points);
-                painter.setPen(QPen(trace.color, 2.0));
-                painter.drawLines(columns);
-                continue;
-            }
-            // 按线段批量绘制，避免整条宽路径描边产生大量相交轮廓
-            QPen curvePen(trace.color, 1.0);
-            curvePen.setCapStyle(Qt::FlatCap);
-            painter.setPen(curvePen);
-            QVector<QLineF> segments;
-            segments.reserve(int(decimate ? trace.envelope.size() : trace.lo.size()));
-            QPointF previous;
-            bool penDown = false;
-            auto addPoint = [&](double px, float v) {
-                if (!std::isfinite(v)) {
-                    penDown = false;
-                    return;
-                }
-                const QPointF point(px, mapY(double(v)));
-                if (penDown) segments.append(QLineF(previous, point));
-                previous = point;
-                penDown = true;
-            };
-            if (decimate) {
-                for (const auto &point : trace.envelope)
-                    addPoint(denseOrigin + double(firstFrameNumber - extra + point.offset) * xScale, point.value);
+        m_scrollState.channels = m_drawnChannels;
+        m_scrollState.revisions = currentRevisions;
+    };
+
+    // ---- 分支 A：正常 CPU 绘制（含连续静态底图缓存命中 / 填充 / 首帧直画） ----
+    if (!gpu) {
+        if (!cpuBaseHit) {
+            QPainter &scenePainter = cpuBaseBuilding ? cpuBasePainter : painter;
+            drawGridAndXLabels(scenePainter);
+            drawReferenceTraces(scenePainter);
+            if (columnFill) {
+                renderColumnTraces(&scenePainter);
             } else {
-                for (size_t i = 0; i < trace.lo.size(); ++i)
-                    addPoint(denseOrigin + double(firstFrameNumber - extra + qint64(i)) * xScale, trace.lo[i]);
+                m_scrollState.valid = false;
+                drawVectorTraces(scenePainter);
             }
-            painter.drawLines(segments);
+            drawYLabels(scenePainter, nullptr);
+            if (cpuBaseBuilding) {
+                cpuBasePainter.end();
+                m_cpuBaseYAxisRight = m_yAxisRight;
+                m_cpuBaseCacheValid = true;
+                painter.drawImage(QPointF(0, 0), m_cpuBaseCache);
+            }
         }
-    }
-    painter.restore();
-    if (gpu) {
-        // 下面的都压在曲线上面：换到上层那张图上画
+    } else if (!gpuLayerActive) {
+        // ---- 分支 B：TestReference::gpuLayersMatchCpu（gpu == true && m_gpu == nullptr）兼容路径 ----
+        drawGridAndXLabels(painter);
+        drawReferenceTraces(painter);
+        if (columnFill) {
+            renderColumnTraces(nullptr);
+        } else {
+            m_scrollState.valid = false;
+            drawVectorTraces(painter);
+        }
         painter.end();
         painter.begin(&m_gpuOver);
-        painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        painter.setFont(fixedFont());
+        drawYLabels(painter, nullptr);
+    } else {
+        // ---- 分支 C：完整 GPU 合成路径（网格 GPU 批次、底层 X 轴条缓存、RGBA32F 曲线或回退、上层键值/脏矩形） ----
+        auto addGridH = [&](double y, double x1, double x2) {
+            m_gpuGridRects.push_back({QRectF(snap(x1), snap(y), snap(x2) - snap(x1) + 1.0 / dpr, 1.0 / dpr), gridColor});
+        };
+        auto addGridV = [&](double x, double y1, double y2) {
+            m_gpuGridRects.push_back({QRectF(snap(x), snap(y1), 1.0 / dpr, snap(y2) - snap(y1) + 1.0 / dpr), gridColor});
+        };
+        addGridH(plot.top(), plot.left(), plot.right());
+        addGridH(plot.bottom(), plot.left(), plot.right());
+        addGridV(plot.left(), plot.top() + 1.0 / dpr, plot.bottom() - 1.0 / dpr);
+        addGridV(plot.right(), plot.top() + 1.0 / dpr, plot.bottom() - 1.0 / dpr);
+        for (const auto &[py, label] : m_yLabels) {
+            Q_UNUSED(label);
+            addGridH(py, plot.left(), plot.right());
+        }
+        for (const auto &[px, text] : m_xLabels) {
+            Q_UNUSED(text);
+            addGridV(px, plot.top(), plot.bottom());
+        }
+
+        const bool needFullUnder = !references.empty() || !columnFill;
+        if (!needFullUnder) {
+            if (m_xLabels.empty()) {
+                m_gpuUnderHasContent = false;
+                m_gpuUnderChanged = false;
+            } else {
+                const int stripTopPx = std::clamp(int(std::floor(plot.bottom() * dpr)), 0, m_gpuPixels.height());
+                const QSize stripSize(m_gpuPixels.width(), std::max(1, m_gpuPixels.height() - stripTopPx));
+                m_gpuUnderRect = QRectF(0.0, double(stripTopPx) / dpr, double(stripSize.width()) / dpr,
+                                        double(stripSize.height()) / dpr);
+                GpuUnderKey underKey;
+                underKey.pixels = m_gpuPixels;
+                underKey.dpr = dpr;
+                underKey.plotBottom = plot.bottom();
+                underKey.axisColor = axisText().rgba();
+                underKey.xLabels = m_xLabels;
+                if (m_gpuUnderKeyValid && m_gpuUnderStripMode && m_gpuUnder.size() == stripSize
+                    && m_gpuUnderKey == underKey) {
+                    m_gpuUnderHasContent = true;
+                    m_gpuUnderChanged = false;
+                } else {
+                    if (m_gpuUnder.size() != stripSize)
+                        m_gpuUnder = QImage(stripSize, QImage::Format_ARGB32_Premultiplied);
+                    m_gpuUnder.setDevicePixelRatio(dpr);
+                    m_gpuUnder.fill(Qt::transparent);
+                    QPainter up(&m_gpuUnder);
+                    up.setFont(fixedFont());
+                    up.translate(0.0, -double(stripTopPx) / dpr);
+                    for (const auto &[px, text] : m_xLabels)
+                        drawXLabel(up, fontMetrics, px, plot.bottom() + 4, text, 0, width());
+                    m_gpuUnderHasContent = true;
+                    m_gpuUnderChanged = true;
+                    m_gpuUnderStripMode = true;
+                    m_gpuUnderKey = std::move(underKey);
+                    m_gpuUnderKeyValid = true;
+                }
+            }
+        } else {
+            if (m_gpuUnder.size() != m_gpuPixels)
+                m_gpuUnder = QImage(m_gpuPixels, QImage::Format_ARGB32_Premultiplied);
+            m_gpuUnder.setDevicePixelRatio(dpr);
+            m_gpuUnder.fill(Qt::transparent);
+            QPainter up(&m_gpuUnder);
+            up.setFont(fixedFont());
+            for (const auto &[px, text] : m_xLabels)
+                drawXLabel(up, fontMetrics, px, plot.bottom() + 4, text, 0, width());
+            drawReferenceTraces(up);
+            if (!columnFill) {
+                m_scrollState.valid = false;
+                drawVectorTraces(up);
+            }
+            m_gpuUnderRect = QRectF();
+            m_gpuUnderHasContent = true;
+            m_gpuUnderChanged = true;
+            m_gpuUnderStripMode = false;
+            m_gpuUnderKeyValid = false;
+        }
+
+        if (columnFill)
+            renderColumnTraces(nullptr);
     }
 
-    const QFontMetrics metrics = painter.fontMetrics();
-    const double tagHeight = metrics.height() + 4;
-    const double tagTop = plot.top() + 6;
+    auto drawTagsAndOverlays = [&](QPainter &targetPainter, QRectF *boundsOut) {
+        const QFontMetrics tagMetrics = targetPainter.fontMetrics();
+        const double tagHeight = tagMetrics.height() + 4;
+        const double tagTop = plot.top() + 6;
+        auto drawOverlay = [&](const QRectF &box, const QString &text, const QColor &color) {
+            targetPainter.setPen(Qt::NoPen);
+            targetPainter.setBrush(overlayBackground());
+            targetPainter.drawRoundedRect(box, 4, 4);
+            targetPainter.setPen(color);
+            targetPainter.drawText(box, Qt::AlignCenter, text);
+            if (boundsOut)
+                *boundsOut = boundsOut->isEmpty() ? box : boundsOut->united(box);
+        };
 
-    // ---- 5. 纵轴刻度数字：在绘图区里面的左边。最上面一行留给名字、暂停这些提示和帧率，撞上的刻度不画 ----
-    const QRectF topRow(plot.left(), plot.top(), plot.width(), tagTop + tagHeight + 2 - plot.top());
-    m_yAxisRight = plot.left() + 48;  // 一个刻度都没画出来时，左边 48 像素也算刻度那一条
-    for (const auto &[py, text] : yLabels) {  // 结构化绑定(C++17)：把 pair 的两个成员直接拆成两个变量
-        const QRectF box = drawYLabel(painter, plot, py, text, topRow);
-        m_yAxisRight = std::max(m_yAxisRight, box.right());
-    }
+        double x = plot.left() + 6 + m_titleReserve;
+        auto drawTag = [&](const QString &text, const QColor &color) {
+            const double w = tagMetrics.horizontalAdvance(text) + 12;
+            drawOverlay(QRectF(x, tagTop, w, tagHeight), text, color);
+            x += w + 6;
+        };
+        if (m_window->isPaused()) {
+            drawTag(range.scrolledBack > 0 ? tr("已暂停 · 往回 %L1 帧").arg(range.scrolledBack) : tr("已暂停"),
+                    pausedText());
+        }
+        switch (m_window->triggerState()) {
+        case TimeWindow::TriggerState::Off:
+            break;
+        case TimeWindow::TriggerState::Triggered:
+            if (!m_window->isPaused())
+                drawTag(tr("已触发"), Theme::color(QStringLiteral("success")));
+            break;
+        case TimeWindow::TriggerState::Rolling:
+            if (!m_window->isPaused())
+                drawTag(tr("没等到触发 · 自动滚动"), axisText());
+            break;
+        case TimeWindow::TriggerState::Waiting:
+            if (!m_window->isPaused())
+                drawTag(tr("等待触发"), pausedText());
+            break;
+        case TimeWindow::TriggerState::Stopped:
+            drawTag(tr("单次触发 · 点「继续」再等一次"), manualText());
+            break;
+        }
+        if (!m_autoY)
+            drawTag(tr("纵轴手动 · 双击恢复自动"), manualText());
+        if (!m_reference.isEmpty())
+            drawTag(tr("参考：%1").arg(m_reference.fileName), axisText());
 
-    // ---- 6. 浮在绘图区里的提示：左上角(控件名字的右边)暂停、往回翻、纵轴手动；
-    //         右上角刷新率和点数(鼠标不在控件上时才画；鼠标移上来时那里换成 ✕) ----
-    // 每条文字底下垫一块半透明圆角底色，压在曲线上也看得清
-    auto drawOverlay = [&](const QRectF &box, const QString &text, const QColor &color) {
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(overlayBackground());
-        painter.drawRoundedRect(box, 4, 4);
-        painter.setPen(color);
-        painter.drawText(box, Qt::AlignCenter, text);
+        if (m_infoVisible && plot.width() >= 240.0) {
+            const auto &trigger = m_window->trigger();
+            const bool hasTrigger = trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count()
+                                    && isChannelShown(trigger.channel);
+            const double right = hasTrigger ? triggerHandleRight() - 18.0 - 6.0 : plot.right() - 6.0;
+            const QString fullInfo = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
+            const QString compactInfo = tr("%1 FPS").arg(m_fps);
+            const double fullWidth = tagMetrics.horizontalAdvance(fullInfo) + 12;
+            const bool useCompact = plot.width() < 380.0 || (right - fullWidth < x + 8.0);
+            const QString &info = useCompact ? compactInfo : fullInfo;
+            const double w = useCompact ? tagMetrics.horizontalAdvance(compactInfo) + 12 : fullWidth;
+            QRectF box(right - w, tagTop, w, tagHeight);
+            if (box.left() < x + 4.0)
+                box.translate(0, tagHeight + 4);
+            drawOverlay(box, info, axisText());
+        }
+
+        drawTrigger(targetPainter, range, m_channelList);
+        if (m_window->cursorsShown())
+            drawCursors(targetPainter, range, m_channelList);
+        if (m_measureShown)
+            drawMeasurements(targetPainter, range, m_channelList);
+        if (m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && !m_dragPanel && !panelAt(m_hoverPos)
+            && plot.contains(m_hoverPos)) {
+            drawHover(targetPainter, range, m_channelList);
+        }
     };
 
-    double x = plot.left() + 6 + m_titleReserve;
-    auto drawTag = [&](const QString &text, const QColor &color) {
-        const double width = metrics.horizontalAdvance(text) + 12;
-        drawOverlay(QRectF(x, tagTop, width, tagHeight), text, color);
-        x += width + 6;
-    };
-    if (m_window->isPaused()) {
-        drawTag(range.scrolledBack > 0 ? tr("已暂停 · 往回 %L1 帧").arg(range.scrolledBack) : tr("已暂停"),
-                pausedText());
-    }
-    switch (m_window->triggerState()) {
-    case TimeWindow::TriggerState::Off:
-        break;
-    case TimeWindow::TriggerState::Triggered:
-        if (!m_window->isPaused())
-            drawTag(tr("已触发"), Theme::color(QStringLiteral("success")));
-        break;
-    case TimeWindow::TriggerState::Rolling:
-        if (!m_window->isPaused())
-            drawTag(tr("没等到触发 · 自动滚动"), axisText());
-        break;
-    case TimeWindow::TriggerState::Waiting:
-        if (!m_window->isPaused())
-            drawTag(tr("等待触发"), pausedText());
-        break;
-    case TimeWindow::TriggerState::Stopped:
-        drawTag(tr("单次触发 · 点「继续」再等一次"), manualText());
-        break;
-    }
-    if (!m_autoY)
-        drawTag(tr("纵轴手动 · 双击恢复自动"), manualText());
-    if (!m_reference.isEmpty())
-        drawTag(tr("参考：%1").arg(m_reference.fileName), axisText());
-
-    if (m_infoVisible && plot.width() >= 240.0) {
-        const auto &trigger = m_window->trigger();
-        const bool hasTrigger = trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count()
-                                && isChannelShown(trigger.channel);
-        const double right = hasTrigger ? triggerHandleRight() - 18.0 - 6.0 : plot.right() - 6.0;
-        const QString fullInfo = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
-        const QString compactInfo = tr("%1 FPS").arg(m_fps);
-        const double fullWidth = metrics.horizontalAdvance(fullInfo) + 12;
-        const bool useCompact = plot.width() < 380.0 || (right - fullWidth < x + 8.0);
-        const QString &info = useCompact ? compactInfo : fullInfo;
-        const double width = useCompact ? metrics.horizontalAdvance(compactInfo) + 12 : fullWidth;
-        QRectF box(right - width, tagTop, width, tagHeight);
-        if (box.left() < x + 4.0)  // 图太窄，跟左边的提示撞上了：挪到下一行
-            box.translate(0, tagHeight + 4);
-        drawOverlay(box, info, axisText());
+    if (!gpuLayerActive) {
+        drawTagsAndOverlays(painter, nullptr);
+        return;
     }
 
-    // ---- 7. 测量游标和鼠标十字线：最后画，压在所有东西上面 ----
-    QList<int> channels;
-    for (const Trace &trace : traces)
-        channels.append(trace.channel);
-    drawTrigger(painter, range, channels);
-    if (m_window->cursorsShown())
-        drawCursors(painter, range, channels);
-    if (m_measureShown)
-        drawMeasurements(painter, range, channels);
-    if (m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && !m_dragPanel && !panelAt(m_hoverPos) && plot.contains(m_hoverPos))
-        drawHover(painter, range, channels);
+    // GPU 上层键值缓存与局部脏区更新
+    const bool hoverActive = m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && !m_dragPanel
+        && !panelAt(m_hoverPos) && plot.contains(m_hoverPos);
+    GpuOverKey overKey;
+    overKey.pixels = m_gpuPixels;
+    overKey.dpr = dpr;
+    overKey.plot = plot;
+    overKey.yLow = yLow;
+    overKey.yHigh = yHigh;
+    overKey.titleReserve = m_titleReserve;
+    overKey.paused = m_window->isPaused();
+    overKey.scrolledBack = range.scrolledBack;
+    overKey.triggerState = int(m_window->triggerState());
+    overKey.autoY = m_autoY;
+    overKey.refFileName = m_reference.isEmpty() ? QString() : m_reference.fileName;
+    overKey.infoVisible = m_infoVisible;
+    overKey.fps = m_fps;
+    overKey.count = count;
+    overKey.traceCount = traces.size();
+    const auto &trig = m_window->trigger();
+    overKey.triggerEnabled = trig.enabled;
+    overKey.triggerChannel = trig.channel;
+    overKey.triggerLevel = trig.level;
+    const double trigM = m_window->triggerMarkerFrame();
+    overKey.triggerMarker = (trig.enabled && std::isfinite(trigM)) ? trigM : 0.0;
+    if (m_closeControl) {
+        const QPoint c = mapFromGlobal(m_closeControl->mapToGlobal(QPoint()));
+        overKey.closeRect = QRect(c, m_closeControl->size());
+    }
+    overKey.cursorsShown = m_window->cursorsShown();
+    if (overKey.cursorsShown) {
+        overKey.cursorA = m_window->cursorFrame(TimeWindow::CursorA);
+        overKey.cursorB = m_window->cursorFrame(TimeWindow::CursorB);
+        overKey.activeCursor = m_activeCursor;
+        overKey.cursorAnchor = m_cursorPanel.anchor;
+        overKey.cursorCollapsed = m_cursorPanel.collapsed;
+    }
+    overKey.measureShown = m_measureShown;
+    overKey.measureRevision = m_measureRevision;
+    if (overKey.measureShown) {
+        overKey.measureAnchor = m_measurePanel.anchor;
+        overKey.measureCollapsed = m_measurePanel.collapsed;
+    }
+    overKey.hovering = hoverActive;
+    overKey.hoverPos = hoverActive ? m_hoverPos : QPointF();
+    overKey.bgColor = background(this).rgba();
+    overKey.axisColor = axisText().rgba();
+    overKey.overlayColor = overlayBackground().rgba();
+    overKey.legendColor = legendText().rgba();
+    overKey.pausedColor = pausedText().rgba();
+    overKey.manualColor = manualText().rgba();
+    overKey.successColor = Theme::color(QStringLiteral("success")).rgba();
+    overKey.cursorColor = measureCursor().rgba();
+    overKey.crosshairColor = crosshair().rgba();
+    if (overKey.cursorsShown || overKey.hovering || overKey.triggerEnabled) {
+        overKey.viewFirst = range.viewFirst();
+        overKey.span = range.span();
+        overKey.fraction = range.fraction;
+        overKey.windowDt = m_window->frameIntervalUs();
+        overKey.channels = m_drawnChannels;
+        overKey.revisions = currentRevisions;
+        overKey.refRevision = m_reference.isEmpty() ? 0 : m_referenceRevision;
+        if (m_window->hasTimestamp())
+            overKey.xLabels = m_xLabels;
+    }
+
+    if (m_gpuOverKeyValid && m_gpuOver.size() == m_gpuPixels && m_gpuOverKey == overKey) {
+        m_gpuOverHasContent = true;
+        m_gpuOverChanged = false;
+        return;
+    }
+
+    const bool resizedOver = m_gpuOver.size() != m_gpuPixels;
+    if (resizedOver) {
+        m_gpuOver = QImage(m_gpuPixels, QImage::Format_ARGB32_Premultiplied);
+        m_gpuOverPrevFull = true;
+        m_gpuOverPrevBounds = QRect();
+    }
+    m_gpuOver.setDevicePixelRatio(dpr);
+
+    const bool complexOverlay = trig.enabled || overKey.cursorsShown || m_measureShown || hoverActive;
+    if (complexOverlay || m_gpuOverPrevFull || m_gpuOverPrevBounds.isEmpty()) {
+        m_gpuOver.fill(Qt::transparent);
+        QPainter op(&m_gpuOver);
+        op.setFont(fixedFont());
+        QRectF logicalBounds;
+        QRectF *boundsPtr = complexOverlay ? nullptr : &logicalBounds;
+        drawYLabels(op, boundsPtr);
+        drawTagsAndOverlays(op, boundsPtr);
+        QRect currPx;
+        if (!complexOverlay && !logicalBounds.isEmpty()) {
+            const QRectF padded = logicalBounds.adjusted(-4.0, -4.0, 4.0, 4.0);
+            currPx = QRectF(padded.left() * dpr, padded.top() * dpr, padded.width() * dpr, padded.height() * dpr)
+                         .toAlignedRect()
+                         .intersected(m_gpuOver.rect());
+        }
+        m_gpuOverDirty = QRect();
+        m_gpuOverPrevFull = complexOverlay || currPx.isEmpty();
+        m_gpuOverPrevBounds = m_gpuOverPrevFull ? QRect() : currPx;
+    } else {
+        for (int y = m_gpuOverPrevBounds.top(); y <= m_gpuOverPrevBounds.bottom(); ++y) {
+            std::memset(m_gpuOver.scanLine(y) + size_t(m_gpuOverPrevBounds.left()) * sizeof(QRgb), 0,
+                        size_t(m_gpuOverPrevBounds.width()) * sizeof(QRgb));
+        }
+        QPainter op(&m_gpuOver);
+        op.setFont(fixedFont());
+        QRectF logicalBounds;
+        drawYLabels(op, &logicalBounds);
+        drawTagsAndOverlays(op, &logicalBounds);
+        QRect currPx;
+        if (!logicalBounds.isEmpty()) {
+            const QRectF padded = logicalBounds.adjusted(-4.0, -4.0, 4.0, 4.0);
+            currPx = QRectF(padded.left() * dpr, padded.top() * dpr, padded.width() * dpr, padded.height() * dpr)
+                         .toAlignedRect()
+                         .intersected(m_gpuOver.rect());
+        }
+        m_gpuOverDirty = m_gpuOverPrevBounds.united(currPx).intersected(m_gpuOver.rect());
+        m_gpuOverPrevBounds = currPx;
+        m_gpuOverPrevFull = currPx.isEmpty();
+    }
+    m_gpuOverHasContent = true;
+    m_gpuOverChanged = true;
+    m_gpuOverKey = std::move(overKey);
+    m_gpuOverKeyValid = true;
 }
+

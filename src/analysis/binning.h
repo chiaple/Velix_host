@@ -1,6 +1,9 @@
 #pragma once
 
 #include <QList>
+#include <array>
+#include <deque>
+#include <limits>
 #include <vector>
 
 #include "data/ringbuffer.h"
@@ -37,18 +40,45 @@ std::vector<EnvelopePoint> orderedEnvelope(const std::vector<float> &samples, qs
 class EnvelopeCache
 {
 public:
-    std::vector<EnvelopePoint> update(const RingBuffer<float> &samples, qsizetype first, qsizetype count,
-                                      qint64 firstFrame, double framesPerBin);
-    quint64 recomputedSamples() const { return m_recomputed; }
-private:
-    struct Bin {
-        qint64 number = 0, firstFrame = 0;
+    struct Bin
+    {
+        qint64 number = 0;
+        qint64 firstFrame = 0;
         qsizetype count = 0;
         quint64 revision = 0;
-        std::vector<EnvelopePoint> points;
+        float low = std::numeric_limits<float>::max();
+        float high = std::numeric_limits<float>::lowest();
+        quint8 inlineCount = 0;
+        std::array<EnvelopePoint, 4> inlinePts{};
+        std::vector<EnvelopePoint> extraPts;
+
+        bool hasFinite() const { return low <= high; }
+        qsizetype pointCount() const { return extraPts.empty() ? qsizetype(inlineCount) : qsizetype(extraPts.size()); }
+        const EnvelopePoint &pointAt(qsizetype i) const
+        {
+            return extraPts.empty() ? inlinePts[size_t(i)] : extraPts[size_t(i)];
+        }
     };
-    std::vector<Bin> m_bins;
+
+    const std::deque<Bin> &updateBins(const RingBuffer<float> &samples, qsizetype first, qsizetype count,
+                                      qint64 firstFrame, double framesPerBin);
+    std::vector<EnvelopePoint> update(const RingBuffer<float> &samples, qsizetype first, qsizetype count,
+                                      qint64 firstFrame, double framesPerBin);
+
+    const std::deque<Bin> &bins() const { return m_bins; }
+    float low() const { return m_low; }
+    float high() const { return m_high; }
+    bool hasFinite() const { return m_low <= m_high; }
+    quint64 revision() const { return m_revision; }
+    quint64 recomputedSamples() const { return m_recomputed; }
+
+private:
+    std::deque<Bin> m_bins;
+    const void *m_lastSamples = nullptr;
     double m_framesPerBin = 0;
+    quint64 m_revision = 0;
+    float m_low = std::numeric_limits<float>::max();
+    float m_high = std::numeric_limits<float>::lowest();
     quint64 m_recomputed = 0;
 };
 

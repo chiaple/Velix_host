@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QImage>
 #include <QPointF>
+#include <QRect>
 
 #include <vector>
 
@@ -46,6 +47,7 @@ public:
     QRect takeDirty();
 
     static constexpr int kStripWidth = 32;
+    static constexpr int kTileWidth = 16;  // 16 列 × RGBA = 64 字节，恰好占 1 条缓存行，逐行写避免跨列跳转掉缓存
     // 一个像素列分成几个子列分别算，再按子列盖住的比例混合：陡的线段(数据突变)左右边缘也是平滑的，
     // 不会因为每列画成一根竖条而出现台阶
     static constexpr int kSubsamples = 4;
@@ -74,4 +76,49 @@ private:
     // 横向加粗、纵向加上线宽之后每个子列的上下范围(填像素时临时用)
     std::vector<double> m_spanTop;
     std::vector<double> m_spanBottom;
+};
+
+// GPU 曲线渲染用的 1D 跨度环形缓冲：按物理列与子列保存原始信号值域 [low, high]，
+// 纵轴缩放和平移留给片元着色器实时计算，纵轴滑动拉伸时无需重算或重传历史列，也保持清晰线宽。
+class CurveSpanBuffer
+{
+public:
+    static constexpr int kMaxChannels = 32;
+    static constexpr int kSubsamples = ColumnRaster::kSubsamples;
+    static constexpr float kEmptyLow = 1.0f;
+    static constexpr float kEmptyHigh = -1.0f;
+
+    void begin(int width, int channelCount);
+    bool beginScrolled(int width, int channelCount, int shift, int redrawFrom);
+    void drawPolyline(int channel, const std::vector<QPointF> &points, double lineWidth);
+
+    int width() const { return m_width; }
+    int channelCount() const { return m_channelCount; }
+    int storageWidth() const { return m_storageWidth; }
+    int storageRows() const { return m_channelCount * 2; }
+    int offset() const { return m_offset; }
+    int generation() const { return m_generation; }
+    const float *data() const { return m_spans.data(); }
+    QRect takeDirty();
+
+    // 与 waveformcurve.frag 完全同源的 CPU 参考光栅化，用于单元测试校验像素一致性
+    QImage renderCpuReference(int height, qreal dpr, const std::vector<QColor> &colors, double yLow, double yHigh,
+                              double lineWidth) const;
+
+private:
+    void clearColumns(int from, int to);
+    void clearPhysical(int from, int to);
+    void markDirty(int from, int to);
+
+    int m_width = 0;
+    int m_channelCount = 0;
+    int m_storageWidth = 0;
+    int m_offset = 0;
+    int m_writeFrom = 0;
+    int m_dirtyFrom = 0;
+    int m_dirtyTo = -1;
+    int m_generation = 0;
+    std::vector<float> m_spans;  // storageRows × storageWidth × 4 floats (RGBA32F)
+    std::vector<double> m_low;
+    std::vector<double> m_high;
 };

@@ -7,8 +7,10 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 class ColumnRaster;
+class CurveSpanBuffer;
 class QRhiBuffer;
 class QRhiGraphicsPipeline;
 class QRhiResourceUpdateBatch;
@@ -20,25 +22,43 @@ class QShader;
 
 // 示波器的显卡绘制层：盖在 WaveformView 上面，大小跟它一样，鼠标事件穿过去给 WaveformView。
 //
-// CPU 画全部内容时，窗口放大后每帧要逐像素混合一整张曲线图、再把底下的控件和窗口背景重画一遍、
-// 整块交给系统，面积翻几倍耗时就翻几倍(Retina 屏上还要乘 4)。这里改成三张贴图由显卡叠起来：
-//   底层  网格、刻度、参考波形(CPU 用 QPainter 画到图片上)
-//   曲线  ColumnRaster 的画布：每帧只上传新画的几列，纵轴滑动时的拉伸、淡入也交给显卡
-//   上层  纵轴数字、提示、游标、测量表、鼠标十字线
-// 控件区域由显卡合成，底下的控件和窗口背景不用每帧重画。
-//
-// 每帧要画时 WaveformView 调 update()；render() 里回调 WaveformView 画好两张图片、说明曲线贴在哪里。
-// 显卡初始化不了(没有可用的图形接口)时发 renderFailed，WaveformView 收到后删掉这一层改回 CPU 画
+// 显卡合成管线（单通道渲染到 scene 离屏纹理再 resolve 到控件）：
+//   1. 网格与坐标框：GPU 批次矩形单次 draw call（无需 CPU 画底图）
+//   2. 底层（X 轴标签条 / 可选参考波形）：按需局部画入 QImage 并按 changed 标志上传
+//   3. 曲线：首选 CurveSpanBuffer(RGBA32F 跨度增量上传) + 4x 子采样着色器直接算屏幕像素覆盖，
+//      纵轴伸缩不变模糊也不重传历史列；若设备不支持 RGBA32F 或通道数 > 32 则自动回退 ColumnRaster
+//   4. 上层（Y 轴数字、游标、触发线、测量面板、鼠标十字线）：键缓存 + 脏矩形增量上传
 class WaveformGpuLayer : public QRhiWidget
 {
 public:
+    struct GridRect
+    {
+        QRectF rect;  // 逻辑像素
+        QColor color;
+    };
+
     struct Frame
     {
-        const QImage *under = nullptr;   // 底层(预乘透明度，物理像素，跟控件一样大)
-        const QImage *over = nullptr;    // 上层
-        ColumnRaster *traces = nullptr;  // 曲线画布；空的就是这一帧不画曲线
-        QRectF traceRect;                // 曲线画布看得见的那段贴到哪里(逻辑像素，纵向已按纵轴滑动拉伸)
-        QRectF traceClip;                // 曲线只画在这块里面(绘图区，逻辑像素)
+        const QImage *under = nullptr;   // 底层（预乘透明度，物理像素）
+        QRectF underRect;                // 底层贴图目标逻辑坐标；空则铺满整块控件
+        bool underChanged = true;        // false 时复用 GPU 已有底层纹理
+        const QImage *over = nullptr;    // 上层（预乘透明度，物理像素）
+        QRect overDirty;                 // 非空且 overChanged=true 时仅上传该脏区域
+        bool overChanged = true;         // false 时复用 GPU 已有上层纹理
+        bool showOver = true;            // 是否需要绘制上层
+        const std::vector<GridRect> *gridRects = nullptr;  // 逻辑像素矩形列表
+
+        // 曲线方案 A：GPU 解析 4x 子采样着色器
+        CurveSpanBuffer *curveSpans = nullptr;
+        const std::vector<QColor> *curveColors = nullptr;
+        double curveYLow = 0.0;
+        double curveYHigh = 1.0;
+        double curveLineWidth = 1.0;  // 物理像素
+
+        // 曲线方案 B：回退 ColumnRaster 贴图
+        ColumnRaster *traces = nullptr;  // 曲线画布；空且无 curveSpans 时不画曲线
+        QRectF traceRect;                // 逻辑像素
+        QRectF traceClip;                // 逻辑像素
         double traceOpacity = 1.0;
         QColor background;               // 底色(透明就是透出底下的控件)
     };
@@ -46,6 +66,8 @@ public:
 
     explicit WaveformGpuLayer(QWidget *parent, FrameSource source);
     ~WaveformGpuLayer() override;
+
+    bool supportsCurveShader() const;
 
     // 这次启动要不要用：环境变量 VELIX_WAVEFORM_GPU=1 / 0 强制开 / 关，不然按「设置」里的开关
     // (Smoothing::waveformGpu，默认关)。没有窗口系统(单元测试用的 offscreen)时不开。
@@ -60,9 +82,14 @@ protected:
 private:
     struct Quad;
     void uploadImage(QRhiResourceUpdateBatch *batch, Quad &quad, const QImage &image, const QRect &dirty);
+    void uploadCurveSpans(QRhiResourceUpdateBatch *batch, CurveSpanBuffer &spans);
     void setQuad(QRhiResourceUpdateBatch *batch, Quad &quad, const QRectF &rect, const QRectF &uv, double opacity);
-    void setupPipeline(QRhiGraphicsPipeline *pipeline, const QShader &fragment, QRhiShaderResourceBindings *bindings,
-                       QRhiRenderPassDescriptor *pass);
+    void setCurveUniforms(QRhiResourceUpdateBatch *batch, const QRectF &rect, const CurveSpanBuffer &spans,
+                          const std::vector<QColor> &colors, double yLow, double yHigh, double lineWidth,
+                          double opacity);
+    void setupPipeline(QRhiGraphicsPipeline *pipeline, const QShader &vertex, const QShader &fragment,
+                       QRhiShaderResourceBindings *bindings, QRhiRenderPassDescriptor *pass,
+                       bool triangles = false, int vertexStride = 2 * sizeof(float), bool withColorAttr = false);
 
     FrameSource m_source;
     struct Resources;

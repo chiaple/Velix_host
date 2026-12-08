@@ -720,6 +720,10 @@ qt_add_resources(appVelixHost "shaders"
         assets/shaders/waveformquad.vert.qsb
         assets/shaders/waveformquad.frag.qsb
         assets/shaders/waveformresolve.frag.qsb
+        assets/shaders/waveformgrid.vert.qsb
+        assets/shaders/waveformgrid.frag.qsb
+        assets/shaders/waveformcurve.vert.qsb
+        assets/shaders/waveformcurve.frag.qsb
         assets/shaders/model3d.vert.qsb
         assets/shaders/model3d.frag.qsb
 )
@@ -1441,13 +1445,26 @@ qt_add_executable(tst_renderperf tests/tst_renderperf.cpp
     src/ui/helptext.cpp src/ui/helptext.h
     src/ui/channelchecklist.cpp src/ui/channelchecklist.h
     src/ui/smoothing.cpp src/ui/smoothing.h
+    src/ui/displayframeclock.cpp src/ui/displayframeclock.h
+    src/ui/columnraster.cpp src/ui/columnraster.h
+    src/ui/waveformgpulayer.cpp src/ui/waveformgpulayer.h
+    src/ui/waveformview.cpp src/ui/waveformview.h
+    src/ui/waveformview_overlays.cpp src/ui/waveformview_p.h
     src/ui/waterfalltile.cpp src/ui/waterfalltile.h
     src/ui/trajectorytile.cpp src/ui/trajectorytile.h
     src/ui/xytile.cpp src/ui/xytile.h
     src/ui/heatmaptile.cpp src/ui/heatmaptile.h
     src/ui/particletile.cpp src/ui/particletile.h)
-target_link_libraries(tst_renderperf PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
+target_link_libraries(tst_renderperf PRIVATE velixcore Qt6::Widgets Qt6::GuiPrivate Qt6::Test Qt6::Concurrent)
 qt_add_resources(tst_renderperf "test_renderperf_colors" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
+qt_add_resources(tst_renderperf "test_renderperf_shaders" PREFIX "/" BASE assets FILES
+    assets/shaders/waveformquad.vert.qsb
+    assets/shaders/waveformquad.frag.qsb
+    assets/shaders/waveformresolve.frag.qsb
+    assets/shaders/waveformgrid.vert.qsb
+    assets/shaders/waveformgrid.frag.qsb
+    assets/shaders/waveformcurve.vert.qsb
+    assets/shaders/waveformcurve.frag.qsb)
 add_test(NAME tst_renderperf COMMAND tst_renderperf)
 
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)

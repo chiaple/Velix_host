@@ -58,7 +58,8 @@ void setWaveformMaxFps(int fps)
 
 bool waveformGpu()
 {
-    // 默认关：第一版在 Mac 上实测比 CPU 画还慢(两张整窗口大小的图每帧都清空、上传，整个窗口每帧都由显卡重新合成)
+    // 默认关：可通过设置页或 VELIX_WAVEFORM_GPU=1 开启。升级管线改用显卡批次画网格、
+    // RGBA32F 跨度增量上传 + 4x 子采样着色器直接渲染曲线，并对上下叠层做键缓存与脏区域局部上传
     return QSettings().value(QLatin1String(kGpuKey), false).toBool();
 }
 
