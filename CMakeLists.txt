@@ -1362,6 +1362,19 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
         src/style/view-grid.svg src/style/view-list.svg src/style/arrow-up.svg src/style/video-play.svg)
     add_test(NAME tst_filebrowser COMMAND tst_filebrowser)
 
+    qt_add_executable(tst_filepanel tests/tst_filepanel.cpp
+        src/ui/filepanel.cpp src/ui/filepanel.h
+        src/ui/elidedlabel.cpp src/ui/elidedlabel.h
+        src/ui/revealhover.cpp src/ui/revealhover.h
+        src/ui/localmediaserver.cpp src/ui/localmediaserver.h
+        src/ui/remotebrowserdialog.cpp src/ui/remotebrowserdialog.h
+        src/ui/transferoptionseditor.cpp src/ui/transferoptionseditor.h
+        src/ui/helptext.cpp src/ui/helptext.h
+        src/ui/theme.cpp src/ui/theme.h)
+    target_link_libraries(tst_filepanel PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Svg)
+    qt_add_resources(tst_filepanel "test_filepanel_style" PREFIX "/" BASE src FILES src/style/colors.json)
+    add_test(NAME tst_filepanel COMMAND tst_filepanel)
+
 qt_add_executable(tst_serialassistant tests/tst_serialassistant.cpp
     src/ui/serialassistanttile.cpp src/ui/serialassistanttile.h
     src/ui/consoletile.cpp src/ui/consoletile.h

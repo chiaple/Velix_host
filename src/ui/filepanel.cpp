@@ -32,6 +32,8 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QStyle>
+#include <QStyleOptionButton>
 #include <QToolButton>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
@@ -65,6 +67,49 @@ FolderDrop folderDropZone(const QWidget *bar, qreal y)
     const qreal h = bar->height();
     return y < h * 0.3 ? FolderDrop::Before : y > h * 0.7 ? FolderDrop::After : FolderDrop::Into;
 }
+
+// 文件夹标题：名字放不下时中间变「…」(两头的 ▾ 和文件数留着)。
+// 普通 QPushButton 按整段文字的宽度要地方，在线文件夹名字很长时把整个列表撑得比侧边栏还宽
+class FolderHeaderButton : public QPushButton
+{
+public:
+    void setFullText(const QString &text)
+    {
+        m_full = text;
+        updateText();
+        updateGeometry();
+    }
+    QString fullText() const { return m_full; }
+
+    // 宽度不按文字要(多窄都行，放不下就截)；QPushButton::minimumSizeHint 会调 sizeHint，两个都从 QPushButton::sizeHint 取高度
+    QSize sizeHint() const override { return {fontMetrics().horizontalAdvance(QStringLiteral("▾ …")) + 24, QPushButton::sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QPushButton::resizeEvent(event);
+        updateText();
+    }
+    void changeEvent(QEvent *event) override
+    {
+        QPushButton::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+            updateText();
+    }
+
+private:
+    void updateText()
+    {
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const int available = style()->subElementRect(QStyle::SE_PushButtonContents, &option, this).width() - 4;
+        const QString shown = fontMetrics().elidedText(m_full, Qt::ElideMiddle, qMax(available, 0));
+        if (shown != text())
+            QPushButton::setText(shown);
+    }
+    QString m_full;
+};
 
 } // namespace
 
@@ -450,7 +495,7 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
 {
     const bool collapsed = m_collapsed.contains(folder) && m_search->text().trimmed().isEmpty();
     // 用 QPushButton 不用 QToolButton：样式表的 text-align: left 只对 QPushButton 起作用
-    auto *header = new QPushButton;
+    auto *header = new FolderHeaderButton;
     header->setProperty("role", "folderHeader");
     header->setCursor(Qt::PointingHandCursor);
     // 平时只写文件夹自己的名字(层级看缩进)；搜索时不分层，写完整路径
@@ -465,11 +510,11 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
                              .arg(count);
     header->setProperty("baseText", base);
     const QString note = m_syncNotes.value(folder);
-    header->setText(note.isEmpty() ? base : base + QStringLiteral("  · ") + note);
+    header->setFullText(note.isEmpty() ? base : base + QStringLiteral("  · ") + note);
     if (!folder.isEmpty())
         m_folderHeaders.insert(folder, header);
     header->setToolTip(folder.isEmpty() ? (collapsed ? tr("展开") : tr("折叠"))
-                                        : tr("单击%1。\n按住拖动到其他文件夹标题上：拖到上沿 / 下沿排在其前 / 后，"
+                                        : title + QLatin1Char('\n') + tr("单击%1。\n按住拖动到其他文件夹标题上：拖到上沿 / 下沿排在其前 / 后，"
                                              "拖到中间则放入其中")
                                               .arg(collapsed ? tr("展开") : tr("折叠")));
     if (!folder.isEmpty()) {  // 文件夹能拖：按住标题拖
@@ -1028,9 +1073,9 @@ void FilePanel::setSyncNote(const QString &folder, const QString &note)
         m_syncNotes.remove(folder);
     else
         m_syncNotes.insert(folder, note);
-    if (QPushButton *header = m_folderHeaders.value(folder)) {
+    if (auto *header = static_cast<FolderHeaderButton *>(m_folderHeaders.value(folder).data())) {
         const QString base = header->property("baseText").toString();
-        header->setText(note.isEmpty() ? base : base + QStringLiteral("  · ") + note);
+        header->setFullText(note.isEmpty() ? base : base + QStringLiteral("  · ") + note);
     }
 }
 
