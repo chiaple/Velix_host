@@ -139,7 +139,7 @@ void TestRemoteUi::browseAndAdd()
     QTRY_COMPARE(files.count(), 1);
     QCOMPARE(files.at(0).name, QStringLiteral("app"));
     QCOMPARE(files.at(0).folder, QStringLiteral("主控"));
-    QVERIFY(files.at(0).remote.endsWith(QStringLiteral(":/固件/app.bin")));
+    QVERIFY(files.at(0).remote.isEmpty());  // 加到本机文件夹：普通本机文件，不记在线来源
     QByteArray data;
     QString error;
     QVERIFY2(files.at(0).read(&data, &error), qPrintable(error));
@@ -190,7 +190,9 @@ void TestRemoteUi::uploadFiles()
                       QStringLiteral("http://127.0.0.1:%1/").arg(dav.server.serverPort()), QString(), QString()},
                      QString());
     FileStore files;
-    RemoteBrowserDialog dialog(&connections, &files, QString());
+    const QString onlineFolder = files.addFolder(QStringLiteral("服务器"));
+    files.setFolderRemote(onlineFolder, QStringLiteral("x:/"));
+    RemoteBrowserDialog dialog(&connections, &files, onlineFolder);
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
     auto *items = dialog.findChild<QListWidget *>("remoteItems");

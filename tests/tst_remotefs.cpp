@@ -130,6 +130,7 @@ private slots:
     void remoteFolderScanAndApply();
     void remoteFolderLiveRefresh();
     void folderRemoteFollowsFolder();
+    void onlineFilesStayInOnlineFolders();
     // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
     // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
     void realServer();
@@ -655,6 +656,55 @@ void TestRemoteFs::remoteFolderLiveRefresh()
     for (int i = 0; i < reloaded.count(); ++i)
         if (reloaded.at(i).name == QLatin1String("e"))
             QVERIFY(reloaded.at(i).remoteGone && reloaded.at(i).savedAt > 0);
+}
+
+// 在线文件只放在在线文件夹里：老版本删在线文件夹时挪到「未分类」的，重开时保存了的变本机文件、没保存的去掉；
+// 没保存的在线文件不能挪进本机文件夹
+void TestRemoteFs::onlineFilesStayInOnlineFolders()
+{
+    QTemporaryDir dir;
+    const QString saved = dir.filePath(QStringLiteral("saved.mp4"));
+    QFile file(saved);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    FileStore old;
+    const QString nas = old.addFolder(QStringLiteral("NAS"));
+    old.setFolderRemote(nas, QStringLiteral("c1:/"));
+    FileEntry inside;
+    inside.name = QStringLiteral("inside");
+    inside.path = dir.filePath(QStringLiteral("none1"));
+    inside.remote = QStringLiteral("c1:/inside.mp4");
+    inside.folder = nas;
+    old.add(inside);
+    FileEntry orphan = inside;
+    orphan.id.clear();
+    orphan.name = QStringLiteral("orphan");
+    orphan.remote = QStringLiteral("c1:/gone/orphan.mp4");
+    orphan.folder.clear();
+    old.add(orphan);
+    FileEntry kept = orphan;
+    kept.name = QStringLiteral("kept");
+    kept.path = saved;
+    kept.remote = QStringLiteral("c1:/gone/kept.mp4");
+    old.add(kept);
+
+    FileStore store;
+    store.loadJson(old.toJson());
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(store.at(0).name, QStringLiteral("inside"));
+    QCOMPARE(store.at(0).remote, QStringLiteral("c1:/inside.mp4"));
+    QCOMPARE(store.at(1).name, QStringLiteral("kept"));
+    QVERIFY(store.at(1).remote.isEmpty());  // 本机有副本：变成普通本机文件
+
+    // 没保存的在线文件挪不进本机文件夹；挪到在线文件夹的子文件夹可以
+    const QString local = store.addFolder(QStringLiteral("flash"));
+    store.moveToFolder(store.at(0).id, local);
+    QCOMPARE(store.at(0).folder, nas);
+    const QString sub = store.addFolder(QStringLiteral("子"), nas);
+    store.moveToFolder(store.at(0).id, sub);
+    QCOMPARE(store.at(0).folder, sub);
+    QVERIFY(store.isOnlineFolder(sub));
+    QVERIFY(!store.isOnlineFolder(local));
 }
 
 void TestRemoteFs::folderRemoteFollowsFolder()

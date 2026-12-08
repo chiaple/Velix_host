@@ -102,6 +102,8 @@ public:
     // 在线文件夹(#10)：文件区的文件夹关联在线位置里的一个文件夹(RemoteRef 的文字)，
     // 「与在线文件夹同步」从那里补上新增的文件。改名、挪动跟着走；删除文件夹时关联一起去掉。没关联返回空
     QString folderRemote(const QString &folder) const { return m_folderRemote.value(folder); }
+    // 在线文件夹(自己或上面某一层关联着在线位置)。在线文件只放在在线文件夹里，本机区只放本机文件
+    bool isOnlineFolder(const QString &folder) const;
     void setFolderRemote(const QString &folder, const QString &remote);
     // 收藏 / 取消收藏(找不到这个编号不动)。只发 favoriteChanged，不发 changed：
     // 文件多时(在线文件夹几千个)整个文件区列表重建会卡一下，收藏只要改那一个星标

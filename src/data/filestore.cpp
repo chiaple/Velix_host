@@ -373,6 +373,28 @@ bool FileStore::moveFolder(const QString &path, const QString &newParent, const 
     return true;
 }
 
+bool FileStore::isOnlineFolder(const QString &folder) const
+{
+    for (QString f = folder; !f.isEmpty(); f = folderParent(f))
+        if (m_folderRemote.contains(f))
+            return true;
+    return false;
+}
+
+// 在线文件到了在线文件夹外面(老版本删在线文件夹时挪到「未分类」的、拖出来的)：
+// 已保存到本机的变成普通本机文件，没保存的本机什么都没有，返回 false 表示不要了
+static bool settleOutsideOnline(FileEntry &file)
+{
+    if (file.remote.isEmpty())
+        return true;
+    if (!QFileInfo(file.path).isFile())
+        return false;
+    file.remote.clear();
+    file.remoteGone = false;
+    file.savedAt = 0;
+    return true;
+}
+
 void FileStore::setFolderRemote(const QString &folder, const QString &remote)
 {
     if (folder.isEmpty() || m_folderRemote.value(folder) == remote)
@@ -458,6 +480,10 @@ void FileStore::moveToFolder(const QString &fileId, const QString &folder)
     const int index = indexOf(fileId);
     if (index < 0 || m_files.at(index).folder == folder)
         return;
+    FileEntry moved = m_files.at(index);
+    if (!isOnlineFolder(folder.trimmed()) && !settleOutsideOnline(moved))
+        return;  // 没保存到本机的在线文件不能挪进本机文件夹
+    m_files[index] = moved;
     m_files[index].folder = folder.trimmed();
     rememberFolder(m_files[index].folder);
     emit changed();
@@ -512,7 +538,10 @@ void FileStore::update(int index, const FileEntry &file)
     if (index < 0 || index >= count())
         return;
     const QString id = m_files.at(index).id;
-    m_files[index] = file;
+    FileEntry settled = file;
+    if (!isOnlineFolder(settled.folder) && !settleOutsideOnline(settled))
+        settled.folder = m_files.at(index).folder;  // 没保存的在线文件不能挪进本机文件夹：留在原处
+    m_files[index] = settled;
     m_files[index].id = id;
     rememberFolder(file.folder);
     emit changed();
@@ -616,6 +645,10 @@ void FileStore::loadJson(const QJsonArray &array)
         rememberFolder(file.folder);
         m_files.append(file);
     }
+    // 在线文件夹外面的在线文件(老版本删在线文件夹时挪到外面的)：保存了的变本机文件，没保存的去掉
+    for (int i = int(m_files.size()) - 1; i >= 0; --i)
+        if (!isOnlineFolder(m_files.at(i).folder) && !settleOutsideOnline(m_files[i]))
+            m_files.removeAt(i);
     emit changed();
 }
 

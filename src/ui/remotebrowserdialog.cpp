@@ -745,11 +745,14 @@ void RemoteBrowserDialog::addSelected()
         if (!error.isEmpty()) {
             m_failed.append(tr("%1：%2").arg(path.section(QLatin1Char('/'), -1), error));
         } else {
-            // 同一个在线文件添加过：只更新缓存，不重复添加
-            const QString remote = RemoteRef{connectionId, path}.toString();
+            // 同一个在线文件添加过：只更新缓存，不重复添加。
+            // 加到本机文件夹的是普通本机文件(不记在线来源)：在线文件只放在在线文件夹里
+            const bool online = m_files->isOnlineFolder(m_folder);
+            const QString remote = online ? RemoteRef{connectionId, path}.toString() : QString();
             int existing = -1;
             for (int i = 0; i < m_files->count(); ++i)
-                if (m_files->at(i).remote == remote)
+                if (online ? m_files->at(i).remote == remote
+                           : m_files->at(i).remote.isEmpty() && m_files->at(i).path == localFile)
                     existing = i;
             if (existing >= 0) {
                 FileEntry entry = m_files->at(existing);
@@ -907,7 +910,13 @@ void RemoteBrowserDialog::updateButtons()
     for (QListWidgetItem *item : m_items->selectedItems())
         anyFile = anyFile || !item->data(kRoleDir).toBool();
     m_add->setEnabled(anyFile && !m_downloader);
-    m_addOnline->setEnabled(anyFile);
+    // 在线文件只放在在线文件夹里：往本机文件夹加只能下载(「添加」)，或者整个文件夹添加为在线文件夹
+    const bool onlineTarget = m_files->isOnlineFolder(m_folder);
+    m_addOnline->setEnabled(anyFile && onlineTarget);
+    m_add->setToolTip(onlineTarget ? tr("下载到本机并添加到文件区；文件区中单击绿色勾可释放本机副本")
+                                   : tr("下载到本机，作为本机文件添加到文件区"));
+    m_addOnline->setToolTip(onlineTarget ? tr("不下载，直接添加到文件区；视频播放器可在线播放，发送、传输前在文件区单击云图标保存到本机")
+                                         : tr("本机文件夹中只能放本机文件：请单击「添加」下载到本机，或添加整个文件夹作为在线文件夹"));
     m_addFolder->setEnabled(m_fs && !m_folderSync);
     m_upload->setEnabled(m_fs && m_listed && !m_uploader);
 }
