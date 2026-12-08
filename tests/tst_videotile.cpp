@@ -4,6 +4,9 @@
 #include <QProcess>
 #include <QSignalSpy>
 #include <QLabel>
+#include <QLineEdit>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QListWidget>
 #include <QSlider>
 #include <QToolButton>
@@ -34,6 +37,7 @@ private slots:
     void recognisesTypesAndFiles();
     void keepsExtensionSettings();
     void playsFileAreaVideo();
+    void showsLoadingWhileOpening();
 };
 
 void TestVideoTile::scalesFrames()
@@ -370,6 +374,32 @@ void TestVideoTile::playsFileAreaVideo()
     later.add(entry);
     QVERIFY(restored.hasSource());
     QCOMPARE(restored.title(), QStringLiteral("测试录像"));
+#endif
+}
+
+// 在线视频打开时服务器迟迟不回：画面中央显示「正在加载…」，连接断了就收起
+void TestVideoTile::showsLoadingWhileOpening()
+{
+#ifndef VELIX_HAS_MULTIMEDIA
+    QSKIP("没有 Qt Multimedia");
+#else
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    VideoTile tile(QStringLiteral("视频"), nullptr);
+    tile.resize(320, 240);
+    tile.show();
+    auto *input = tile.findChild<QLineEdit *>(QStringLiteral("videoUrlInput"));
+    QVERIFY(input);
+    input->setText(QStringLiteral("http://127.0.0.1:%1/clip.mp4").arg(server.serverPort()));
+    QMetaObject::invokeMethod(input, "returnPressed");
+    QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections() || server.waitForNewConnection(50), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(tile.isBusy(), 5000);
+    QCOMPARE(tile.busyText(), QStringLiteral("正在加载…"));
+    QTcpSocket *socket = server.nextPendingConnection();
+    QVERIFY(socket);
+    socket->abort();
+    server.close();
+    QTRY_VERIFY_WITH_TIMEOUT(!tile.isBusy(), 15000);
 #endif
 }
 

@@ -157,6 +157,8 @@ public:
     int glassTop = 64;        // 上下毛玻璃的高度(逻辑像素)
     int glassBottom = 120;
     QString placeholder;
+    QString busyText;  // 非空时在画面中央画加载圈和这行字(在线视频打开、缓冲时)
+    int busyAngle = 0;
 
 protected:
     void paintEvent(QPaintEvent *) override
@@ -197,10 +199,38 @@ protected:
             band(0, glassTop);
             band(height(), height() - glassBottom);
         }
-        else if (!placeholder.isEmpty()) {
+        else if (!placeholder.isEmpty() && busyText.isEmpty()) {
             painter.setPen(Theme::color(QStringLiteral("mutedText")));
             painter.drawText(rect(), Qt::AlignCenter, placeholder);
         }
+        if (!busyText.isEmpty())
+            paintBusy(painter);
+    }
+
+private:
+    void paintBusy(QPainter &painter)
+    {
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QFontMetrics metrics(font());
+        const int radius = 13;
+        const int textWidth = metrics.horizontalAdvance(busyText);
+        const QSize box(qMax(textWidth + 36, 120), radius * 2 + metrics.height() + 40);
+        const QRectF frame(QPointF((width() - box.width()) / 2.0, (height() - box.height()) / 2.0), box);
+        QColor background = Theme::color(QStringLiteral("tileBg"));
+        background.setAlphaF(0.82f);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(background);
+        painter.drawRoundedRect(frame, 10, 10);
+        const QRectF ring(frame.center().x() - radius, frame.top() + 16, radius * 2, radius * 2);
+        QColor track = Theme::color(QStringLiteral("mutedText"));
+        track.setAlphaF(0.25f);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(track, 3));
+        painter.drawEllipse(ring);
+        painter.setPen(QPen(Theme::color(QStringLiteral("accent")), 3, Qt::SolidLine, Qt::RoundCap));
+        painter.drawArc(ring, -busyAngle * 16, 100 * 16);
+        painter.setPen(Theme::color(QStringLiteral("text")));
+        painter.drawText(QRectF(frame.left(), ring.bottom() + 8, frame.width(), metrics.height()), Qt::AlignCenter, busyText);
     }
 };
 
@@ -758,6 +788,22 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     m_toastTimer->setSingleShot(true);
     connect(m_toastTimer, &QTimer::timeout, m_toast, &QWidget::hide);
 
+    // 加载圈：在线视频打开、缓冲要等一会儿；本地文件一般瞬间打开，等 300 ms 还没好才显示，免得一闪
+    m_busySpin = new QTimer(this);
+    m_busySpin->setInterval(33);
+    connect(m_busySpin, &QTimer::timeout, this, [this] {
+        m_surface->busyAngle = (m_surface->busyAngle + 12) % 360;
+        m_surface->update();
+    });
+    m_busyDelay = new QTimer(this);
+    m_busyDelay->setSingleShot(true);
+    m_busyDelay->setInterval(300);
+    connect(m_busyDelay, &QTimer::timeout, this, [this] {
+        m_surface->busyText = m_pendingBusyText;
+        m_busySpin->start();
+        m_surface->update();
+    });
+
     m_hideTimer = new QTimer(this);
     m_hideTimer->setSingleShot(true);
     m_hideTimer->setInterval(2500);
@@ -828,6 +874,12 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
             savePosition();
     });
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        if (status == QMediaPlayer::LoadingMedia)
+            setBusy(tr("正在加载…"));
+        else if (status == QMediaPlayer::StalledMedia)
+            setBusy(tr("正在缓冲…"));
+        else
+            setBusy(QString());
         // 跳转进度后也会再报一次 LoadedMedia：打开后的处理(接着上次位置、自动播放)每个视频只做一次
         if ((status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) && !m_mediaOpened) {
             handleMediaOpened();
@@ -850,6 +902,7 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
         qWarning().noquote() << QStringLiteral("视频播放器：播放错误 %1（%2）：%3")
                                     .arg(int(error))
                                     .arg(m_source.toString(), message);
+        setBusy(QString());
         showToast(message.isEmpty() ? tr("播放失败") : tr("播放失败（%1）").arg(message), true);
     });
 #else
@@ -1653,6 +1706,32 @@ void VideoTile::showPicker(bool show)
         showControls();
     chromeOpacityChanged(chromeOpacity());  // 选视频时没有控制栏
     layoutOverlays();
+}
+
+bool VideoTile::isBusy() const
+{
+    return !m_pendingBusyText.isEmpty();
+}
+
+void VideoTile::setBusy(const QString &text)
+{
+    if (text == m_pendingBusyText)
+        return;
+    m_pendingBusyText = text;
+    if (text.isEmpty()) {
+        m_busyDelay->stop();
+        m_busySpin->stop();
+        if (!m_surface->busyText.isEmpty()) {
+            m_surface->busyText.clear();
+            m_surface->update();
+        }
+    }
+    else if (!m_surface->busyText.isEmpty()) {
+        m_surface->busyText = text;  // 已经在转：只换字
+        m_surface->update();
+    }
+    else
+        m_busyDelay->start();
 }
 
 void VideoTile::showToast(const QString &text, bool error)

@@ -55,7 +55,10 @@ public:
     QString sourceLabel() const { return m_sourceLabel; }
     QImage currentFrame() const;
     // 播放文件区里的一个视频(文件管理器控件双击时用)；找不到、不存在返回 false 并提示
-    bool playFile(const QString &fileId) { return playFileEntry(fileId, true); }  // 正在显示的画面(缩放过的)
+    bool playFile(const QString &fileId) { return playFileEntry(fileId, true); }
+    // 正在加载 / 缓冲(画面中央显示加载圈)
+    bool isBusy() const;
+    QString busyText() const { return m_pendingBusyText; }
 
     // 按缩放、镜像转换一帧：后台线程用，测试也用
     static QImage scaleFrame(const QImage &frame, const QSize &target, bool cover, bool mirror);
@@ -104,6 +107,7 @@ private:
     void takeSnapshot();
     void showPicker(bool show);
     void showToast(const QString &text, bool error = false);
+    void setBusy(const QString &text);  // 空字符串收起加载圈
     void showControls();
     void scheduleHideControls();
     void setGlassActive(bool active);
@@ -125,6 +129,9 @@ private:
     QPushButton *m_backButton = nullptr;
     QLabel *m_toast = nullptr;
     QTimer *m_toastTimer = nullptr;
+    QTimer *m_busySpin = nullptr;
+    QTimer *m_busyDelay = nullptr;
+    QString m_pendingBusyText;
     QTimer *m_hideTimer = nullptr;
     QGraphicsOpacityEffect *m_barOpacity = nullptr;
 
