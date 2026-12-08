@@ -79,4 +79,23 @@ bool inLiveResize(QWidget *window)
     return nsWindow && nsWindow.inLiveResize;
 }
 
+QStringList chooseFilesOrFolders(const QString &title, const QString &prompt, const QString &directory)
+{
+    // openPanel 返回的是自动释放的对象，不用 release
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = YES;
+    panel.canChooseDirectories = YES;
+    panel.allowsMultipleSelection = YES;
+    panel.message = title.toNSString();
+    panel.prompt = prompt.toNSString();
+    if (!directory.isEmpty())
+        panel.directoryURL = [NSURL fileURLWithPath:directory.toNSString()];
+    QStringList paths;
+    if ([panel runModal] == NSModalResponseOK) {
+        for (NSURL *url in panel.URLs)
+            paths.append(QString::fromNSString(url.path));
+    }
+    return paths;
+}
+
 } // namespace MacWindow

@@ -53,6 +53,9 @@
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
 #include "ui/helptext.h"
+#ifdef Q_OS_MACOS
+#include "ui/macwindow.h"
+#endif
 
 namespace {
 
@@ -171,11 +174,17 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     };
     auto *addButton = makeToolButton(QStringLiteral("plus"), tr("添加电脑上的文件或文件夹(固件、配置文件……添加后终端和流程均可选用)"));
     addButton->setObjectName(QStringLiteral("addFiles"));
+#ifdef Q_OS_MACOS
+    // macOS 的「打开」面板文件、文件夹都能选：一点就弹，不用先选菜单
+    connect(addButton, &QToolButton::clicked, this, [this] { addFilesOrFolders(); });
+#else
+    // Windows、Linux 的系统对话框只能选文件或只能选文件夹，分两项
     addButton->setPopupMode(QToolButton::InstantPopup);
     auto *addMenu = new QMenu(addButton);
     connect(addMenu->addAction(tr("添加文件…")), &QAction::triggered, this, [this] { addFile(); });
     connect(addMenu->addAction(tr("添加文件夹…")), &QAction::triggered, this, [this] { addLocalFolder(); });
     addButton->setMenu(addMenu);
+#endif
     auto *remoteButton = makeToolButton(QStringLiteral("cloud"), tr("在线位置：连接 WebDAV 等在线位置，将其中的文件添加到文件区"));
     remoteButton->setObjectName(QStringLiteral("remoteLocations"));
     connect(remoteButton, &QToolButton::clicked, this, [this] { openRemote(); });
@@ -744,30 +753,53 @@ void FilePanel::drop(const QMimeData *mime, const QString &folder)
         return;
     }
     QStringList paths;
-    QStringList dirs;  // 拖进来的文件夹：整个导入，子文件夹照搬
     for (const QUrl &url : mime->urls()) {
-        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile())
+        if (url.isLocalFile())
             paths.append(url.toLocalFile());
-        else if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir())
-            dirs.append(url.toLocalFile());
     }
     // 拖放还没结束时弹对话框，macOS 上访达会一直卡在"拖着"的状态：等这一轮事件处理完再弹
-    QTimer::singleShot(0, this, [this, paths, dirs, folder] {
-        for (const QString &dir : dirs)
-            importDirectory(dir, folder);
-        if (paths.size() == 1 && dirs.isEmpty()) {
-            edit(QString(), paths.first(), folder);  // 一个文件：跟「添加文件」一样，起名字、打标签
-            return;
-        }
-        for (const QString &path : paths) {  // 好几个：直接加进来，名字用文件名，回头再点 ⚙ 改
-            FileEntry entry;
-            entry.path = path;
-            entry.name = QFileInfo(path).completeBaseName();
-            entry.folder = folder;
-            m_store->add(entry);
-        }
-    });
+    QTimer::singleShot(0, this, [this, paths, folder] { addPaths(paths, folder); });
 }
+
+void FilePanel::addPaths(const QStringList &paths, const QString &folder)
+{
+    QStringList files;
+    QStringList dirs;  // 文件夹：整个导入，子文件夹照搬
+    for (const QString &path : paths) {
+        const QFileInfo info(path);
+        if (info.isDir())
+            dirs.append(path);
+        else if (info.isFile())
+            files.append(path);
+    }
+    for (const QString &dir : std::as_const(dirs))
+        importDirectory(dir, folder);
+    if (files.size() == 1 && dirs.isEmpty()) {
+        edit(QString(), files.first(), folder);  // 一个文件：跟「添加文件」一样，起名字、打标签
+        return;
+    }
+    for (const QString &path : std::as_const(files)) {  // 好几个：直接加进来，名字用文件名，回头再点 ⚙ 改
+        FileEntry entry;
+        entry.path = path;
+        entry.name = QFileInfo(path).completeBaseName();
+        entry.folder = folder;
+        m_store->add(entry);
+    }
+}
+
+#ifdef Q_OS_MACOS
+void FilePanel::addFilesOrFolders(const QString &folder)
+{
+    QSettings settings;
+    const QStringList paths = MacWindow::chooseFilesOrFolders(tr("选择要添加的文件或文件夹(可多选)"), tr("添加"),
+                                                              settings.value("files/lastDir").toString());
+    if (paths.isEmpty())
+        return;
+    const QFileInfo first(paths.first());
+    settings.setValue("files/lastDir", first.absolutePath());
+    addPaths(paths, folder);
+}
+#endif
 
 void FilePanel::setDropHighlight(QWidget *widget, bool on)
 {
@@ -1030,8 +1062,12 @@ void FilePanel::contextMenuEvent(QContextMenuEvent *event)
         }
     }
     QMenu menu(this);
+#ifdef Q_OS_MACOS
+    connect(menu.addAction(tr("添加文件或文件夹…")), &QAction::triggered, this, [this, folder] { addFilesOrFolders(folder); });
+#else
     connect(menu.addAction(tr("添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
     connect(menu.addAction(tr("添加文件夹…")), &QAction::triggered, this, [this, folder] { addLocalFolder(folder); });
+#endif
     connect(menu.addAction(tr("从在线位置添加…")), &QAction::triggered, this, [this, folder] { openRemote(folder); });
     menu.addSeparator();
     connect(menu.addAction(folder.isEmpty() ? tr("新建文件夹…") : tr("新建子文件夹…")), &QAction::triggered, this,

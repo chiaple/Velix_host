@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QSize>
+#include <QStringList>
 
 class QWidget;
 
@@ -25,5 +26,9 @@ void setAspectRatio(QWidget *window, QSize size);
 
 // 用户正在拖窗口边缘缩放(还没松手)
 bool inLiveResize(QWidget *window);
+
+// 系统的「打开」面板，文件和文件夹都能选、可多选(Qt 的文件对话框只能二选一)。
+// prompt 是确认按钮上的字。返回选中的路径，取消返回空列表
+QStringList chooseFilesOrFolders(const QString &title, const QString &prompt, const QString &directory);
 
 } // namespace MacWindow

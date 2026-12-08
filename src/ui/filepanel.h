@@ -55,6 +55,12 @@ public:
     // 不弹窗，直接导入 dir(拖进来的文件夹也用它)。同名文件夹已有就并进去，已经添加过的文件(同一路径)不重复。
     // 返回新添加的文件数
     int importDirectory(const QString &dir, const QString &folder = QString());
+    // 添加一批电脑上的路径(拖进来的、选好的)：文件夹整个导入；只有一个文件时弹编辑窗口起名字，多个直接加
+    void addPaths(const QStringList &paths, const QString &folder = QString());
+#ifdef Q_OS_MACOS
+    // macOS：系统「打开」面板里文件、文件夹一起选
+    void addFilesOrFolders(const QString &folder = QString());
+#endif
     // 「在线位置」窗口(#10)：浏览 WebDAV 等，选中的文件下载到本机缓存后加进 folder
     void openRemote(const QString &folder = QString());
     // 在线文件夹：补上在线位置里新增的文件。在后台读(属于文件区，关掉「在线位置」窗口也接着读)，

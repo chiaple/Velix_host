@@ -1373,6 +1373,10 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
         src/ui/theme.cpp src/ui/theme.h)
     target_link_libraries(tst_filepanel PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Svg)
     qt_add_resources(tst_filepanel "test_filepanel_style" PREFIX "/" BASE src FILES src/style/colors.json)
+    if(APPLE)
+        target_sources(tst_filepanel PRIVATE src/ui/macwindow.h src/ui/macwindow.mm)
+        target_link_libraries(tst_filepanel PRIVATE "-framework AppKit")
+    endif()
     add_test(NAME tst_filepanel COMMAND tst_filepanel)
 
 qt_add_executable(tst_serialassistant tests/tst_serialassistant.cpp
