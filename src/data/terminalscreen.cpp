@@ -7,6 +7,28 @@ namespace {
 // 宽字(中文)后半格在 libvterm 里的标记
 constexpr uint32_t kWideContinuation = uint32_t(-1);
 
+bool hasCtrl(Qt::KeyboardModifiers modifiers)
+{
+    // 修饰键。macOS 上 Qt 把 ⌘ 叫 Control、把真正的 Control 键叫 Meta，终端要的是真正的 Control
+#ifdef Q_OS_MACOS
+    return modifiers & Qt::MetaModifier;
+#else
+    return modifiers & Qt::ControlModifier;
+#endif
+}
+
+VTermModifier toVTermModifiers(Qt::KeyboardModifiers modifiers)
+{
+    int mod = VTERM_MOD_NONE;
+    if (modifiers & Qt::ShiftModifier)
+        mod |= VTERM_MOD_SHIFT;
+    if (modifiers & Qt::AltModifier)
+        mod |= VTERM_MOD_ALT;
+    if (hasCtrl(modifiers))
+        mod |= VTERM_MOD_CTRL;
+    return VTermModifier(mod);
+}
+
 } // namespace
 
 // libvterm 的对象和回调都放在这里。回调是 C 函数指针，拿不到 this，
@@ -57,8 +79,34 @@ struct TerminalScreen::Private
     static int settermprop(VTermProp prop, VTermValue *value, void *user)
     {
         auto *self = static_cast<Private *>(user);
-        if (prop == VTERM_PROP_CURSORVISIBLE)
+        switch (prop) {
+        case VTERM_PROP_CURSORVISIBLE:
             self->q->m_cursorVisible = value->boolean;
+            break;
+        case VTERM_PROP_CURSORBLINK:
+            self->q->m_cursorBlink = value->boolean;
+            break;
+        case VTERM_PROP_CURSORSHAPE:
+            if (value->number == VTERM_PROP_CURSORSHAPE_UNDERLINE)
+                self->q->m_cursorShape = CursorShape::Underline;
+            else if (value->number == VTERM_PROP_CURSORSHAPE_BAR_LEFT)
+                self->q->m_cursorShape = CursorShape::Bar;
+            else
+                self->q->m_cursorShape = CursorShape::Block;
+            break;
+        case VTERM_PROP_ALTSCREEN:
+            self->q->m_altScreen = value->boolean;
+            break;
+        case VTERM_PROP_MOUSE:
+            self->q->m_mouseMode = value->number;
+            self->q->m_mouseTrackingMove = (value->number == VTERM_PROP_MOUSE_MOVE);
+            break;
+        case VTERM_PROP_FOCUSREPORT:
+            self->q->m_focusReporting = value->boolean;
+            break;
+        default:
+            break;
+        }
         return 1;
     }
     static int bell(void *user)
@@ -163,7 +211,28 @@ void TerminalScreen::feed(const QByteArray &data)
 {
     if (data.isEmpty())
         return;
-    vterm_input_write(d->vt, data.constData(), size_t(data.size()));
+    QByteArray translated;
+    bool prevCr = m_lastWasCr;
+    if (m_implicitCr && !m_altScreen) {
+        for (qsizetype i = 0; i < data.size(); ++i) {
+            const char ch = data.at(i);
+            if (ch == '\n' && !prevCr) {
+                if (translated.isEmpty()) {
+                    translated.reserve(data.size() + 16);
+                    translated.append(data.constData(), i);
+                }
+                translated.append("\r\n");
+            } else if (!translated.isEmpty()) {
+                translated.append(ch);
+            }
+            prevCr = (ch == '\r');
+        }
+    } else {
+        prevCr = (data.back() == '\r');
+    }
+    m_lastWasCr = prevCr;
+    const QByteArray &bytes = translated.isEmpty() ? data : translated;
+    vterm_input_write(d->vt, bytes.constData(), size_t(bytes.size()));
     vterm_screen_flush_damage(d->screen);
     emit changed();
 }
@@ -173,6 +242,13 @@ void TerminalScreen::reset()
     vterm_screen_reset(d->screen, 1);
     m_history.clear();
     m_cursorVisible = true;
+    m_cursorShape = CursorShape::Block;
+    m_cursorBlink = true;
+    m_altScreen = false;
+    m_mouseMode = 0;
+    m_mouseTrackingMove = false;
+    m_focusReporting = false;
+    m_lastWasCr = false;
     emit changed();
 }
 
@@ -220,20 +296,8 @@ QPoint TerminalScreen::cursor() const
 
 bool TerminalScreen::sendKey(int key, Qt::KeyboardModifiers modifiers, const QString &text)
 {
-    // 修饰键。macOS 上 Qt 把 ⌘ 叫 Control、把真正的 Control 键叫 Meta，终端要的是真正的 Control
-#ifdef Q_OS_MACOS
-    const bool ctrl = modifiers & Qt::MetaModifier;
-#else
-    const bool ctrl = modifiers & Qt::ControlModifier;
-#endif
-    int mod = VTERM_MOD_NONE;
-    if (modifiers & Qt::ShiftModifier)
-        mod |= VTERM_MOD_SHIFT;
-    if (modifiers & Qt::AltModifier)
-        mod |= VTERM_MOD_ALT;
-    if (ctrl)
-        mod |= VTERM_MOD_CTRL;
-    const auto vmod = VTermModifier(mod);
+    const bool ctrl = hasCtrl(modifiers);
+    const VTermModifier vmod = toVTermModifiers(modifiers);
 
     // 回车、退格：按设置发(设备各有各的习惯)
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
@@ -271,18 +335,34 @@ bool TerminalScreen::sendKey(int key, Qt::KeyboardModifiers modifiers, const QSt
         return true;
     }
 
+    // Ctrl+Space / Ctrl+^ / Ctrl+_ 标准控制字符
+    if (ctrl) {
+        if (key == Qt::Key_Space) {
+            emit output((vmod & VTERM_MOD_ALT) ? QByteArray("\x1b\x00", 2) : QByteArray(1, '\0'));
+            return true;
+        }
+        if (key == Qt::Key_AsciiCircum) {
+            emit output((vmod & VTERM_MOD_ALT) ? QByteArray("\x1b\x1e", 2) : QByteArray(1, '\x1e'));
+            return true;
+        }
+        if (key == Qt::Key_Underscore) {
+            emit output((vmod & VTERM_MOD_ALT) ? QByteArray("\x1b\x1f", 2) : QByteArray(1, '\x1f'));
+            return true;
+        }
+    }
+
     // Ctrl + 字母 / 符号：按键码翻(Ctrl+C → 0x03)。输入的文字在不同系统上不一定可靠
     if (ctrl && ((key >= Qt::Key_A && key <= Qt::Key_Z) || key == Qt::Key_BracketLeft || key == Qt::Key_Backslash
                  || key == Qt::Key_BracketRight || key == Qt::Key_At)) {
         const uint32_t c = (key >= Qt::Key_A && key <= Qt::Key_Z) ? uint32_t('a' + (key - Qt::Key_A)) : uint32_t(key);
-        vterm_keyboard_unichar(d->vt, c, VTermModifier(mod & ~VTERM_MOD_SHIFT));
+        vterm_keyboard_unichar(d->vt, c, VTermModifier(int(vmod) & ~VTERM_MOD_SHIFT));
         return true;
     }
 
     // 普通文字(包括中文输入法打出来的)：一个字一个字交给 libvterm(Shift 已经体现在字里了)
     if (!text.isEmpty() && text.at(0).isPrint()) {
         for (const char32_t c : text.toUcs4())
-            vterm_keyboard_unichar(d->vt, uint32_t(c), VTermModifier(mod & ~VTERM_MOD_SHIFT));
+            vterm_keyboard_unichar(d->vt, uint32_t(c), VTermModifier(int(vmod) & ~VTERM_MOD_SHIFT));
         return true;
     }
     return false;
@@ -290,7 +370,7 @@ bool TerminalScreen::sendKey(int key, Qt::KeyboardModifiers modifiers, const QSt
 
 void TerminalScreen::sendText(const QString &text)
 {
-    // 粘贴：换行统一换成回车键发的东西，其余原样(UTF-8)
+    // 粘贴：换行统一换成回车键发的东西，其余原样(UTF-8)；若设备开启了 bracketed paste 会自动加 \x1b[200~ ... \x1b[201~
     QString normalized = text;
     normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     const QByteArray enter = m_enter == Enter::CRLF ? QByteArray("\r\n") : m_enter == Enter::LF ? QByteArray("\n") : QByteArray("\r");
@@ -301,6 +381,32 @@ void TerminalScreen::sendText(const QString &text)
             bytes += enter;
         bytes += lines.at(i).toUtf8();
     }
-    if (!bytes.isEmpty())
+    if (!bytes.isEmpty()) {
+        vterm_keyboard_start_paste(d->vt);
         emit output(bytes);
+        vterm_keyboard_end_paste(d->vt);
+    }
+}
+
+void TerminalScreen::sendMouseMove(int row, int col, Qt::KeyboardModifiers modifiers)
+{
+    if (!m_mouseMode)
+        return;
+    row = qBound(0, row, m_rows - 1);
+    col = qBound(0, col, m_cols - 1);
+    vterm_mouse_move(d->vt, row, col, toVTermModifiers(modifiers));
+}
+
+void TerminalScreen::sendMouseButton(int button, bool pressed, Qt::KeyboardModifiers modifiers)
+{
+    if (!m_mouseMode)
+        return;
+    vterm_mouse_button(d->vt, button, pressed, toVTermModifiers(modifiers));
+}
+
+void TerminalScreen::sendFocus(bool focused)
+{
+    if (!m_focusReporting)
+        return;
+    emit output(focused ? QByteArray("\x1b[I") : QByteArray("\x1b[O"));
 }

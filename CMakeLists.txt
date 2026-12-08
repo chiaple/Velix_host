@@ -1364,6 +1364,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
 
 qt_add_executable(tst_serialassistant tests/tst_serialassistant.cpp
     src/ui/serialassistanttile.cpp src/ui/serialassistanttile.h
+    src/ui/consoletile.cpp src/ui/consoletile.h
     src/ui/sendmenus.cpp src/ui/sendmenus.h
     src/ui/consolepanel.cpp src/ui/consolepanel.h
     src/ui/terminalview.cpp src/ui/terminalview.h

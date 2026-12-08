@@ -40,6 +40,8 @@ public:
     enum class Enter { CR, CRLF, LF };
     // 退格键发什么：Linux 一般是 DEL(0x7F)，不少单片机 shell 认 BS(0x08)
     enum class Backspace { Del, Bs };
+    // 光标样式（DECSCUSR）
+    enum class CursorShape { Block, Underline, Bar };
 
     explicit TerminalScreen(int rows = 24, int cols = 80, QObject *parent = nullptr);
     ~TerminalScreen() override;
@@ -59,16 +61,25 @@ public:
 
     QPoint cursor() const;  // x 列、y 行
     bool cursorVisible() const { return m_cursorVisible; }
+    CursorShape cursorShape() const { return m_cursorShape; }
+    bool cursorBlink() const { return m_cursorBlink; }
+    bool inAltScreen() const { return m_altScreen; }
+    bool mouseReporting() const { return m_mouseMode != 0; }
+    bool mouseTrackingMove() const { return m_mouseTrackingMove; }
 
     // 键盘：Qt 的按键 + 修饰键 + 输入的文字 → 发给设备的字节，从 output 信号出去。认识这个键返回 true
     bool sendKey(int key, Qt::KeyboardModifiers modifiers, const QString &text);
-    void sendText(const QString &text);  // 粘贴：原样发(换行换成回车键发的东西)
-
+    void sendText(const QString &text);  // 粘贴：原样发(支持 bracketed paste，换行换成回车键发的东西)
+    void sendMouseMove(int row, int col, Qt::KeyboardModifiers modifiers);
+    void sendMouseButton(int button, bool pressed, Qt::KeyboardModifiers modifiers);
+    void sendFocus(bool focused);
 
     void setEnter(Enter enter) { m_enter = enter; }
     Enter enter() const { return m_enter; }
     void setBackspace(Backspace backspace) { m_backspace = backspace; }
     Backspace backspace() const { return m_backspace; }
+    void setImplicitCr(bool on) { m_implicitCr = on; }
+    bool implicitCr() const { return m_implicitCr; }
 
     static constexpr int kMaxHistory = 5000;  // 最多留多少行历史
 
@@ -86,6 +97,14 @@ private:
     int m_rows;
     int m_cols;
     bool m_cursorVisible = true;
+    CursorShape m_cursorShape = CursorShape::Block;
+    bool m_cursorBlink = true;
+    bool m_altScreen = false;
+    int m_mouseMode = 0;
+    bool m_mouseTrackingMove = false;
+    bool m_focusReporting = false;
+    bool m_implicitCr = false;
+    bool m_lastWasCr = false;
     QList<QList<Cell>> m_history;  // 滚出屏幕的行，最旧的在前
     Enter m_enter = Enter::CR;
     Backspace m_backspace = Backspace::Del;

@@ -19,6 +19,9 @@ private slots:
     void repliesToDevice();
     void resizeKeepsText();
     void garbageAndResizeDoNotCrash();
+    void cursorShapeAndAltScreen();
+    void bracketedPasteAndImplicitCr();
+    void mouseReportingAndExtraCtrlKeys();
 };
 
 // 收集 output 信号发出的字节
@@ -222,6 +225,102 @@ void TestTerminal::garbageAndResizeDoNotCrash()
         }
         QVERIFY(screen.rows() >= 2);
     }
+}
+
+void TestTerminal::cursorShapeAndAltScreen()
+{
+    TerminalScreen screen(5, 25);
+    QCOMPARE(screen.cursorShape(), TerminalScreen::CursorShape::Block);
+    QVERIFY(screen.cursorBlink());
+    QVERIFY(!screen.inAltScreen());
+
+    // DECSCUSR 光标形态与闪烁
+    screen.feed("\x1b[5 q");  // 闪烁竖线
+    QCOMPARE(screen.cursorShape(), TerminalScreen::CursorShape::Bar);
+    QVERIFY(screen.cursorBlink());
+    screen.feed("\x1b[4 q");  // 常亮下划线
+    QCOMPARE(screen.cursorShape(), TerminalScreen::CursorShape::Underline);
+    QVERIFY(!screen.cursorBlink());
+    screen.feed("\x1b[2 q");  // 常亮方块
+    QCOMPARE(screen.cursorShape(), TerminalScreen::CursorShape::Block);
+    QVERIFY(!screen.cursorBlink());
+
+    // 备用屏幕切入 / 切出
+    screen.feed("normal\r\n");
+    QCOMPARE(screen.lineText(0), QStringLiteral("normal"));
+    screen.feed("\x1b[?1049h\x1b[H");
+    QVERIFY(screen.inAltScreen());
+    screen.feed("fullscreen_app");
+    QCOMPARE(screen.lineText(0), QStringLiteral("fullscreen_app"));
+    screen.feed("\x1b[?1049l");
+    QVERIFY(!screen.inAltScreen());
+    QCOMPARE(screen.lineText(0), QStringLiteral("normal"));
+}
+
+void TestTerminal::bracketedPasteAndImplicitCr()
+{
+    TerminalScreen screen(5, 25);
+    QCOMPARE(collect(screen, [&] { screen.sendText(QStringLiteral("hi")); }), QByteArray("hi"));
+
+    // 开启 bracketed paste (?2004h) 后粘贴应包裹 200~ / 201~
+    screen.feed("\x1b[?2004h");
+    QCOMPARE(collect(screen, [&] { screen.sendText(QStringLiteral("abc\ndef")); }),
+             QByteArray("\x1b[200~abc\rdef\x1b[201~"));
+    screen.feed("\x1b[?2004l");
+    QCOMPARE(collect(screen, [&] { screen.sendText(QStringLiteral("z")); }), QByteArray("z"));
+
+    // implicitCr 默认关闭：单独 \n 只换行不回车
+    screen.reset();
+    screen.feed("a\nb");
+    QCOMPARE(screen.cursor(), QPoint(2, 1));
+
+    // 打开 implicitCr：单独 \n 等效 \r\n；已有 \r\n（即使跨包）不重复加 \r
+    screen.setImplicitCr(true);
+    QVERIFY(screen.implicitCr());
+    screen.reset();
+    screen.feed("a\nb");
+    QCOMPARE(screen.lineText(0), QStringLiteral("a"));
+    QCOMPARE(screen.lineText(1), QStringLiteral("b"));
+    QCOMPARE(screen.cursor(), QPoint(1, 1));
+
+    screen.feed("x\r");
+    screen.feed("\ny");
+    QCOMPARE(screen.lineText(1), QStringLiteral("bx"));
+    QCOMPARE(screen.lineText(2), QStringLiteral("y"));
+}
+
+void TestTerminal::mouseReportingAndExtraCtrlKeys()
+{
+    TerminalScreen screen(10, 30);
+    auto key = [&](int k, Qt::KeyboardModifiers m) {
+        return collect(screen, [&] { QVERIFY(screen.sendKey(k, m, QString())); });
+    };
+#ifdef Q_OS_MACOS
+    const Qt::KeyboardModifiers ctrl = Qt::MetaModifier;
+#else
+    const Qt::KeyboardModifiers ctrl = Qt::ControlModifier;
+#endif
+    QCOMPARE(key(Qt::Key_Space, ctrl), QByteArray(1, '\0'));
+    QCOMPARE(key(Qt::Key_AsciiCircum, ctrl | Qt::ShiftModifier), QByteArray(1, '\x1e'));
+    QCOMPARE(key(Qt::Key_Underscore, ctrl | Qt::ShiftModifier), QByteArray(1, '\x1f'));
+
+    // SGR 任意移动鼠标报告 (?1003;1006h) 与焦点报告 (?1004h)
+    screen.feed("\x1b[?1003;1006h\x1b[?1004h");
+    QVERIFY(screen.mouseReporting());
+    QVERIFY(screen.mouseTrackingMove());
+    QCOMPARE(collect(screen, [&] {
+        screen.sendMouseMove(2, 4, Qt::NoModifier);
+        screen.sendMouseButton(1, true, Qt::NoModifier);
+    }), QByteArray("\x1b[<35;5;3M\x1b[<0;5;3M"));
+    QCOMPARE(collect(screen, [&] { screen.sendMouseButton(1, false, Qt::NoModifier); }),
+             QByteArray("\x1b[<0;5;3m"));
+    QCOMPARE(collect(screen, [&] { screen.sendFocus(true); }), QByteArray("\x1b[I"));
+    QCOMPARE(collect(screen, [&] { screen.sendFocus(false); }), QByteArray("\x1b[O"));
+
+    screen.reset();
+    QVERIFY(!screen.mouseReporting());
+    QVERIFY(!screen.mouseTrackingMove());
+    QVERIFY(collect(screen, [&] { screen.sendFocus(true); }).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestTerminal)

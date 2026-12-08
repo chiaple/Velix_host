@@ -11,17 +11,16 @@ ConsoleTile::ConsoleTile(const QString &title, ConsolePanel *source, QWidget *pa
     m_console->followConsole(source);
     // 不用给右下角的缩放把手留位置：把手平时藏着，鼠标移上来才浮在角上
     setContent(m_console);
+    setFocusProxy(m_console);
 }
 
 QJsonObject ConsoleTile::saveSettings() const
 {
-    return {{"lineEnding", QString::fromLatin1(m_console->lineEnding())}};
+    return {};
 }
 
-void ConsoleTile::loadSettings(const QJsonObject &settings)
+void ConsoleTile::loadSettings(const QJsonObject &)
 {
-    if (settings.contains("lineEnding"))
-        m_console->setLineEnding(settings.value("lineEnding").toString().toLatin1());
 }
 
 QPoint ConsoleTile::titlePosition(const QSize &titleSize) const

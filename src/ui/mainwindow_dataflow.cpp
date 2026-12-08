@@ -433,32 +433,6 @@ void MainWindow::connectDecoder()
             panel->source()->setTerminal(m_console->terminalMode(), screen->rows(), screen->cols());
     };
     connect(m_console, &ConsolePanel::terminalModeChanged, this, tellSources);
-    // 连着 SSH 时切换终端模式：终端类型开 shell 时就定了(终端模式是 xterm-256color，普通命令行是 dumb)，
-    // 不重新连接的话 clear、颜色、top、vi 都不对。弹窗问一下，点「重新连接」就断开、等断开完再连上
-    connect(m_console, &ConsolePanel::terminalModeChanged, this, [this](bool on) {
-        DataSource *source = activeSource();
-        if (!source || !source->terminalFixedAtConnect())
-            return;
-        QMessageBox box(QMessageBox::Question, tr("逐键模式"),
-                        on ? tr("%1 的终端类型在连接时就定了，要重新连接，清屏、颜色、全屏程序(top、vi)才能用。\n"
-                                "重新连接会结束现在的 shell。").arg(source->description())
-                           : tr("要重新连接，%1 才会换回普通模式的输出(不带颜色控制码)。\n"
-                                "重新连接会结束现在的 shell。").arg(source->description()),
-                        QMessageBox::NoButton, this);
-        QPushButton *reconnect = box.addButton(tr("重新连接"), QMessageBox::AcceptRole);
-        reconnect->setProperty("role", "primary");
-        box.addButton(tr("以后再说"), QMessageBox::RejectRole);
-        box.setDefaultButton(reconnect);
-        box.exec();
-        if (box.clickedButton() != reconnect) {
-            m_console->appendInfo(tr("逐键模式要重新连接才生效"));
-            return;
-        }
-        // SingleShotConnection：只连一次，断开完成(closed)时调一次就自动断掉这条连接。
-        // 断开在 SSH 线程里做，要等它真的断完再连，不能紧接着就连
-        connect(source, &DataSource::closed, this, &MainWindow::toggleConnection, Qt::SingleShotConnection);
-        source->close();
-    });
     connect(m_console->terminalScreen(), &TerminalScreen::sizeChanged, this, tellSources);
     tellSources();
     // 命令行设置里改了「没换行的文字多久先显示」：解析器跟着改
@@ -783,6 +757,8 @@ void MainWindow::connectSending()
         if (DataSource *source = activeSource()) {
             source->write(bytes);
             m_console->countSent(bytes.size());
+        } else {
+            m_console->showTerminalNotice(tr("未连接设备"));
         }
     });
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);

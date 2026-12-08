@@ -139,7 +139,7 @@ const TileKind kTileKinds[] = {
     {"enum", QT_TRANSLATE_NOOP("Workspace", "枚举显示"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "把数值映射为可读的状态名称。")},
     {"params", QT_TRANSLATE_NOOP("Workspace", "参数表"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "以表格查看和编辑多路参数。")},
     {"waterfall", QT_TRANSLATE_NOOP("Workspace", "频谱瀑布图"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看频谱随时间的变化，定位谐波和频率漂移。如需查看某一段的频谱，可使用示波器右键「频域分析」。")},
-    {"console", QT_TRANSLATE_NOOP("Workspace", "终端"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "查看设备收发文本，并像普通终端一样直接输入命令；右键可切换十六进制显示、逐键模式，发送指令和文件。")},
+    {"console", QT_TRANSLATE_NOOP("Workspace", "终端"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "真实终端体验：无独立输入框，直接在屏幕内输入并实时发送按键，支持 ANSI 颜色、Tab 补全、方向键、Ctrl+C 与全屏程序(vim/top)；右键可复制粘贴、清屏、发送指令和文件。")},
     {"serial", QT_TRANSLATE_NOOP("Workspace", "串口助手"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "传统串口调试助手：上方接收区可切换文本 / 十六进制、显示时间戳和收发计数，下方发送区支持十六进制发送、定时发送、指令和文件。")},
     {"frames", QT_TRANSLATE_NOOP("Workspace", "协议帧"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "检查协议帧、原始十六进制、解析值和异常原因。")},
     {"filebrowser", QT_TRANSLATE_NOOP("Workspace", "文件管理器"), QT_TRANSLATE_NOOP("Workspace", "媒体"), QT_TRANSLATE_NOOP("Workspace", "以方格(带缩略图)或列表浏览文件区的文件和文件夹，可搜索、只看收藏；双击视频在视频播放器控件中播放。")},
@@ -564,7 +564,7 @@ void Workspace::addPage(const QString &name)
     HelpText::attach(hint);
     hint->setAlignment(Qt::AlignCenter);
     auto *addConsole = new QPushButton(tr("添加终端"), empty);
-    addConsole->setToolTip(tr("占满这一页的终端。几个终端控件显示的是同一份记录"));
+    addConsole->setToolTip(tr("占满这一页的终端。几个终端控件同步显示同一块终端屏幕"));
     connect(addConsole, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("console")); });
     auto *addWaveform = new QPushButton(tr("添加示波器"), empty);
     addWaveform->setToolTip(tr("占满这一页的示波器"));

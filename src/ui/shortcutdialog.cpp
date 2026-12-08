@@ -49,7 +49,7 @@ ShortcutDialog::ShortcutDialog(QWidget *parent, bool embedded)
     }
 
     auto *note = new QLabel(tr("单击快捷键单元格后按下组合键；单击右侧的 ✕ 可清除。确定或应用后立即生效。\n"
-                               "macOS 上 Ctrl 即 ⌘。默认均包含 Shift：逐键模式下 Ctrl + 字母需发送给设备，以免冲突。"), this);
+                               "macOS 上 Ctrl 即 ⌘。默认均包含 Shift：终端中 Ctrl + 字母需发送给设备，以免冲突。"), this);
     note->setProperty("role", "hint");
     note->setWordWrap(true);
     HelpText::attach(note);

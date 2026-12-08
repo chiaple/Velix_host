@@ -2,12 +2,19 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QClipboard>
+#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QSignalSpy>
 
 #include "ui/consolepanel.h"
+#include "ui/consoletile.h"
 #include "ui/serialassistanttile.h"
+#include "ui/terminalview.h"
 
 class TestSerialAssistant : public QObject
 {
@@ -120,6 +127,82 @@ private slots:
         SerialAssistantTile restored(QStringLiteral("串口助手"), &console);
         restored.loadJson(saved);
         QVERIFY(!action(&restored, QStringLiteral("显示流程日志"))->isChecked());
+    }
+
+    void consoleTileBehavesLikeRealTerminal()
+    {
+        ConsolePanel console;
+        QVERIFY(console.terminalMode());
+        // 兼容旧布局：即使传入 terminal.on = false，终端控件也始终保持纯终端模式
+        console.loadSettings(QJsonObject{{"terminal", QJsonObject{{"on", false}, {"implicitCr", true}}}});
+        QVERIFY(console.terminalMode());
+        QVERIFY(console.terminalScreen()->implicitCr());
+        console.terminalScreen()->setImplicitCr(false);
+
+        ConsoleTile tile(QStringLiteral("终端"), &console);
+        QVERIFY2(tile.findChildren<QLineEdit *>().isEmpty(), "终端控件不应包含独立输入框");
+        QVERIFY2(tile.findChildren<QPlainTextEdit *>().isEmpty(), "终端控件不应包含普通日志文本框");
+        auto *view = tile.findChild<TerminalView *>();
+        QVERIFY(view);
+        QCOMPARE(view->screen(), console.terminalScreen());
+
+        tile.resize(520, 320);
+        tile.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&tile));
+        QVERIFY(view->isVisible());
+
+        // 直接在终端视图上按键：逐键发送原始终端字节
+        QByteArray sent;
+        connect(&console, &ConsolePanel::terminalInput, this, [&sent](const QByteArray &bytes) { sent += bytes; });
+        view->setFocus();
+        QTest::keyClicks(view, QStringLiteral("ls"));
+        QTest::keyClick(view, Qt::Key_Return);
+        QTest::keyClick(view, Qt::Key_Tab);
+        QTest::keyClick(view, Qt::Key_Up);
+        QCOMPARE(sent, QByteArray("ls\r\t\x1b[A"));
+
+        // 历史回卷期间收到新输出，视口保持锚定不跳回底部
+        auto *sb = view->findChild<QScrollBar *>();
+        QVERIFY(sb);
+        for (int i = 0; i < 80; ++i)
+            console.feedTerminal(QStringLiteral("line%1\r\n").arg(i, 2, 10, QLatin1Char('0')).toUtf8());
+        QApplication::processEvents();
+        QVERIFY(sb->isVisible());
+        QVERIFY(sb->maximum() > 0);
+        QTest::keyClick(view, Qt::Key_PageUp, Qt::ShiftModifier);
+        const int oldMax = sb->maximum();
+        const int scrolledFromBottom = oldMax - sb->value();
+        QVERIFY(scrolledFromBottom > 0);
+        console.feedTerminal("more1\r\nmore2\r\nmore3\r\n");
+        QCOMPARE(sb->maximum(), oldMax + 3);
+        QCOMPARE(sb->maximum() - sb->value(), scrolledFromBottom + 3);
+        view->scrollToBottom();
+        QCOMPARE(sb->value(), sb->maximum());
+
+        // 清屏清空屏幕和回卷历史；随后验证双击选词、全选复制与剪贴板粘贴
+        console.clearLog();
+        QCOMPARE(console.terminalScreen()->historySize(), 0);
+        QVERIFY(!sb->isVisible());
+
+        console.feedTerminal("hello_world next\r\n");
+        QVERIFY(console.terminalScreen()->lineText(0).startsWith(QStringLiteral("hello_world next")));
+        const QFontMetrics fm(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        const int cellW = qMax(1, fm.horizontalAdvance(QLatin1Char('M')));
+        const int cellH = qMax(1, fm.height());
+        const QPoint wordCenter(6 + 3 * cellW + cellW / 2, 4 + cellH / 2);
+        QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, wordCenter);
+        QVERIFY(view->hasSelection());
+        view->copySelection();
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("hello_world"));
+
+        view->selectAll();
+        view->copySelection();
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("hello_world next"));
+
+        sent.clear();
+        QGuiApplication::clipboard()->setText(QStringLiteral("pwd\n"));
+        view->pasteClipboard();
+        QCOMPARE(sent, QByteArray("pwd\r"));
     }
 };
 

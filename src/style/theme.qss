@@ -531,23 +531,14 @@ QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QPlainTextEdit:focus {
     border-color: @accent;
 }
 
-/* 终端：收发记录和提示行在同一个框里，像一块终端屏幕 */
+/* 终端：整块真实终端屏幕，获得焦点时边框高亮 */
 QFrame#consoleBox {
     background: @inputBg;
     border: 1px solid @border;
     border-radius: 5px;
 }
-QPlainTextEdit#consoleLog, QLineEdit#consolePrompt {
-    background: transparent;
-    border: none;
-    border-radius: 0;
-}
-QLineEdit#consolePrompt {
-    padding: 6px 8px 6px 4px;
-}
-QLabel#consolePromptMark {
-    color: @accent;
-    font-weight: 600;
+QFrame#consoleBox[focused="true"] {
+    border-color: @accent;
 }
 
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {
