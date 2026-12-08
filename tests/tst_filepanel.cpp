@@ -411,6 +411,7 @@ void TestFilePanel::realDragFileIntoFolder()
 void TestFilePanel::gridViewShowsTiles()
 {
     QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));  // Windows 上没设组织名时 QSettings() 读写都失败
     QSettings().remove("files/view");
     QTemporaryDir dir;
     FileStore store;
