@@ -24,6 +24,7 @@ class RemoteFolderSync : public QObject
     Q_OBJECT
 
 public:
+    static constexpr int kListTimeoutMs = 20000;  // 列一个文件夹多久没回音算连不上(在线位置关了、网断了)
     static constexpr int kMaxFiles = 5000;  // 太多了停下(finished 里说明)，免得误选整个硬盘卡很久
     static constexpr int kMaxDepth = 8;
 
@@ -32,6 +33,7 @@ public:
     void start();
     void cancel();
     void setRecursive(bool on) { m_recursive = on; }
+    void setListTimeout(int ms);  // 测试里改短
 
     // 隐藏文件(名字以 . 开头：.DS_Store、._xxx 这类)不添加
     static bool isHidden(const QString &name);
@@ -81,4 +83,5 @@ private:
     bool m_recursive = true;
     int m_removed = 0;
     int m_kept = 0;
+    class QTimer *m_timeout = nullptr;
 };

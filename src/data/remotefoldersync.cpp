@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QTimer>
 
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
@@ -16,6 +17,22 @@ RemoteFolderSync::RemoteFolderSync(RemoteFs *fs, const QString &rootPath, QObjec
     if (m_root.size() > 1 && m_root.endsWith(QLatin1Char('/')))
         m_root.chop(1);
     connect(m_fs, &RemoteFs::listed, this, &RemoteFolderSync::onListed);
+    // 列一个文件夹太久没回音：当作连不上，报错结束(不然标题上一直「正在读取…」)
+    m_timeout = new QTimer(this);
+    m_timeout->setSingleShot(true);
+    m_timeout->setInterval(kListTimeoutMs);
+    connect(m_timeout, &QTimer::timeout, this, [this] {
+        if (!m_running)
+            return;
+        const QString path = m_current;
+        m_running = false;
+        m_pending.clear();
+        m_current.clear();
+        m_fs->cancel();
+        emit finished(m_files, tr("%1：连接超时，在线位置 %2 秒内没有响应(可能已关闭或网络已断开)")
+                                   .arg(path).arg(kListTimeoutMs / 1000),
+                      false);
+    });
 }
 
 void RemoteFolderSync::start()
@@ -27,8 +44,14 @@ void RemoteFolderSync::start()
     listNext();
 }
 
+void RemoteFolderSync::setListTimeout(int ms)
+{
+    m_timeout->setInterval(ms);
+}
+
 void RemoteFolderSync::cancel()
 {
+    m_timeout->stop();
     m_running = false;
     m_pending.clear();
     m_current.clear();
@@ -49,6 +72,7 @@ void RemoteFolderSync::listNext()
         return;
     }
     m_current = m_pending.takeFirst();
+    m_timeout->start();
     m_fs->list(m_current);
 }
 
@@ -63,6 +87,7 @@ void RemoteFolderSync::onListed(const QString &path, const QList<RemoteItem> &it
 {
     if (!m_running || path != m_current)
         return;  // 别人(同一个连接上浏览)列的，不是这次要的
+    m_timeout->stop();
     m_current.clear();
     if (!error.isEmpty()) {
         m_running = false;

@@ -169,9 +169,10 @@ private:
     bool m_dragging = false;                       // 正在 QDrag::exec 里(拖着文件区里的一行)
     QList<std::function<void()>> m_afterDrag;      // 拖完要做的(挪文件、挪文件夹)  // 正在整个保存到本机的在线文件夹  // 正在保存到本机的文件 → 已下载、总大小
     QHash<QString, qint64> m_lastRefresh;  // 在线文件夹 → 上次读完的时间(毫秒)，展开、切过来时 30 秒内不重读
-    QHash<QString, QString> m_syncNotes;  // 文件夹 → 标题后面写的进度 / 结果
+    QHash<QString, QString> m_syncNotes;   // 文件夹 → 标题后面写的进度 / 结果
+    QHash<QString, QString> m_syncErrors;  // 读取失败的在线文件夹 → 原因(标题悬停显示)
     QHash<QString, QPointer<QPushButton>> m_folderHeaders;  // 进度变了只改标题文字，不重建整个列表
-    void setSyncNote(const QString &folder, const QString &note);
+    void setSyncNote(const QString &folder, const QString &note, const QString &error = QString());
     // CRC 缓存(见 fileInfoText)：路径 → 算的时候的大小、修改时间、结果
     struct CrcCache
     {

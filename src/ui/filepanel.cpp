@@ -61,6 +61,7 @@
 namespace {
 
 // 拖动文件区里的文件时，拖的数据里放文件编号，用这个类型(只有本程序认)
+constexpr int kDownloadStallMs = 30000;  // 保存到本机时多久没收到数据算断了
 constexpr char kFileMime[] = "application/x-velix-file-id";
 // 拖动文件夹：放文件夹路径
 constexpr char kFolderMime[] = "application/x-velix-folder";
@@ -649,6 +650,10 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
                                         : title + QLatin1Char('\n') + tr("单击%1。\n按住拖动到其他文件夹标题上：拖到上沿 / 下沿排在其前 / 后，"
                                              "拖到中间则放入其中")
                                               .arg(collapsed ? tr("展开") : tr("折叠")));
+    if (const QString error = m_syncErrors.value(folder); !error.isEmpty()) {
+        header->setProperty("syncError", true);
+        header->setToolTip(tr("在线文件夹读取失败：%1\n可在 ⋯ 菜单中单击「刷新」重试").arg(error));
+    }
     if (!folder.isEmpty()) {  // 文件夹能拖：按住标题拖
         header->setProperty("folderPath", folder);
         header->installEventFilter(this);
@@ -1621,15 +1626,23 @@ void FilePanel::openRemote(const QString &folder)
     dialog.exec();
 }
 
-void FilePanel::setSyncNote(const QString &folder, const QString &note)
+void FilePanel::setSyncNote(const QString &folder, const QString &note, const QString &error)
 {
     if (note.isEmpty())
         m_syncNotes.remove(folder);
     else
         m_syncNotes.insert(folder, note);
+    if (error.isEmpty())
+        m_syncErrors.remove(folder);
+    else
+        m_syncErrors.insert(folder, error);
     if (auto *header = static_cast<FolderHeaderButton *>(m_folderHeaders.value(folder).data())) {
         const QString base = header->property("baseText").toString();
         header->setFullText(note.isEmpty() ? base : base + QStringLiteral("  · ") + note);
+        header->setProperty("syncError", !error.isEmpty());
+        if (!error.isEmpty())
+            header->setToolTip(tr("在线文件夹读取失败：%1\n可在 ⋯ 菜单中单击「刷新」重试").arg(error));
+        Theme::repolish(header);
     }
 }
 
@@ -1683,7 +1696,8 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
         }
         const int removed = sync->removed();
         if (!error.isEmpty()) {
-            setSyncNote(folder, tr("读取失败"));
+            // 一直留着(不像别的提示几秒后消失)，直到下次读成功；悬停看原因
+            setSyncNote(folder, tr("无法连接"), error);
             if (manual)
                 QMessageBox::warning(this, tr("读取失败"), tr("在线文件夹「%1」读取失败：\n%2").arg(FileStore::folderName(folder), error));
         } else if (truncated) {
@@ -1696,10 +1710,12 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
         } else {
             setSyncNote(folder, manual ? tr("已是最新") : QString());
         }
-        QTimer::singleShot(error.isEmpty() ? 4000 : 10000, this, [this, folder] {
-            if (!m_syncingFolders.contains(folder))
-                setSyncNote(folder, QString());
-        });
+        if (error.isEmpty()) {
+            QTimer::singleShot(4000, this, [this, folder] {
+                if (!m_syncingFolders.contains(folder) && !m_syncErrors.contains(folder))
+                    setSyncNote(folder, QString());
+            });
+        }
     });
     sync->start();
     return sync;
@@ -1763,7 +1779,20 @@ void FilePanel::updateFromRemote(const QString &id, std::function<void(const QSt
         progress.total = total;
         m_store->setProgress(id, progress);
     });
+    // 看门狗：30 秒没收到数据(在线位置关了、网断了)就不等了，报错结束。
+    // SMB 这类在后台线程里读的，连接断了可能一直卡住不回来，所以不靠它自己报错
+    auto *watchdog = new QTimer(fs);
+    watchdog->setSingleShot(true);
+    watchdog->setInterval(kDownloadStallMs);
+    connect(fs, &RemoteFs::downloadProgress, watchdog, qOverload<>(&QTimer::start));
+    connect(watchdog, &QTimer::timeout, fs, [fs] {
+        fs->cancel();
+        emit fs->downloaded(QString(), QString(),
+                            tr("连接中断：%1 秒内没有收到数据，在线位置可能已关闭或网络已断开").arg(kDownloadStallMs / 1000));
+    });
+    watchdog->start();
     connect(fs, &RemoteFs::downloaded, this, [this, fs, id, done](const QString &, const QString &localFile, const QString &error) {
+        disconnect(fs, &RemoteFs::downloaded, this, nullptr);  // 看门狗报过了，后台线程迟到的结果不再处理
         fs->deleteLater();
         m_updating.remove(id);
         m_speed.remove(id);

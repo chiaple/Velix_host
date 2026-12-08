@@ -61,6 +61,8 @@ CloudFs::CloudFs(const OAuthProvider &provider, const QString &clientId, const Q
     , m_siteUrl(siteUrl)
     , m_net(new QNetworkAccessManager(this))
 {
+    // 30 秒没有收发任何数据就算断了(在线位置关了、网断了)，不然请求一直挂着
+    m_net->setTransferTimeout(30000);
     qRegisterMetaType<RemoteItem>();
     qRegisterMetaType<QList<RemoteItem>>();
     m_ids.insert(QStringLiteral("/"), provider.kind == QLatin1String("box") ? QStringLiteral("0") : QStringLiteral("root"));

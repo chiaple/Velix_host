@@ -133,6 +133,7 @@ private slots:
     void folderRemoteFollowsFolder();
     void onlineFilesStayInOnlineFolders();
     void progressText();
+    void listTimesOut();
     // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
     // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
     void realServer();
@@ -729,6 +730,23 @@ void TestRemoteFs::progressText()
     QVERIFY(!store.hasProgress(QStringLiteral("a")));
     QCOMPARE(spy.count(), 4);
     QVERIFY(!QJsonDocument(store.toJson()).toJson().contains("received"));  // 不存进布局
+}
+
+// 在线位置关了(列文件夹一直没回音)：超时报错结束，文件区什么都不删(读失败时不知道哪些真没了)
+void TestRemoteFs::listTimesOut()
+{
+    class Silent : public FakeTree
+    {
+    public:
+        void list(const QString &path) override { listedPaths.append(path); }
+    } silent;
+    RemoteFolderSync sync(&silent, QStringLiteral("/Data"));
+    sync.setRecursive(false);
+    sync.setListTimeout(200);
+    QSignalSpy finished(&sync, &RemoteFolderSync::finished);
+    sync.start();
+    QVERIFY(finished.wait(3000));
+    QVERIFY(finished.first().at(1).toString().contains(QStringLiteral("连接超时")));
 }
 
 void TestRemoteFs::folderRemoteFollowsFolder()

@@ -266,6 +266,8 @@ WebDavFs::WebDavFs(const QString &baseUrl, const QString &user, const QString &p
     : RemoteFs(parent)
     , m_net(new QNetworkAccessManager(this))
 {
+    // 30 秒没有收发任何数据就算断了(在线位置关了、网断了)，不然请求一直挂着
+    m_net->setTransferTimeout(30000);
     QString base = baseUrl.trimmed();
     while (base.endsWith(QLatin1Char('/')))
         base.chop(1);
