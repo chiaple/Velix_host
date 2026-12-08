@@ -18,6 +18,8 @@ public:
     void setMissing(bool on);    // 本机文件找不到了：卡片淡一点(没保存的在线文件不算)
     void setSelected(bool on);   // 多选时选中
     void setWarning(bool on);    // 云端已删除、本机改过：名字标红
+    // 正在保存到本机：缩略图底部画进度条，下面写「4% · 15 MB / 352 MB · 2.3 MB/s」。fraction < 0 是不知道总大小
+    void setProgress(double fraction, const QString &text);
     // 右上角的按钮(保存到本机的云 / 绿色勾 / 上传回云端)：卡片管位置
     void setCornerButton(QToolButton *button);
 
@@ -39,6 +41,9 @@ private:
     bool m_selected = false;
     bool m_warning = false;
     bool m_hover = false;
+    bool m_saving = false;
+    double m_fraction = -1;
+    QString m_progressText;
     QPointer<QToolButton> m_corner;
 };
 

@@ -151,12 +151,28 @@ public:
     // 标签已经打在前面某个文件上的，后面的文件去掉这个标签(同一个标签只能有一个文件，不然流程不知道传哪个)
     static QJsonArray mergeJson(const QList<QJsonArray> &arrays);
 
+    // 正在下载(保存到本机)的进度：只在内存里，不存进布局。文件区写，文件区和文件管理器控件都显示
+    struct Progress
+    {
+        qint64 received = 0;
+        qint64 total = -1;   // 不知道总大小是 -1
+        double speed = 0;    // 字节 / 秒(平滑过的)，0 是还没算出来
+    };
+    void setProgress(const QString &fileId, const Progress &progress);
+    void clearProgress(const QString &fileId);
+    bool hasProgress(const QString &fileId) const { return m_progress.contains(fileId); }
+    Progress progress(const QString &fileId) const { return m_progress.value(fileId); }
+    // 显示用的文字：「4% · 15.0 MB / 352.8 MB · 2.3 MB/s」；还没收到数据是「正在连接…」
+    QString progressText(const QString &fileId) const;
+
 signals:
     void changed();
     void favoriteChanged(const QString &fileId, bool favorite);
+    void progressChanged(const QString &fileId);
 
 private:
     QList<FileEntry> m_files;
+    QHash<QString, Progress> m_progress;
     // 所有文件夹(空的也留着，直到删除文件夹)，同一层里的先后就是显示的顺序。
     // 文件放进一个新名字的文件夹时也记进来(连同上面几层)，不然把最后一个文件拖走，文件夹就跟着没了
     QStringList m_folders;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QPoint>
 #include <QPointer>
@@ -147,7 +148,13 @@ private:
     bool m_dirty = false;  // 不在这个标签时文件区变了：切过来时重建
     QSet<QString> m_showAll;  // 点过「显示其余…」的文件夹(这次运行里一直全部显示)
     QSet<QString> m_syncingFolders;  // 正在读取的在线文件夹
-    QHash<QString, QPair<qint64, qint64>> m_saveProgress;
+    struct SpeedSample
+    {
+        QElapsedTimer timer;
+        qint64 bytes = 0;       // 上次更新时下了多少
+        qint64 lastUpdate = 0;  // 上次更新的时间(毫秒，从开始下载算)
+    };
+    QHash<QString, SpeedSample> m_speed;  // 正在保存到本机的文件：算速度用
     struct FolderSaveJob
     {
         QStringList queue;  // 还没下的文件编号

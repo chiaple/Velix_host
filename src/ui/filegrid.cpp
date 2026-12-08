@@ -41,6 +41,13 @@ void FileTile::setMissing(bool on)
 }
 void FileTile::setSelected(bool on) { m_selected = on; update(); }
 void FileTile::setWarning(bool on) { m_warning = on; update(); }
+void FileTile::setProgress(double fraction, const QString &text)
+{
+    m_saving = true;
+    m_fraction = fraction;
+    m_progressText = text;
+    update();
+}
 
 void FileTile::setCornerButton(QToolButton *button)
 {
@@ -128,6 +135,27 @@ void FileTile::paintEvent(QPaintEvent *)
     if (m_favorite)
         badge(QStringLiteral("star-filled"), QStringLiteral("warning"), QPointF(thumb.left() + 13, thumb.top() + 13), 10);
 
+    if (m_saving) {  // 保存到本机的进度：缩略图底部一条进度条，上面一行小字
+        const QRectF bar(thumb.left() + 6, thumb.bottom() - 9, thumb.width() - 12, 4);
+        const QRectF label(thumb.left(), thumb.bottom() - 30, thumb.width(), 18);
+        QColor shade = Theme::color(QStringLiteral("tileBg"));
+        shade.setAlphaF(0.82);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(shade);
+        painter.drawRoundedRect(QRectF(thumb.left(), thumb.bottom() - 34, thumb.width(), 34), 5, 5);
+        painter.setBrush(Theme::color(QStringLiteral("inputBg")));
+        painter.drawRoundedRect(bar, 2, 2);
+        if (m_fraction >= 0) {
+            painter.setBrush(Theme::color(QStringLiteral("accent")));
+            painter.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * qBound(0.0, m_fraction, 1.0), bar.height()), 2, 2);
+        }
+        QFont small = font();
+        small.setPointSizeF(font().pointSizeF() * 0.8);
+        painter.setFont(small);
+        painter.setPen(Theme::color(QStringLiteral("text")));
+        painter.drawText(label, Qt::AlignHCenter | Qt::AlignVCenter,
+                         QFontMetrics(small).elidedText(m_progressText, Qt::ElideRight, int(label.width()) - 8));
+    }
     if (m_corner) {  // 右上角按钮的圆形底座：缩略图颜色杂时也看得清
         painter.setOpacity(1);
         painter.setPen(Qt::NoPen);

@@ -292,6 +292,22 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     layout->addStretch(0);  // 列表、提示都藏着(还没有文件且关了说明文字)时顶住，搜索那排不掉到中间
 
     // 文件区变了：看得见就马上重建；不在这个标签(比如后台读在线文件夹)就记下，切过来时再重建一次
+    // 正在保存到本机的进度：只改那一行的信息文字，不重建
+    connect(m_store, &FileStore::progressChanged, this, [this](const QString &id) {
+        if (!m_store->hasProgress(id))
+            return;
+        for (QWidget *widget : m_scroll->widget()->findChildren<QWidget *>()) {
+            if (widget->property("fileId").toString() != id || !widget->property("dropFolder").isValid())
+                continue;
+            if (auto *info = dynamic_cast<ElidedLabel *>(widget->findChild<QLabel *>(QStringLiteral("fileInfo"))))
+                info->setFullText(savingText(id));
+            if (auto *tile = qobject_cast<FileTile *>(widget))
+                tile->setProgress(m_store->progress(id).total > 0
+                                      ? double(m_store->progress(id).received) / double(m_store->progress(id).total)
+                                      : -1,
+                                  savingText(id));
+        }
+    });
     connect(m_store, &FileStore::changed, this, [this] {
         if (isVisible())
             rebuild();
@@ -781,6 +797,10 @@ FileTile *FilePanel::createTile(int index)
     tile->setFavorite(entry.favorite);
     tile->setSelected(m_selecting && m_selected.contains(id));
     tile->setWarning(entry.remoteGone && !missing);
+    if (m_updating.contains(id) && m_store->hasProgress(id)) {
+        const FileStore::Progress progress = m_store->progress(id);
+        tile->setProgress(progress.total > 0 ? double(progress.received) / double(progress.total) : -1, savingText(id));
+    }
     const QString status = entry.remoteGone && !missing ? tr("云端已删除，本机副本有修改")
                            : missing && online          ? tr("在线文件，尚未下载到本机")
                                                         : info;
@@ -1714,28 +1734,40 @@ void FilePanel::updateFromRemote(const QString &id, std::function<void(const QSt
     connect(fs, &RemoteFs::credentialsChanged, this,
             [this, id = connection->id](const QString &secret) { m_remote->updatePassword(id, secret); });
     m_updating.insert(id);
-    m_saveProgress.remove(id);
+    m_store->setProgress(id, {});
+    m_speed.remove(id);
     rebuild();
-    // 下载进度写在那一行的信息上：百分比变了才改(进度信号很密)
+    // 进度信号很密：最多每 250 ms 更新一次显示，顺带算速度(按这段时间下了多少，平滑一下，不会一跳一跳)
     connect(fs, &RemoteFs::downloadProgress, this, [this, id](const QString &, qint64 received, qint64 total) {
-        const auto previous = m_saveProgress.value(id, {-1, -1});
-        m_saveProgress.insert(id, {received, total});
-        // 知道总大小：百分比变了才改；不知道：每多下 1 MB 改一次
-        const bool changed = total > 0 ? previous.second <= 0 || received * 100 / total != previous.first * 100 / previous.second
-                                       : received >> 20 != previous.first >> 20;
-        if (!changed)
-            return;
-        for (QFrame *row : m_scroll->widget()->findChildren<QFrame *>()) {
-            if (row->property("fileId").toString() != id)
-                continue;
-            if (auto *info = dynamic_cast<ElidedLabel *>(row->findChild<QLabel *>(QStringLiteral("fileInfo"))))
-                info->setFullText(savingText(id));
+        SpeedSample &sample = m_speed[id];
+        if (!sample.timer.isValid()) {
+            sample.timer.start();
+            sample.bytes = received;
+            sample.lastUpdate = 0;
         }
+        const qint64 now = sample.timer.elapsed();
+        const bool finished = total > 0 && received >= total;
+        if (now - sample.lastUpdate < 250 && !finished)
+            return;
+        FileStore::Progress progress = m_store->progress(id);
+        const qint64 span = now - sample.lastUpdate;
+        if (span > 0 && sample.lastUpdate > 0) {
+            const double instant = double(received - sample.bytes) * 1000.0 / double(span);
+            progress.speed = progress.speed > 0 ? progress.speed * 0.7 + instant * 0.3 : instant;
+        } else if (now > 0) {
+            progress.speed = double(received - sample.bytes) * 1000.0 / double(now);
+        }
+        sample.lastUpdate = now;
+        sample.bytes = received;
+        progress.received = received;
+        progress.total = total;
+        m_store->setProgress(id, progress);
     });
     connect(fs, &RemoteFs::downloaded, this, [this, fs, id, done](const QString &, const QString &localFile, const QString &error) {
         fs->deleteLater();
         m_updating.remove(id);
-        m_saveProgress.remove(id);
+        m_speed.remove(id);
+        m_store->clearProgress(id);
         const int at = m_store->indexOf(id);
         if (error.isEmpty() && at >= 0) {
             FileEntry entry = m_store->at(at);
@@ -1890,15 +1922,7 @@ void FilePanel::releaseFolderLocally(const QString &folder)
 // 「正在保存到本机… 45%(12.3 MB / 27.1 MB)」：还没收到进度、不知道总大小时少写一点
 QString FilePanel::savingText(const QString &id) const
 {
-    const auto progress = m_saveProgress.value(id, {-1, -1});
-    const QLocale locale;
-    if (progress.second > 0)
-        return tr("正在保存到本机… %1%(%2 / %3)")
-            .arg(int(progress.first * 100 / progress.second))
-            .arg(locale.formattedDataSize(progress.first), locale.formattedDataSize(progress.second));
-    if (progress.first > 0)
-        return tr("正在保存到本机… 已下载 %1").arg(locale.formattedDataSize(progress.first));
-    return tr("正在保存到本机…");
+    return m_store->progressText(id);
 }
 
 // 释放本机副本：删掉下载到缓存里的文件，文件区里还是在线文件。只删缓存目录里的(路径是用户自己的文件不删)

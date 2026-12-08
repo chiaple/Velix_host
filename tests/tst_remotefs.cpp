@@ -7,6 +7,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QJsonDocument>
 #include <QStandardPaths>
 #include <QTimeZone>
 #include <QTimer>
@@ -131,6 +132,7 @@ private slots:
     void remoteFolderLiveRefresh();
     void folderRemoteFollowsFolder();
     void onlineFilesStayInOnlineFolders();
+    void progressText();
     // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
     // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
     void realServer();
@@ -595,7 +597,8 @@ void TestRemoteFs::remoteFolderLiveRefresh()
             const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(saved.remote));
             QDir().mkpath(QFileInfo(cache).absolutePath());
             QFile file(cache);
-            file.open(QIODevice::WriteOnly);
+            if (!file.open(QIODevice::WriteOnly))
+                return QString();
             file.write("x");
             file.close();
             saved.path = cache;
@@ -705,6 +708,27 @@ void TestRemoteFs::onlineFilesStayInOnlineFolders()
     QCOMPARE(store.at(0).folder, sub);
     QVERIFY(store.isOnlineFolder(sub));
     QVERIFY(!store.isOnlineFolder(local));
+}
+
+// 保存到本机的进度文字：百分比 · 已下 / 总大小 · 速度；还没收到数据是「正在连接…」；进度只在内存里
+void TestRemoteFs::progressText()
+{
+    FileStore store;
+    QSignalSpy spy(&store, &FileStore::progressChanged);
+    store.setProgress(QStringLiteral("a"), {});
+    QCOMPARE(store.progressText(QStringLiteral("a")), QStringLiteral("正在连接…"));
+    store.setProgress(QStringLiteral("a"), {15 * 1024 * 1024, 352 * 1024 * 1024, 2.5 * 1024 * 1024});
+    const QString text = store.progressText(QStringLiteral("a"));
+    QVERIFY2(text.startsWith(QStringLiteral("4% · ")), qPrintable(text));
+    QVERIFY2(text.endsWith(QStringLiteral("/s")), qPrintable(text));
+    QVERIFY(!text.contains(QStringLiteral("正在保存")));
+    store.setProgress(QStringLiteral("b"), {3 * 1024 * 1024, -1, 0});  // 不知道总大小、速度还没算出来
+    QVERIFY(!store.progressText(QStringLiteral("b")).contains(QLatin1Char('%')));
+    QVERIFY(!store.progressText(QStringLiteral("b")).contains(QStringLiteral("/s")));
+    store.clearProgress(QStringLiteral("a"));
+    QVERIFY(!store.hasProgress(QStringLiteral("a")));
+    QCOMPARE(spy.count(), 4);
+    QVERIFY(!QJsonDocument(store.toJson()).toJson().contains("received"));  // 不存进布局
 }
 
 void TestRemoteFs::folderRemoteFollowsFolder()

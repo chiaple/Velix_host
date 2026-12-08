@@ -69,6 +69,21 @@ public:
         painter->restore();
     }
 
+    // 细进度条：底是输入框色，进度是强调色；fraction < 0(不知道总大小)只画底
+    static void drawProgressBar(QPainter *painter, const QRectF &bar, double fraction)
+    {
+        painter->save();
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(Theme::color(QStringLiteral("inputBg")));
+        painter->drawRoundedRect(bar, bar.height() / 2, bar.height() / 2);
+        if (fraction >= 0) {
+            painter->setBrush(Theme::color(QStringLiteral("accent")));
+            painter->drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * qBound(0.0, fraction, 1.0), bar.height()),
+                                     bar.height() / 2, bar.height() / 2);
+        }
+        painter->restore();
+    }
+
     static void drawIcon(QPainter *painter, const QString &name, const QString &color, int size, const QPointF &center)
     {
         const QPixmap pixmap = Theme::icon(name, color, size).pixmap(QSize(size, size), painter->device()->devicePixelRatioF());
@@ -150,6 +165,21 @@ public:
             if (favorite)
                 drawBadge(painter, QStringLiteral("star-filled"), QStringLiteral("warning"),
                           QPointF(thumbRect.right() - 14, thumbRect.top() + 14), 11);
+            if (const QVariant progress = index.data(FileBrowserTile::kProgressRole); progress.isValid()) {
+                // 保存到本机的进度：缩略图底部一条进度条，上面一行小字(百分比、大小、速度)
+                QColor shade = Theme::color(QStringLiteral("tileBg"));
+                shade.setAlphaF(0.82);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(shade);
+                painter->drawRoundedRect(QRectF(thumbRect.left(), thumbRect.bottom() - 34, thumbRect.width(), 34), 5, 5);
+                drawProgressBar(painter, QRectF(thumbRect.left() + 6, thumbRect.bottom() - 9, thumbRect.width() - 12, 4),
+                                progress.toDouble());
+                painter->setFont(metaFont);
+                painter->setPen(Theme::color(QStringLiteral("text")));
+                const QRectF label(thumbRect.left() + 4, thumbRect.bottom() - 30, thumbRect.width() - 8, 18);
+                painter->drawText(label, Qt::AlignHCenter | Qt::AlignVCenter,
+                                  QFontMetrics(metaFont).elidedText(meta, Qt::ElideRight, int(label.width())));
+            }
             const QRectF textRect(card.left() + 8, thumbRect.bottom() + 4, card.width() - 16,
                                   card.bottom() - thumbRect.bottom() - 6);
             painter->setFont(nameFont);
@@ -167,6 +197,8 @@ public:
             if (kind == ThumbnailCache::Kind::Video && !image.isNull())
                 drawBadge(painter, QStringLiteral("video-play"), QStringLiteral("text"), thumbRect.center(), 7);
             QRectF text(thumbRect.right() + 10, card.top(), card.right() - thumbRect.right() - 20, card.height());
+            if (const QVariant progress = index.data(FileBrowserTile::kProgressRole); progress.isValid())
+                drawProgressBar(painter, QRectF(text.left(), card.bottom() - 5, text.width(), 3), progress.toDouble());
             // 在线文件：最右边是保存到本机的按钮(跟侧边栏文件区一样)
             if (const int save = index.data(FileBrowserTile::kSaveRole).toInt(); save != FileBrowserTile::NotOnline) {
                 const QRect button = saveIconRect(option.rect);
@@ -284,6 +316,21 @@ FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget
     connect(ThumbnailCache::instance(), &ThumbnailCache::ready, m_items->viewport(), [this] { m_items->viewport()->update(); });
     if (m_files) {
         connect(m_files, &FileStore::changed, this, &FileBrowserTile::refresh);
+        // 保存到本机的进度：只改那一项(不重新列)；保存完 / 失败了重新列，换回大小和图标
+        connect(m_files, &FileStore::progressChanged, this, [this](const QString &id) {
+            if (!m_files->hasProgress(id)) {
+                refresh();
+                return;
+            }
+            for (int i = 0; i < m_items->count(); ++i) {
+                QListWidgetItem *item = m_items->item(i);
+                if (item->data(kIdRole).toString() != id)
+                    continue;
+                const FileStore::Progress progress = m_files->progress(id);
+                item->setData(kProgressRole, progress.total > 0 ? double(progress.received) / double(progress.total) : -1.0);
+                item->setData(kMetaRole, m_files->progressText(id));
+            }
+        });
         // 收藏只改那一项的星标；只看收藏时才要重新列
         connect(m_files, &FileStore::favoriteChanged, this, [this](const QString &id, bool favorite) {
             if (m_favoritesOnly) {
@@ -448,6 +495,11 @@ void FileBrowserTile::refresh()
         item->setData(kPathRole, entry.path);
         item->setData(kRemoteRole, entry.remote);
         item->setData(kMissingRole, !local && entry.remote.isEmpty());
+        if (m_files->hasProgress(entry.id)) {
+            const FileStore::Progress progress = m_files->progress(entry.id);
+            item->setData(kProgressRole, progress.total > 0 ? double(progress.received) / double(progress.total) : -1.0);
+            item->setData(kMetaRole, m_files->progressText(entry.id));
+        }
         item->setData(kSaveRole, entry.remote.isEmpty() ? NotOnline
                                  : entry.remoteGone && local ? RemoteGone
                                  : local                     ? Saved

@@ -48,6 +48,8 @@ public:
     // 在线文件的状态：0 不是在线文件，1 没保存到本机(云)，2 已保存(绿色勾)，3 云端已删除、本机改过(上传)
     static constexpr int kSaveRole = Qt::UserRole + 7;
     enum Save { NotOnline = 0, Unsaved = 1, Saved = 2, RemoteGone = 3 };
+    // 正在保存到本机：进度(0~1，不知道总大小是 -1)；没在保存时没有这一项
+    static constexpr int kProgressRole = Qt::UserRole + 8;
 
 signals:
     // 双击视频(或右键「播放」)：工作台交给视频播放器控件

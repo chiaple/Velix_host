@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QUuid>
 
@@ -371,6 +372,37 @@ bool FileStore::moveFolder(const QString &path, const QString &newParent, const 
     rebaseFolderRemote(path, target);
     emit changed();
     return true;
+}
+
+void FileStore::setProgress(const QString &fileId, const Progress &progress)
+{
+    m_progress.insert(fileId, progress);
+    emit progressChanged(fileId);
+}
+
+void FileStore::clearProgress(const QString &fileId)
+{
+    if (m_progress.remove(fileId))
+        emit progressChanged(fileId);
+}
+
+QString FileStore::progressText(const QString &fileId) const
+{
+    const auto it = m_progress.constFind(fileId);
+    if (it == m_progress.cend() || it->received <= 0)
+        return tr("正在连接…");
+    const QLocale locale;
+    QStringList parts;
+    if (it->total > 0) {
+        parts << QStringLiteral("%1%").arg(int(it->received * 100 / it->total))
+              << QStringLiteral("%1 / %2").arg(locale.formattedDataSize(it->received, 1),
+                                               locale.formattedDataSize(it->total, 1));
+    } else {
+        parts << locale.formattedDataSize(it->received, 1);
+    }
+    if (it->speed > 0)
+        parts << QStringLiteral("%1/s").arg(locale.formattedDataSize(qint64(it->speed), 1));
+    return parts.join(QStringLiteral(" · "));
 }
 
 bool FileStore::isOnlineFolder(const QString &folder) const
