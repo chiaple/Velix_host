@@ -99,7 +99,8 @@ private:
     void drop(const QMimeData *mime, const QString &folder);
     void setDropHighlight(QWidget *widget, bool on);
     void remove(const QString &id);
-    void updateFromRemote(const QString &id);  // 从在线位置重新下载，覆盖本机缓存
+    void updateFromRemote(const QString &id);  // 保存到本机：从在线位置下载到本机缓存(已有就覆盖)
+    void releaseLocalCopy(const QString &id);  // 释放本机副本：删掉缓存里的文件，还是在线文件
     // 换了电脑路径对不上：选一个文件夹，按文件名把找不到的文件一次对上(见 FileStore::findMissingIn)
     void findInFolder();
     // 多选：点「选择」进入，每行前面出一个勾，点一行就选上 / 取消；⌘ / Ctrl + 点一行也直接进来。

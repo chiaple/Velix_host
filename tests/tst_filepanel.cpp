@@ -1,4 +1,6 @@
 #include <QTest>
+#include <QStandardPaths>
+#include <QToolButton>
 #include <QSignalSpy>
 #include <QDir>
 #include <QFile>
@@ -8,6 +10,7 @@
 #include <QScrollBar>
 
 #include "data/filestore.h"
+#include "data/remoteconnections.h"
 #include "ui/filepanel.h"
 
 class TestFilePanel : public QObject
@@ -17,6 +20,7 @@ private slots:
     void longFolderNameFitsSidebar();
     void importsLocalFolder();
     void doubleClickActivatesFile();
+    void releasesLocalCopy();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -113,6 +117,37 @@ void TestFilePanel::doubleClickActivatesFile()
     QTest::mouseDClick(row, Qt::LeftButton, {}, QPoint(20, row->height() / 2));
     QCOMPARE(spy.size(), 1);
     QCOMPARE(spy.first().first().toString(), QStringLiteral("v1"));
+}
+
+// 在线文件：本机有副本时显示「已保存」(绿色勾)，再点删掉副本，变回云图标
+void TestFilePanel::releasesLocalCopy()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    const RemoteRef ref{QStringLiteral("c1"), QStringLiteral("/视频/a.mp4")};
+    const QString cache = RemoteConnectionStore::cachePath(ref);
+    QVERIFY(QDir().mkpath(QFileInfo(cache).absolutePath()));
+    {
+        QFile file(cache);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("video");
+    }
+    FileStore store;
+    FileEntry entry;
+    entry.id = QStringLiteral("r1");
+    entry.name = QStringLiteral("a");
+    entry.path = cache;
+    entry.remote = ref.toString();
+    store.add(entry);
+    FilePanel panel(&store);
+    panel.resize(320, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto button = [&panel] { return panel.findChild<QToolButton *>(QStringLiteral("updateFromRemote")); };
+    QVERIFY(button());
+    QVERIFY(button()->property("saved").toBool());
+    button()->click();
+    QVERIFY(!QFileInfo::exists(cache));
+    QTRY_VERIFY(button() && !button()->property("saved").toBool());
 }
 
 QTEST_MAIN(TestFilePanel)

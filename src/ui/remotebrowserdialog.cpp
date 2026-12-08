@@ -533,10 +533,10 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     m_status->setProperty("role", "commandContent");
     m_status->setWordWrap(true);
     m_add->setProperty("role", "primary");
-    m_add->setToolTip(tr("下载到本机缓存并添加到文件区；以后可在文件区「从在线位置更新」"));
+    m_add->setToolTip(tr("下载到本机并添加到文件区；文件区中单击绿色勾可释放本机副本"));
     connect(m_add, &QPushButton::clicked, this, &RemoteBrowserDialog::addSelected);
     m_addOnline->setObjectName(QStringLiteral("remoteAddOnline"));
-    m_addOnline->setToolTip(tr("不下载，直接添加到文件区；视频播放器可在线播放，发送、传输前再「从在线位置更新」"));
+    m_addOnline->setToolTip(tr("不下载，直接添加到文件区；视频播放器可在线播放，发送、传输前在文件区单击云图标保存到本机"));
     connect(m_addOnline, &QPushButton::clicked, this, &RemoteBrowserDialog::addOnline);
     m_addFolder = new QPushButton(tr("添加文件夹"), this);
     m_addFolder->setObjectName(QStringLiteral("remoteAddFolder"));
@@ -699,7 +699,7 @@ void RemoteBrowserDialog::removeConnection()
         return;
     const auto answer = QMessageBox::question(
         this, tr("删除连接"),
-        tr("删除连接「%1」？\n已添加到文件区的文件保留在本机，但无法再从在线位置更新。").arg(connection->name));
+        tr("删除连接「%1」？\n已保存到本机的文件仍可使用，但无法再从在线位置读取或保存。").arg(connection->name));
     if (answer != QMessageBox::Yes)
         return;
     m_connectionId.clear();
@@ -802,7 +802,7 @@ void RemoteBrowserDialog::addOnline()
         if (exists)
             continue;  // 添加过：不重复
         FileEntry entry;
-        entry.path = RemoteConnectionStore::cachePath(ref);  // 以后「从在线位置更新」下载到这里
+        entry.path = RemoteConnectionStore::cachePath(ref);  // 以后「保存到本机」下载到这里
         entry.name = QFileInfo(entry.path).completeBaseName();
         entry.remote = remote;
         entry.folder = m_folder;

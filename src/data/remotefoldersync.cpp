@@ -119,7 +119,7 @@ int RemoteFolderSync::apply(FileStore *store, const QString &folder, const QStri
         for (const QString &part : std::as_const(parts))
             target = target.isEmpty() ? part : target + QLatin1Char('/') + part;
         FileEntry entry;
-        entry.path = RemoteConnectionStore::cachePath(ref);  // 以后「从在线位置更新」下载到这里
+        entry.path = RemoteConnectionStore::cachePath(ref);  // 以后「保存到本机」下载到这里
         entry.name = QFileInfo(item.name).completeBaseName();
         if (entry.name.isEmpty())
             entry.name = item.name;

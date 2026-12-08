@@ -485,7 +485,7 @@ void FileBrowserTile::activate(QListWidgetItem *item)
     if (local) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(entry.path));
     } else if (!entry.remote.isEmpty()) {
-        showMessage(tr("在线文件需先在侧边栏「文件」中单击「从在线位置更新」下载到本机，才能打开"), true);
+        showMessage(tr("在线文件需先在侧边栏「文件」中单击云图标保存到本机，才能打开"), true);
     } else {
         showMessage(tr("文件「%1」不存在，可在侧边栏「文件」中使用「在文件夹中查找…」找回").arg(item->text()), true);
     }

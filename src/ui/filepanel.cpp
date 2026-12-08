@@ -623,7 +623,7 @@ QWidget *FilePanel::createRow(int index)
 
     bool missing = false;
     const bool updating = m_updating.contains(id);
-    auto *info = new ElidedLabel(updating ? tr("正在从在线位置更新…") : fileInfoText(entry, &missing), row);
+    auto *info = new ElidedLabel(updating ? tr("正在保存到本机…") : fileInfoText(entry, &missing), row);
     info->setObjectName(QStringLiteral("fileInfo"));
     info->setProperty("missing", missing);
     info->setProperty("updating", updating);
@@ -635,7 +635,7 @@ QWidget *FilePanel::createRow(int index)
     info->setProperty("role", missing && !onlineOnly ? "hintError" : "commandContent");
     QString infoTip = tr("%1\n修改时间 %2").arg(entry.path, QFileInfo(entry.path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
     if (onlineOnly)
-        infoTip = tr("视频播放器可直接在线播放；发送、传输前请先单击「从在线位置更新」下载到本机");
+        infoTip = tr("视频播放器可直接在线播放；发送、传输前请先单击右侧的云图标保存到本机");
     if (remote.isValid()) {
         const auto connection = m_remote->find(remote.connectionId);
         infoTip += tr("\n来自在线位置：%1%2").arg(connection ? connection->name : tr("(连接已删除)"), remote.path);
@@ -647,16 +647,29 @@ QWidget *FilePanel::createRow(int index)
     send->setEnabled(!missing);
     connect(send, &QPushButton::clicked, this, [this, id] { emit sendRequested(id); });
 
-    // 从在线位置添加的：多一个「从在线位置更新」
+    // 在线文件：「保存到本机」开关。没保存是云(点了下载到本机)，保存了是绿色的勾(再点释放本机副本)。
+    // 文件区本来就实时读在线的，不用再单独「更新」；发送、传输要本机有文件
     QToolButton *updateButton = nullptr;
     if (remote.isValid()) {
+        const bool saved = !missing && !updating;
         updateButton = new QToolButton(row);
         updateButton->setObjectName(QStringLiteral("updateFromRemote"));
         updateButton->setAutoRaise(true);
-        Theme::setButtonIcon(updateButton, QStringLiteral("cloud"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
-        updateButton->setToolTip(tr("从在线位置更新"));
+        updateButton->setProperty("saved", saved);
+        if (saved)
+            Theme::setButtonIcon(updateButton, QStringLiteral("check"), QStringLiteral("success"), 13, QStringLiteral("success"));
+        else
+            Theme::setButtonIcon(updateButton, QStringLiteral("cloud"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
+        updateButton->setToolTip(updating ? tr("正在保存到本机…")
+                                 : saved  ? tr("已保存到本机。单击释放本机副本(在线文件保留，仍可在线播放)")
+                                          : tr("保存到本机(发送、传输需要本机副本)"));
         updateButton->setEnabled(!updating);
-        connect(updateButton, &QToolButton::clicked, this, [this, id] { updateFromRemote(id); });
+        connect(updateButton, &QToolButton::clicked, this, [this, id, saved] {
+            if (saved)
+                releaseLocalCopy(id);
+            else
+                updateFromRemote(id);
+        });
     }
 
     // 收藏：收藏了是实心的星(警告色，跟蓝色强调区分开)，没收藏是灰色空心的
@@ -1355,12 +1368,12 @@ void FilePanel::updateFromRemote(const QString &id)
     const RemoteRef ref = RemoteRef::parse(m_store->at(index).remote);
     const auto connection = m_remote->find(ref.connectionId);
     if (!connection) {
-        QMessageBox::warning(this, tr("无法更新"), tr("此文件所属的在线位置连接已删除。"));
+        QMessageBox::warning(this, tr("无法保存到本机"), tr("此文件所属的在线位置连接已删除。"));
         return;
     }
     RemoteFs *fs = RemoteFs::create(*connection, m_remote->password(connection->id), this);
     if (!fs) {
-        QMessageBox::warning(this, tr("无法更新"),
+        QMessageBox::warning(this, tr("无法保存到本机"),
                              tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
         return;
     }
@@ -1380,9 +1393,32 @@ void FilePanel::updateFromRemote(const QString &id)
             rebuild();
         }
         if (!error.isEmpty())
-            QMessageBox::warning(this, tr("无法更新"), tr("从在线位置更新失败：%1").arg(error));
+            QMessageBox::warning(this, tr("无法保存到本机"), tr("下载失败：%1").arg(error));
     });
     fs->download(ref.path, RemoteConnectionStore::cachePath(ref));
+}
+
+// 释放本机副本：删掉下载到缓存里的文件，文件区里还是在线文件。只删缓存目录里的(路径是用户自己的文件不删)
+void FilePanel::releaseLocalCopy(const QString &id)
+{
+    const int index = m_store->indexOf(id);
+    if (index < 0)
+        return;
+    const FileEntry entry = m_store->at(index);
+    const RemoteRef ref = RemoteRef::parse(entry.remote);
+    if (!ref.isValid())
+        return;
+    const QString cache = RemoteConnectionStore::cachePath(ref);
+    if (QFileInfo(entry.path).absoluteFilePath() != QFileInfo(cache).absoluteFilePath()) {
+        QMessageBox::information(this, tr("释放本机副本"),
+                                 tr("「%1」关联的是本机上的其他文件(%2)，不是下载的副本，未删除").arg(entry.name, entry.path));
+        return;
+    }
+    if (QFileInfo::exists(cache) && !QFile::remove(cache)) {
+        QMessageBox::warning(this, tr("释放本机副本"), tr("无法删除本机副本：%1").arg(cache));
+        return;
+    }
+    m_store->update(index, entry);  // 发 changed：这一行换回云图标、「尚未下载到本机」
 }
 
 void FilePanel::remove(const QString &id)
