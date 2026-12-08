@@ -102,6 +102,10 @@ public:
     // 把文件挪到另一个文件夹(空字符串是未分类)
     void moveToFolder(const QString &fileId, const QString &folder);
 
+    // 按名字排序用的比较(自然顺序)：数字按大小比(「第2段」在「第10段」前面)，其余不分大小写按本地习惯。
+    // 不依赖 QCollator 的数字模式(有的系统上没有 ICU，那个模式不起作用)
+    static int naturalCompare(const QString &a, const QString &b);
+
     // 搜索：名字、标签、文件夹、电脑上的文件名里有没有 text(不分大小写)。text 是空的算匹配
     static bool matches(const FileEntry &file, const QString &text);
 

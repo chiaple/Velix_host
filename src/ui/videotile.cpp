@@ -6,7 +6,6 @@
 #include "ui/localmediaserver.h"
 #include "ui/theme.h"
 
-#include <QCollator>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDebug>
@@ -1570,10 +1569,8 @@ QString VideoTile::adjacentVideo(int direction) const
         if (&entry == current || QFileInfo::exists(entry.path) || !entry.remote.isEmpty())
             videos.append(&entry);
     }
-    QCollator collator;
-    collator.setNumericMode(true);
-    std::stable_sort(videos.begin(), videos.end(), [&collator](const FileEntry *a, const FileEntry *b) {
-        return collator.compare(a->fileName(), b->fileName()) < 0;
+    std::stable_sort(videos.begin(), videos.end(), [](const FileEntry *a, const FileEntry *b) {
+        return FileStore::naturalCompare(a->fileName(), b->fileName()) < 0;
     });
     const qsizetype index = videos.indexOf(current) + direction;
     return index >= 0 && index < videos.size() ? videos.at(index)->id : QString();

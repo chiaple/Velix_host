@@ -381,6 +381,55 @@ void FileStore::rebaseFolderRemote(const QString &from, const QString &to)
     m_folderRemote = next;
 }
 
+int FileStore::naturalCompare(const QString &a, const QString &b)
+{
+    qsizetype i = 0, j = 0;
+    int caseOrder = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a.at(i).isDigit() && b.at(j).isDigit()) {
+            qsizetype ei = i, ej = j;
+            while (ei < a.size() && a.at(ei).isDigit())
+                ++ei;
+            while (ej < b.size() && b.at(ej).isDigit())
+                ++ej;
+            // 去掉前导 0 后先比位数，再逐位比，不怕数字长到溢出
+            QStringView x = QStringView(a).mid(i, ei - i), y = QStringView(b).mid(j, ej - j);
+            while (x.size() > 1 && x.front() == QLatin1Char('0'))
+                x = x.mid(1);
+            while (y.size() > 1 && y.front() == QLatin1Char('0'))
+                y = y.mid(1);
+            if (x.size() != y.size())
+                return x.size() < y.size() ? -1 : 1;
+            if (const int c = x.compare(y))
+                return c;
+            i = ei;
+            j = ej;
+            continue;
+        }
+        // 其余逐个字符比：不分大小写；汉字等按本地习惯(中文系统上按拼音)
+        const QChar x = a.at(i), y = b.at(j);
+        if (x != y) {
+            const QChar fx = x.toCaseFolded(), fy = y.toCaseFolded();
+            if (fx != fy) {
+                if (x.unicode() < 0x80 && y.unicode() < 0x80)
+                    return fx.unicode() < fy.unicode() ? -1 : 1;
+                const int c = QString::localeAwareCompare(QString(fx), QString(fy));
+                if (c != 0)
+                    return c;
+                return fx.unicode() < fy.unicode() ? -1 : 1;
+            }
+            if (caseOrder == 0)
+                caseOrder = x.unicode() < y.unicode() ? -1 : 1;  // 只差大小写：都比完了再用它分先后
+        }
+        ++i;
+        ++j;
+    }
+    const qsizetype restA = a.size() - i, restB = b.size() - j;  // 前面都一样：短的在前
+    if (restA != restB)
+        return restA < restB ? -1 : 1;
+    return caseOrder;
+}
+
 void FileStore::setFavorite(const QString &fileId, bool favorite)
 {
     const int index = indexOf(fileId);
