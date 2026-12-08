@@ -338,8 +338,8 @@ QImage blurred(const QImage &image, double radius)
     if (radius < 1 || image.isNull())
         return image;
     const double factor = qMax(1.0, radius / 1.5);
-    const QSize small(qMax(1, int(image.width() / factor)), qMax(1, int(image.height() / factor)));
-    QImage work = (factor > 1.0 ? image.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : image)
+    const QSize reduced(qMax(1, int(image.width() / factor)), qMax(1, int(image.height() / factor)));
+    QImage work = (factor > 1.0 ? image.scaled(reduced, Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : image)
                       .convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const double sigma = radius / factor;
     // 三遍滑动平均的半径：让总方差等于 sigma²(每遍方差 ((2r+1)² - 1) / 12)
