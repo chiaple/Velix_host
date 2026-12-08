@@ -151,8 +151,10 @@ private:
     struct SpeedSample
     {
         QElapsedTimer timer;
-        qint64 bytes = 0;       // 上次更新时下了多少
-        qint64 lastUpdate = 0;  // 上次更新的时间(毫秒，从开始下载算)
+        qint64 bytes = 0;       // 上次刷新时下了多少
+        qint64 lastUpdate = 0;  // 上次刷新的时间(毫秒，从开始下载算)
+        qint64 received = -1;   // 最新收到的进度(还没收到为 -1)
+        qint64 total = -1;
     };
     QHash<QString, SpeedSample> m_speed;  // 正在保存到本机的文件：算速度用
     struct FolderSaveJob

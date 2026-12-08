@@ -1753,32 +1753,38 @@ void FilePanel::updateFromRemote(const QString &id, std::function<void(const QSt
     m_store->setProgress(id, {});
     m_speed.remove(id);
     rebuild();
-    // 进度信号很密：最多每 250 ms 更新一次显示，顺带算速度(按这段时间下了多少，平滑一下，不会一跳一跳)
+    // 进度信号很密，又可能一停几秒(网络、磁盘)：信号只记下最新进度，显示由定时器每 250 ms 刷新一次。
+    // 停顿时速度如实往下掉，不会停在最后一个值上像是卡住了；速度平滑一下，不会一跳一跳
     connect(fs, &RemoteFs::downloadProgress, this, [this, id](const QString &, qint64 received, qint64 total) {
         SpeedSample &sample = m_speed[id];
         if (!sample.timer.isValid()) {
             sample.timer.start();
             sample.bytes = received;
-            sample.lastUpdate = 0;
         }
+        sample.received = received;
+        sample.total = total;
+    });
+    auto *ticker = new QTimer(fs);
+    ticker->setInterval(250);
+    connect(ticker, &QTimer::timeout, this, [this, id] {
+        const auto it = m_speed.find(id);
+        if (it == m_speed.end() || it->received < 0)
+            return;
+        SpeedSample &sample = *it;
         const qint64 now = sample.timer.elapsed();
-        const bool finished = total > 0 && received >= total;
-        if (now - sample.lastUpdate < 250 && !finished)
+        const qint64 span = now - sample.lastUpdate;
+        if (span <= 0)
             return;
         FileStore::Progress progress = m_store->progress(id);
-        const qint64 span = now - sample.lastUpdate;
-        if (span > 0 && sample.lastUpdate > 0) {
-            const double instant = double(received - sample.bytes) * 1000.0 / double(span);
-            progress.speed = progress.speed > 0 ? progress.speed * 0.7 + instant * 0.3 : instant;
-        } else if (now > 0) {
-            progress.speed = double(received - sample.bytes) * 1000.0 / double(now);
-        }
+        const double instant = double(sample.received - sample.bytes) * 1000.0 / double(span);
+        progress.speed = sample.lastUpdate > 0 && progress.speed > 0 ? progress.speed * 0.7 + instant * 0.3 : instant;
         sample.lastUpdate = now;
-        sample.bytes = received;
-        progress.received = received;
-        progress.total = total;
+        sample.bytes = sample.received;
+        progress.received = sample.received;
+        progress.total = sample.total;
         m_store->setProgress(id, progress);
     });
+    ticker->start();
     // 看门狗：30 秒没收到数据(在线位置关了、网断了)就不等了，报错结束。
     // SMB 这类在后台线程里读的，连接断了可能一直卡住不回来，所以不靠它自己报错
     auto *watchdog = new QTimer(fs);
