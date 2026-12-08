@@ -96,6 +96,10 @@ private:
     FileStore *m_store;
     RemoteConnectionStore *m_remote;
     QSet<QString> m_updating;
+    static constexpr int kRowsPerFolder = 100;
+    static constexpr int kRowsTotal = 200;
+    bool m_dirty = false;  // 不在这个标签时文件区变了：切过来时重建
+    QSet<QString> m_showAll;  // 点过「显示其余…」的文件夹(这次运行里一直全部显示)
     QSet<QString> m_syncingFolders;  // 正在「与在线文件夹同步」的文件夹
     QHash<QString, QString> m_syncNotes;  // 文件夹 → 标题后面写的进度 / 结果
     QHash<QString, QPointer<QPushButton>> m_folderHeaders;  // 进度变了只改标题文字，不重建整个列表

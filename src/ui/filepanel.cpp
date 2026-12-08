@@ -217,7 +217,13 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &FilePanel::rebuild);
     layout->addWidget(m_scroll, 1);
 
-    connect(m_store, &FileStore::changed, this, &FilePanel::rebuild);
+    // 文件区变了：看得见就马上重建；不在这个标签(比如后台读在线文件夹)就记下，切过来时再重建一次
+    connect(m_store, &FileStore::changed, this, [this] {
+        if (isVisible())
+            rebuild();
+        else
+            m_dirty = true;
+    });
     // 收藏只改那一行的星标，不重建整个列表
     connect(m_store, &FileStore::favoriteChanged, this, [this](const QString &id, bool favorite) {
         for (QToolButton *button : findChildren<QToolButton *>(QStringLiteral("fileFavorite"))) {
@@ -298,11 +304,33 @@ QString FilePanel::fileInfoText(const FileEntry &entry, bool *missing)
 void FilePanel::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    rebuild();  // 文件可能在外面改过了
+    if (m_dirty) {
+        rebuild();
+        return;
+    }
+    // 文件可能在外面改过了(重新编译了固件)：只重读每一行的大小、CRC，不重建整个列表(文件多时很慢)；
+    // 有文件变成不存在 / 又找回来了才重建(那一行的红字、「发送」按钮要变)
+    const auto labels = findChildren<QLabel *>(QStringLiteral("fileInfo"));
+    for (QLabel *found : labels) {
+        auto *label = dynamic_cast<ElidedLabel *>(found);
+        if (!label || label->property("updating").toBool())
+            continue;
+        FileEntry probe;
+        probe.path = label->property("filePath").toString();
+        bool missing = false;
+        const QString text = fileInfoText(probe, &missing);
+        if (missing != label->property("missing").toBool()) {
+            rebuild();
+            return;
+        }
+        if (!missing && text != label->fullText())
+            label->setFullText(text);
+    }
 }
 
 void FilePanel::rebuild()
 {
+    m_dirty = false;
     while (m_rows->count() > 1) {  // 最后一个是弹簧
         QLayoutItem *item = m_rows->takeAt(0);
         if (QWidget *row = item->widget()) {
@@ -325,14 +353,21 @@ void FilePanel::rebuild()
         }
         return false;
     };
+    // 先一遍把文件按文件夹分好(原来每个文件夹都把所有文件翻一遍，几千个文件、几十个文件夹时很慢)
+    QHash<QString, QList<int>> byFolder;
+    for (int i = 0; i < m_store->count(); ++i) {
+        if (FileStore::matches(m_store->at(i), query))
+            byFolder[m_store->at(i).folder].append(i);
+    }
+    QSet<QString> parents;  // 有子文件夹的
+    for (const QString &f : folders)
+        if (!f.isEmpty())
+            parents.insert(FileStore::folderParent(f));
     int position = 0;
     int shown = 0;
+    int budget = kRowsTotal;  // 整个列表最多先建这么多行，剩下的文件夹只放「显示 N 个文件」
     for (const QString &folder : folders) {
-        QList<int> members;
-        for (int i = 0; i < m_store->count(); ++i) {
-            if (m_store->at(i).folder == folder && FileStore::matches(m_store->at(i), query))
-                members.append(i);
-        }
+        const QList<int> members = byFolder.value(folder);
         if (members.isEmpty() && searching)
             continue;  // 搜索时整组都对不上，组标题也不显示
         if (!searching && hiddenByParent(folder))
@@ -347,9 +382,7 @@ void FilePanel::rebuild()
         }
         if (grouped && !searching && m_collapsed.contains(folder))
             continue;  // 折叠了：只显示标题
-        const bool hasChildren = std::any_of(folders.cbegin(), folders.cend(), [&](const QString &f) {
-            return !folder.isEmpty() && FileStore::folderParent(f) == folder;
-        });
+        const bool hasChildren = !folder.isEmpty() && parents.contains(folder);
         if (members.isEmpty() && !hasChildren && HelpText::shown()) {  // 空文件夹：提示怎么往里放文件
             auto *empty = new QLabel(tr("空文件夹。可将文件拖放至此，或点击右侧 ⋯ →「在此添加文件…」"));
             empty->setProperty("role", "commandContent");
@@ -358,7 +391,12 @@ void FilePanel::rebuild()
             makeDropTarget(empty, folder);
             m_rows->insertWidget(position++, empty);
         }
-        for (int i : std::as_const(members)) {
+        // 一个文件夹先只列前 kRowsPerFolder 个，其余点「显示其余…」再列：几千行一次建出来会卡
+        const int allowed = m_showAll.contains(folder) ? int(members.size()) : qMin(kRowsPerFolder, qMax(0, budget));
+        const bool limited = members.size() > allowed;
+        const QList<int> visible = limited ? members.mid(0, allowed) : members;
+        budget -= int(visible.size());
+        for (int i : std::as_const(visible)) {
             QWidget *row = createRow(i);
             makeDropTarget(row, folder);  // 拖到某个文件上 = 拖进它所在的文件夹
             if (indent > 0) {  // 子文件夹里的文件跟着缩进：外面套一层留出左边距
@@ -370,6 +408,23 @@ void FilePanel::rebuild()
             } else {
                 m_rows->insertWidget(position++, row);
             }
+        }
+        if (limited) {
+            const int rest = int(members.size() - visible.size());
+            auto *more = new QPushButton(visible.isEmpty() ? tr("显示 %n 个文件", nullptr, rest)
+                                                           : tr("显示其余 %n 个文件", nullptr, rest));
+            more->setProperty("size", "small");
+            more->setObjectName(QStringLiteral("fileShowMore"));
+            connect(more, &QPushButton::clicked, this, [this, folder] {
+                m_showAll.insert(folder);
+                rebuild();
+            });
+            auto *wrap = new QWidget;
+            auto *wrapLayout = new QHBoxLayout(wrap);
+            wrapLayout->setContentsMargins(indent + 14, 2, 0, 6);
+            wrapLayout->addWidget(more);
+            wrapLayout->addStretch();
+            m_rows->insertWidget(position++, wrap);
         }
     }
     m_noMatch->setText(tr("未找到匹配「%1」的文件").arg(query.trimmed()));
@@ -486,6 +541,8 @@ QWidget *FilePanel::createRow(int index)
     const bool updating = m_updating.contains(id);
     auto *info = new ElidedLabel(updating ? tr("正在从在线位置更新…") : fileInfoText(entry, &missing), row);
     info->setObjectName(QStringLiteral("fileInfo"));
+    info->setProperty("missing", missing);
+    info->setProperty("updating", updating);
     info->setProperty("filePath", entry.path);
     const RemoteRef remote = RemoteRef::parse(entry.remote);
     const bool onlineOnly = missing && !updating && remote.isValid();
@@ -990,12 +1047,29 @@ RemoteFolderSync *FilePanel::syncRemoteFolder(const QString &folder, bool quiet)
         return nullptr;
     }
     m_syncingFolders.insert(folder);
+    const QStringList foldersBefore = m_store->folders();
     setSyncNote(folder, tr("正在读取…"));
     connect(sync, &RemoteFolderSync::progress, this, [this, folder](int, int files) {
         setSyncNote(folder, tr("正在读取… 已找到 %n 个文件", nullptr, files));
     });
-    connect(sync, &RemoteFolderSync::done, this, [this, folder, quiet](int added, const QString &error, bool truncated) {
+    connect(sync, &RemoteFolderSync::done, this,
+            [this, folder, quiet, foldersBefore](int added, const QString &error, bool truncated) {
         m_syncingFolders.remove(folder);
+        // 在线文件夹带出来的新子文件夹先折叠：几十个子文件夹、几千个文件全展开，文件区会很长也会卡
+        bool collapsedAny = false;
+        for (const QString &f : m_store->folders()) {
+            if (f.startsWith(folder + QLatin1Char('/')) && !foldersBefore.contains(f) && !m_collapsed.contains(f)) {
+                m_collapsed.insert(f);
+                collapsedAny = true;
+            }
+        }
+        if (collapsedAny) {
+            QSettings().setValue("files/collapsedFolders", QStringList(m_collapsed.cbegin(), m_collapsed.cend()));
+            if (isVisible())
+                rebuild();
+            else
+                m_dirty = true;
+        }
         // 标题上留几秒结果
         setSyncNote(folder, error.isEmpty() ? tr("已新增 %n 个文件", nullptr, added) : tr("部分读取失败"));
         QTimer::singleShot(8000, this, [this, folder] {

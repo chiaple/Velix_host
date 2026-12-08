@@ -34,6 +34,15 @@
 
 namespace Theme {
 
+// 上过色的图标按「名字 + 颜色 + 大小」缓存：列表里几千行用同一个图标时只栅格化一次。换主题(颜色重算)时清空
+static QHash<QString, QIcon> &iconCache()
+{
+    static QHash<QString, QIcon> cache;
+    return cache;
+}
+
+static QIcon makeIcon(const QString &name, const QString &colorKey, int size, const QString &hoverColorKey);
+
 namespace {
 
 // 在 Fusion 风格上改一点点。QProxyStyle 是「包一层」的风格：没改的都交给里面那个风格(Fusion)去做。
@@ -175,6 +184,7 @@ void syncSystemColorScheme()
 // 按现在的设置算出每个颜色的最终值，套上调色板和样式表
 void rebuild()
 {
+    iconCache().clear();
     // 先同步标题栏：切到「跟随系统」时要先交还给系统，下面 isDark() 才读得到系统的设置。
     // 同步时会发 colorSchemeChanged，apply() 里接了它会再调 rebuild，用 rebuilding 挡住重入
     static bool rebuilding = false;
@@ -590,6 +600,18 @@ QColor color(const QString &key)
 }
 
 QIcon icon(const QString &name, const QString &colorKey, int size, const QString &hoverColorKey)
+{
+    const QString cacheKey = name + QLatin1Char('|') + colorKey + QLatin1Char('|') + QString::number(size)
+                             + QLatin1Char('|') + hoverColorKey;
+    if (const auto cached = iconCache().constFind(cacheKey); cached != iconCache().cend())
+        return *cached;
+    const QIcon made = makeIcon(name, colorKey, size, hoverColorKey);
+    if (!made.isNull())
+        iconCache().insert(cacheKey, made);
+    return made;
+}
+
+static QIcon makeIcon(const QString &name, const QString &colorKey, int size, const QString &hoverColorKey)
 {
     const QIcon source(QStringLiteral(":/style/%1.svg").arg(name));
     // 直接按目标逻辑尺寸和 2× 像素比栅格化，避免在非 2× 屏上把 base 按更大逻辑尺寸绘制导致只裁出左上角
