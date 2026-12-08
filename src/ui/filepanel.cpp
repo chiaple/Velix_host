@@ -443,9 +443,12 @@ void FilePanel::rebuild()
             byFolder[m_store->at(i).folder].append(i);
     }
     QSet<QString> parents;  // 有子文件夹的
+    QHash<QString, int> childFolders;  // 文件夹 → 直接的子文件夹个数
     for (const QString &f : folders)
-        if (!f.isEmpty())
+        if (!f.isEmpty()) {
             parents.insert(FileStore::folderParent(f));
+            ++childFolders[FileStore::folderParent(f)];
+        }
     int position = 0;
     int shown = 0;
     int budget = kRowsTotal;  // 整个列表最多先建这么多行，剩下的文件夹只放「显示 N 个文件」
@@ -458,7 +461,15 @@ void FilePanel::rebuild()
         shown += int(members.size());
         const int indent = searching || folder.isEmpty() ? 0 : FileStore::folderDepth(folder) * 16;
         if (grouped) {
-            QWidget *header = createFolderHeader(folder, int(members.size()));
+            // 标题上的数：里面直接有几项(子文件夹 + 文件)，跟展开后看到的一致；搜索时是对得上的文件数。
+            // 在线文件夹还没读过(这次没读、里面也没东西)时不写数，免得显示 0 像是空的
+            int count = int(members.size());
+            if (!searching && !folder.isEmpty()) {
+                count += childFolders.value(folder);
+                if (count == 0 && !m_store->folderRemote(folder).isEmpty() && !m_lastRefresh.contains(folder))
+                    count = -1;
+            }
+            QWidget *header = createFolderHeader(folder, count);
             header->setContentsMargins(indent, 0, 0, 0);
             makeDropTarget(header, folder);  // 折叠着也能往里拖
             m_rows->insertWidget(position++, header);
@@ -541,10 +552,11 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
                           : searching      ? QString(folder).replace(QLatin1Char('/'), QStringLiteral(" / "))
                                            : FileStore::folderName(folder);
     const bool online = !folder.isEmpty() && !m_store->folderRemote(folder).isEmpty();
-    const QString base = QStringLiteral("%1  %2  %3")
-                             .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
-                                  online ? tr("%1 · 在线").arg(title) : title)
-                             .arg(count);
+    QString base = QStringLiteral("%1  %2").arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
+                                                 online ? tr("%1 · 在线").arg(title) : title);
+    if (count >= 0)  // -1：在线文件夹还没读过，不知道有几项
+        base += QStringLiteral("  %1").arg(count);
+    header->setProperty("countUnknown", count < 0);
     header->setProperty("baseText", base);
     const QString note = m_syncNotes.value(folder);
     header->setFullText(note.isEmpty() ? base : base + QStringLiteral("  · ") + note);
@@ -1333,6 +1345,13 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
         }
         if (collapsedAny) {
             QSettings().setValue("files/collapsedFolders", QStringList(m_collapsed.cbegin(), m_collapsed.cend()));
+            if (isVisible())
+                rebuild();
+            else
+                m_dirty = true;
+        }
+        // 读完是空的：文件区没变不会重建，标题上补个 0(读之前不写数)
+        if (auto *header = m_folderHeaders.value(folder).data(); header && header->property("countUnknown").toBool()) {
             if (isVisible())
                 rebuild();
             else

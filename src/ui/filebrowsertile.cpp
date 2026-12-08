@@ -377,16 +377,17 @@ void FileBrowserTile::refresh()
                 children.append(folder);
         }
         for (const QString &folder : std::as_const(children)) {
+            // 里面直接有几项(子文件夹 + 文件)，跟侧边栏文件区一致。在线文件夹是展开时才读的，
+            // 下面几层的文件不一定读过，所以不往下数；还没读过(什么都没有)的不写数
             int count = 0;
-            const QString prefix = folder + QLatin1Char('/');
-            for (int i = 0; i < m_files->count(); ++i) {
-                const QString &in = m_files->at(i).folder;
-                count += in == folder || in.startsWith(prefix) ? 1 : 0;
-            }
+            for (const QString &f : folders)
+                count += !f.isEmpty() && FileStore::folderParent(f) == folder ? 1 : 0;
+            for (int i = 0; i < m_files->count(); ++i)
+                count += m_files->at(i).folder == folder ? 1 : 0;
+            const QString remote = m_files->folderRemote(folder);
             auto *item = new QListWidgetItem(FileStore::folderName(folder), m_items);
             item->setData(kFolderRole, folder);
-            item->setData(kMetaRole, tr("%n 个文件", nullptr, count));
-            const QString remote = m_files->folderRemote(folder);
+            item->setData(kMetaRole, count == 0 && !remote.isEmpty() ? QString() : tr("%n 项", nullptr, count));
             item->setToolTip(remote.isEmpty() ? folder : tr("%1(在线文件夹)").arg(folder));
         }
     }

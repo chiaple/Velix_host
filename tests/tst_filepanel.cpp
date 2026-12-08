@@ -1,4 +1,5 @@
 #include <QTest>
+#include <QHash>
 #include <QStandardPaths>
 #include <QToolButton>
 #include <QSignalSpy>
@@ -21,6 +22,7 @@ private slots:
     void importsLocalFolder();
     void doubleClickActivatesFile();
     void releasesLocalCopy();
+    void folderCountIncludesSubfolders();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -148,6 +150,33 @@ void TestFilePanel::releasesLocalCopy()
     button()->click();
     QVERIFY(!QFileInfo::exists(cache));
     QTRY_VERIFY(button() && !button()->property("saved").toBool());
+}
+
+// 文件夹标题上的数：直接的子文件夹 + 文件；在线文件夹还没读过时不写数
+void TestFilePanel::folderCountIncludesSubfolders()
+{
+    FileStore store;
+    const QString disk = store.addFolder(QStringLiteral("移动硬盘"));
+    const QString e = store.addFolder(QStringLiteral("e"), disk);
+    store.addFolder(QStringLiteral("极品"), e);
+    const QString fresh = store.addFolder(QStringLiteral("新建文件夹"), e);
+    store.setFolderRemote(fresh, QStringLiteral("c1:/e/新建文件夹"));
+    FileEntry entry;
+    entry.path = QStringLiteral("/nonexistent/a.bin");
+    entry.name = QStringLiteral("a");
+    entry.folder = e;
+    store.add(entry);
+    FilePanel panel(&store);
+    panel.resize(320, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QHash<QString, QString> texts;
+    for (QPushButton *header : panel.findChildren<QPushButton *>())
+        if (header->property("role").toString() == QLatin1String("folderHeader"))
+            texts.insert(header->property("folderPath").toString(), header->property("baseText").toString());
+    QVERIFY2(texts.value(disk).endsWith(QStringLiteral("  1")), qPrintable(texts.value(disk)));  // e
+    QVERIFY2(texts.value(e).endsWith(QStringLiteral("  3")), qPrintable(texts.value(e)));  // 两个子文件夹 + 一个文件
+    QVERIFY2(texts.value(fresh).endsWith(QStringLiteral("在线")), qPrintable(texts.value(fresh)));  // 没读过：不写数
 }
 
 QTEST_MAIN(TestFilePanel)
