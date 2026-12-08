@@ -1029,6 +1029,8 @@
  "内置运算按信号源决定：实际通道跟随输入，其他信号源持续生成。": "For built-in operations the signal source decides: a device channel follows input, other sources generate continuously. ",
  "内置运算：从信号源开始，依次经过加减乘除、滤波、窗口统计、频谱等处理步骤，得到一路输出。\nC++ 插件：使用已安装的信号处理插件(.vxplugin)，适合内置运算无法实现的算法，可有多路输出。": "Built-in operations: start from a signal source and apply processing steps in order (arithmetic, filters, window statistics, spectrum and more) to produce one output.\nC++ plugin: use an installed signal processing plugin (.vxplugin) for algorithms the built-in operations cannot express; it can have multiple outputs.",
  "内置飞机": "Built-in airplane",
+ "内置无人机（高模）": "Built-in quadcopter (high-poly)",
+ "内置模型": "Built-in model",
  "写": "Write",
  "写 ${value} 的地方，滑条绑定这条指令后发送时换成滑条的值": "Where ${value} is written, it is replaced by the slider value when a slider bound to this command sends it",
  "写 %1 失败：%2": "Writing %1 failed: %2",

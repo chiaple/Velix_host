@@ -509,6 +509,8 @@ qt_add_executable(appVelixHost
     src/ui/gaugetile.cpp
     src/ui/attitudetile.h
     src/ui/attitudetile.cpp
+    src/ui/model3dgpurenderer.h
+    src/ui/model3dgpurenderer.cpp
     src/ui/bodetile.cpp
     src/ui/bodetile.h
     src/ui/contourtile.cpp
@@ -710,7 +712,7 @@ qt_add_resources(appVelixHost "i18n"
 
 # 第一次打开时的默认配置(跟「配置 → 导出」的 .velix 同一个格式)，代码里用 ":/defaults/default.velix" 读取。
 # 现在只用其中的外观部分：用户还没改过外观时用它
-# 示波器显卡绘制的着色器(tools/build-shaders.sh 生成，代码里用 ":/shaders/xxx.qsb" 读取)
+# 显卡绘制的着色器（示波器 / 3D 姿态；tools/build-shaders.sh 生成，代码里用 ":/shaders/xxx.qsb" 读取）
 qt_add_resources(appVelixHost "shaders"
     PREFIX "/"
     BASE assets
@@ -718,6 +720,8 @@ qt_add_resources(appVelixHost "shaders"
         assets/shaders/waveformquad.vert.qsb
         assets/shaders/waveformquad.frag.qsb
         assets/shaders/waveformresolve.frag.qsb
+        assets/shaders/model3d.vert.qsb
+        assets/shaders/model3d.frag.qsb
 )
 
 qt_add_resources(appVelixHost "defaults"
@@ -1412,6 +1416,20 @@ target_link_libraries(tst_commandpalette PRIVATE velixcore Qt6::Widgets Qt6::Tes
 qt_add_resources(tst_commandpalette "command_palette_colors" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
 add_test(NAME tst_commandpalette COMMAND tst_commandpalette)
 
+qt_add_executable(tst_model3d tests/tst_model3d.cpp
+    src/ui/model3dgpurenderer.cpp src/ui/model3dgpurenderer.h
+    src/ui/attitudetile.cpp src/ui/attitudetile.h
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
+    src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h)
+target_link_libraries(tst_model3d PRIVATE velixcore Qt6::Widgets Qt6::GuiPrivate Qt6::Test)
+qt_add_resources(tst_model3d "test_model3d_colors" PREFIX "/" BASE src FILES src/style/colors.json)
+qt_add_resources(tst_model3d "test_model3d_shaders" PREFIX "/" BASE assets FILES
+    assets/shaders/model3d.vert.qsb
+    assets/shaders/model3d.frag.qsb)
+add_test(NAME tst_model3d COMMAND tst_model3d)
+
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
@@ -1420,5 +1438,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile tst_serialassistant
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile tst_serialassistant tst_model3d
                       PROPERTIES WIN32_EXECUTABLE FALSE)

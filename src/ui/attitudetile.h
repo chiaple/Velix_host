@@ -10,8 +10,8 @@ class QTimer;
 // 横滚 / 俯仰 / 航向各绑一个通道（度），模型按姿态转；鼠标左键拖动绕任意角度看，
 // 滚轮缩放，双击回到默认视角。相机的角度 / 距离也会存进布局。
 //
-// 绘制是软件 3D：模型顶点先按姿态旋转，再按相机做透视投影，最后按深度从远到近画三角形。
-// 不依赖 OpenGL / QRhi，网页版也能用；几十个面，60 帧很轻松。
+// 优先使用 QRhi 离屏显卡渲染（macOS Metal / Windows Direct3D / Linux OpenGL，带硬件深度缓冲与 MSAA），
+// 并缓存静止画面；显卡不可用或网页版自动回退软件 Z-buffer。
 class AttitudeTile : public Tile
 {
     Q_OBJECT
