@@ -535,6 +535,8 @@ void TestPlugins::templatePlugin()
 
 void TestPlugins::developerMode()
 {
+    // Windows 上没设组织名时 QSettings() 读写都失败(AccessError)；同时不碰真正的设置
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
     const bool wasOn = PluginManager::developerMode();
     const QStringList oldFolders = PluginManager::developerFolders();
     auto restore = qScopeGuard([&] {
