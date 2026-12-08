@@ -893,7 +893,7 @@ void TestPlugins::version3Interface()
     auto *mime = new QMimeData;
     mime->setData(QStringLiteral("application/x-velix-channel"), store.channel(0).name.toUtf8());
     // 拖放的事件只能在真拖动时经 QApplication 送到(见 docs/dev-notes.md)，这里直接调；真拖动的测试在 tst_channelpanel
-    QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
     tile.dragEnterEvent(&enter);
     QVERIFY(enter.isAccepted());
     QDropEvent drop(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
