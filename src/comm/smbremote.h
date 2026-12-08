@@ -43,6 +43,9 @@ public:
     static bool deviceMatches(const QString &device, const QString &host, const QString &share);
     // 放进 AppleScript 字符串里：转义反斜杠和引号
     static QString appleScriptQuote(const QString &text);
+    // 挂载失败的提示：系统给的原因(macOS 共享名不对时只说「用户已取消 (-128)」，看不懂)换成能看懂的，
+    // 地址里共享名后面还有一段时，提醒第一段要写共享名(\\电脑名\共享 里的电脑名常被当成共享名)
+    static QString mountErrorText(const QString &host, const QString &share, const QString &subPath, const QString &detail);
 
 protected:
     bool prepare(QString *error) override;

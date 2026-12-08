@@ -346,6 +346,12 @@ void TestRemoteFs::smbHelpers()
              QStringLiteral("/run/user/1000/gvfs/smb-share:server=nas,share=public"));
     QVERIFY(SmbRemote::deviceMatches("//pi@nas.local/Public", "NAS.local", "public"));
     QVERIFY(SmbRemote::deviceMatches("//GUEST:@192.168.1.10/%E5%85%AC%E5%85%B1", "192.168.1.10", "公共"));
+    // 挂载失败：-128 换成看得懂的原因；地址里多写了电脑名时提示正确写法
+    const QString text = SmbRemote::mountErrorText("192.168.3.222", "Chiaple", "/22电子中期答辩",
+                                                   "0:88: execution error: 用户已取消。 (-128)");
+    QVERIFY(text.contains("共享「Chiaple」不存在或无权访问"));
+    QVERIFY(text.contains("smb://192.168.3.222/22电子中期答辩"));
+    QVERIFY(!SmbRemote::mountErrorText("h", "share", "/", "x").contains("\n"));
     QVERIFY(SmbRemote::deviceMatches("//nas/share", "nas", "share"));
     QVERIFY(!SmbRemote::deviceMatches("//nas/other", "nas", "share"));
     QVERIFY(!SmbRemote::deviceMatches("/dev/disk1s1", "nas", "share"));

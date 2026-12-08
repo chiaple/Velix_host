@@ -237,6 +237,24 @@ QString SmbRemote::appleScriptQuote(const QString &text)
     return QLatin1Char('"') + escaped + QLatin1Char('"');
 }
 
+QString SmbRemote::mountErrorText(const QString &host, const QString &share, const QString &subPath, const QString &detail)
+{
+    QString reason = detail;
+    if (reason.isEmpty())
+        reason = tr("连接超时");
+    else if (reason.contains(QLatin1String("(-128)")) || reason.contains(QLatin1String("(-43)")))
+        reason = tr("共享「%1」不存在或无权访问").arg(share);  // osascript：挂载失败时访达弹窗被关掉，只报「用户已取消」
+    QString text = tr("无法挂载共享 smb://%1/%2：%3").arg(host, share, reason);
+    const QStringList rest = subPath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (!rest.isEmpty()) {
+        text += QLatin1Char('\n')
+                + tr("服务器地址中主机后的第一段须为共享名。Windows 显示的 \\\\%1\\%2 中「%1」通常是电脑名，"
+                     "此时应填写 smb://%3/%2")
+                      .arg(share, rest.first(), host);
+    }
+    return text;
+}
+
 QString SmbRemote::findMounted() const
 {
 #if defined(Q_OS_WIN)
@@ -276,7 +294,7 @@ bool SmbRemote::prepare(QString *error)
         if (result != NO_ERROR && result != ERROR_SESSION_CREDENTIAL_CONFLICT) {
             *error = result == ERROR_LOGON_FAILURE || result == ERROR_ACCESS_DENIED
                          ? tr("用户名或密码不正确")
-                         : tr("无法连接共享 \\\\%1\\%2(错误 %3)").arg(m_host, m_share).arg(result);
+                         : mountErrorText(m_host, m_share, m_subPath, tr("错误 %1").arg(result));
             return false;
         }
     }
@@ -297,7 +315,7 @@ bool SmbRemote::prepare(QString *error)
         if (!process.waitForFinished(kMountTimeoutMs) || process.exitCode() != 0) {
             const QString detail = QString::fromUtf8(process.readAllStandardError()).trimmed();
             process.kill();
-            *error = tr("无法挂载共享 smb://%1/%2：%3").arg(m_host, m_share, detail.isEmpty() ? tr("连接超时") : detail);
+            *error = mountErrorText(m_host, m_share, m_subPath, detail);
             return false;
         }
         root = findMounted();
@@ -326,7 +344,7 @@ bool SmbRemote::prepare(QString *error)
         if (!process.waitForFinished(kMountTimeoutMs) || process.exitCode() != 0) {
             const QString detail = QString::fromUtf8(process.readAllStandardError()).trimmed();
             process.kill();
-            *error = tr("无法挂载共享 smb://%1/%2：%3").arg(m_host, m_share, detail.isEmpty() ? tr("连接超时") : detail);
+            *error = mountErrorText(m_host, m_share, m_subPath, detail);
             return false;
         }
         root = findMounted();
