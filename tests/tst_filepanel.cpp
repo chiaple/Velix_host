@@ -30,6 +30,7 @@ private slots:
     void folderCountIncludesSubfolders();
     void folderReleasesLocalCopies();
     void onlineFoldersInOwnSection();
+    void remoteGoneShowsUploadBack();
 };
 
 // 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
@@ -267,6 +268,34 @@ void TestFilePanel::onlineFoldersInOwnSection()
         QTest::qWait(100);
         panel.grab().save(QString::fromLocal8Bit(shot));
     }
+}
+
+// 云端已删除、本机改过的文件：提示文字标出来，右边是「上传回云端」，没有释放本机副本的勾(点了改动就没了)
+void TestFilePanel::remoteGoneShowsUploadBack()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("d.mp4"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("x");
+    file.close();
+    FileStore store;
+    FileEntry entry;
+    entry.id = QStringLiteral("g1");
+    entry.name = QStringLiteral("d");
+    entry.path = path;
+    entry.remote = QStringLiteral("c1:/Data/d.mp4");
+    entry.remoteGone = true;
+    store.add(entry);
+    FilePanel panel(&store);
+    panel.resize(320, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QVERIFY(panel.findChild<QToolButton *>(QStringLiteral("uploadBack")));
+    QVERIFY(!panel.findChild<QToolButton *>(QStringLiteral("updateFromRemote")));
+    auto *info = panel.findChild<QLabel *>(QStringLiteral("fileInfo"));
+    QVERIFY(info);
+    QCOMPARE(info->property("role").toString(), QStringLiteral("hintError"));
 }
 
 int main(int argc, char **argv)

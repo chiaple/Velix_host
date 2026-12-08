@@ -1374,7 +1374,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     target_link_libraries(tst_filepanel PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Svg)
     qt_add_resources(tst_filepanel "test_filepanel_style" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss
         src/style/check.svg src/style/close.svg src/style/cloud.svg src/style/more.svg src/style/plus.svg
-        src/style/settings.svg src/style/star.svg src/style/star-filled.svg)
+        src/style/settings.svg src/style/star.svg src/style/star-filled.svg src/style/arrow-up.svg)
     if(APPLE)
         target_sources(tst_filepanel PRIVATE src/ui/macwindow.h src/ui/macwindow.mm)
         target_link_libraries(tst_filepanel PRIVATE "-framework AppKit")

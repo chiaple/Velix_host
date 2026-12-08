@@ -30,13 +30,19 @@ struct FileEntry
     QString path;  // 电脑上的完整路径
     // 从在线位置添加的文件(#10)：来源 "<连接编号>:<在线路径>"，path 是缓存到本机的位置。可以「保存到本机」下载、释放
     QString remote;
+    // 下载到本机时本机副本的修改时间(毫秒)：之后本机副本的修改时间变了就是被改过。0 = 不知道(老版本下载的)
+    qint64 savedAt = 0;
+    // 云端已经删了、但本机副本下载后被修改过：留着等用户决定(上传回云端或移除)，别的都跟云端走
+    bool remoteGone = false;
     bool favorite = false;  // 收藏：文件区和视频控件的列表里带星标，视频控件里排在前面
     // 老版本在文件上设的传输方式(界面上不再显示，原样存回去)：老流程里没设传输方式的「传输文件」步骤用它，
     // 编辑这种步骤时先填上它；手动发第一次也先填上它。新加的文件没有
     TransferOptions legacyOptions;
     bool hasLegacyOptions = false;
 
-    QString fileName() const;  // 路径里的文件名部分，YMODEM 发给接收方
+    QString fileName() const;
+    void markSaved();                  // 刚下载完：记下本机副本的修改时间
+    bool localCopyModified() const;    // 本机副本在，且下载后被改过  // 路径里的文件名部分，YMODEM 发给接收方
     // 读出文件内容。文件不在了、读不了返回 false，error 里写原因
     bool read(QByteArray *data, QString *error) const;
 

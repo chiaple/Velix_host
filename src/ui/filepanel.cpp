@@ -708,10 +708,16 @@ QWidget *FilePanel::createRow(int index)
     const bool onlineOnly = missing && !updating && remote.isValid();
     if (onlineOnly)
         info->setFullText(tr("在线文件，尚未下载到本机"));
-    info->setProperty("role", missing && !onlineOnly ? "hintError" : "commandContent");
+    const bool remoteGone = entry.remoteGone && !missing;
+    if (remoteGone)
+        info->setFullText(tr("云端已删除，本机副本有修改"));
+    info->setProperty("role", (missing && !onlineOnly) || remoteGone ? "hintError" : "commandContent");
     QString infoTip = tr("%1\n修改时间 %2").arg(entry.path, QFileInfo(entry.path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
     if (onlineOnly)
         infoTip = tr("视频播放器可直接在线播放；发送、传输前请先单击右侧的云图标保存到本机");
+    if (remoteGone)
+        infoTip = tr("此文件已在云端删除，但本机副本在下载后修改过，因此保留。\n"
+                     "单击右侧的上传图标传回云端，或单击 × 移除(本机副本一并删除)\n%1").arg(entry.path);
     if (remote.isValid()) {
         const auto connection = m_remote->find(remote.connectionId);
         infoTip += tr("\n来自在线位置：%1%2").arg(connection ? connection->name : tr("(连接已删除)"), remote.path);
@@ -726,7 +732,15 @@ QWidget *FilePanel::createRow(int index)
     // 在线文件：「保存到本机」开关。没保存是云(点了下载到本机)，保存了是绿色的勾(再点释放本机副本)。
     // 文件区本来就实时读在线的，不用再单独「更新」；发送、传输要本机有文件
     QToolButton *updateButton = nullptr;
-    if (remote.isValid()) {
+    if (remote.isValid() && remoteGone) {  // 云端删了、本机改过：只能上传回去(或者移除)
+        updateButton = new QToolButton(row);
+        updateButton->setObjectName(QStringLiteral("uploadBack"));
+        updateButton->setAutoRaise(true);
+        Theme::setButtonIcon(updateButton, QStringLiteral("arrow-up"), QStringLiteral("accent"), 13, QStringLiteral("text"));
+        updateButton->setToolTip(m_updating.contains(id) ? tr("正在上传…") : tr("上传回云端(恢复为在线文件)"));
+        updateButton->setEnabled(!m_updating.contains(id));
+        connect(updateButton, &QToolButton::clicked, this, [this, id] { uploadBack(id); });
+    } else if (remote.isValid()) {
         const bool saved = !missing && !updating;
         updateButton = new QToolButton(row);
         updateButton->setObjectName(QStringLiteral("updateFromRemote"));
@@ -1429,7 +1443,7 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
         } else if (truncated) {
             setSyncNote(folder, tr("文件过多，仅显示前 %1 个").arg(RemoteFolderSync::kMaxFiles));
         } else if (sync->kept() > 0) {
-            setSyncNote(folder, tr("%n 个文件在线已删除，已保留本机副本", nullptr, sync->kept()));
+            setSyncNote(folder, tr("%n 个文件云端已删除，本机副本有修改，已保留", nullptr, sync->kept()));
         } else if (added > 0 || removed > 0) {
             setSyncNote(folder, removed > 0 ? tr("新增 %1 个，移除 %2 个").arg(added).arg(removed)
                                             : tr("新增 %n 个文件", nullptr, added));
@@ -1500,6 +1514,8 @@ void FilePanel::updateFromRemote(const QString &id, std::function<void(const QSt
         if (error.isEmpty() && at >= 0) {
             FileEntry entry = m_store->at(at);
             entry.path = localFile;
+            entry.markSaved();
+            entry.remoteGone = false;
             m_store->update(at, entry);  // 发 changed，列表重新读大小、CRC
         } else {
             rebuild();
@@ -1519,7 +1535,7 @@ FilePanel::FolderSaveState FilePanel::folderSaveState(const QString &folder) con
     const QString prefix = folder + QLatin1Char('/');
     for (int i = 0; i < m_store->count(); ++i) {
         const FileEntry &entry = m_store->at(i);
-        if (entry.remote.isEmpty() || (entry.folder != folder && !entry.folder.startsWith(prefix)))
+        if (entry.remote.isEmpty() || entry.remoteGone || (entry.folder != folder && !entry.folder.startsWith(prefix)))
             continue;
         ++state.online;
         if (QFileInfo(entry.path).isFile())
@@ -1626,13 +1642,16 @@ void FilePanel::releaseFolderLocally(const QString &folder)
         const QSignalBlocker blocker(m_store);  // 一个个 update 不各发一次 changed，最后统一发
         for (int i = 0; i < m_store->count(); ++i) {
             const FileEntry entry = m_store->at(i);
-            if (entry.remote.isEmpty() || (entry.folder != folder && !entry.folder.startsWith(prefix)))
-                continue;
+            if (entry.remote.isEmpty() || entry.remoteGone || (entry.folder != folder && !entry.folder.startsWith(prefix)))
+                continue;  // 云端已删除、本机改过的不动：释放就没了
             const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(entry.remote));
             if (!QFileInfo(entry.path).isFile() || QFileInfo(entry.path).absoluteFilePath() != QFileInfo(cache).absoluteFilePath())
                 continue;  // 没保存的、关联的是用户自己文件的不动
-            if (QFile::remove(cache))
-                m_store->update(i, entry);
+            if (QFile::remove(cache)) {
+                FileEntry released = entry;
+                released.savedAt = 0;
+                m_store->update(i, released);
+            }
             else
                 ++failed;
         }
@@ -1676,7 +1695,50 @@ void FilePanel::releaseLocalCopy(const QString &id)
         QMessageBox::warning(this, tr("释放本机副本"), tr("无法删除本机副本：%1").arg(cache));
         return;
     }
-    m_store->update(index, entry);  // 发 changed：这一行换回云图标、「尚未下载到本机」
+    FileEntry released = entry;
+    released.savedAt = 0;
+    m_store->update(index, released);  // 发 changed：这一行换回云图标、「尚未下载到本机」
+}
+
+// 云端已删除、本机改过的文件传回云端原来的位置，又变回普通的在线文件(已保存到本机)
+void FilePanel::uploadBack(const QString &id)
+{
+    const int index = m_store->indexOf(id);
+    if (index < 0 || m_updating.contains(id))
+        return;
+    const FileEntry entry = m_store->at(index);
+    const RemoteRef ref = RemoteRef::parse(entry.remote);
+    const auto connection = m_remote->find(ref.connectionId);
+    if (!connection) {
+        QMessageBox::warning(this, tr("无法上传"), tr("此文件所属的在线位置连接已删除。"));
+        return;
+    }
+    RemoteFs *fs = RemoteFs::create(*connection, m_remote->password(connection->id), this);
+    if (!fs) {
+        QMessageBox::warning(this, tr("无法上传"),
+                             tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
+        return;
+    }
+    connect(fs, &RemoteFs::credentialsChanged, m_remote,
+            [this, cid = connection->id](const QString &secret) { m_remote->updatePassword(cid, secret); });
+    m_updating.insert(id);
+    rebuild();
+    connect(fs, &RemoteFs::uploaded, this, [this, fs, id](const QString &, const QString &error) {
+        fs->deleteLater();
+        m_updating.remove(id);
+        const int at = m_store->indexOf(id);
+        if (error.isEmpty() && at >= 0) {
+            FileEntry done = m_store->at(at);
+            done.remoteGone = false;
+            done.markSaved();
+            m_store->update(at, done);
+        } else {
+            rebuild();
+        }
+        if (!error.isEmpty())
+            QMessageBox::warning(this, tr("无法上传"), tr("上传失败：%1").arg(error));
+    });
+    fs->upload(entry.path, ref.path);
 }
 
 void FilePanel::remove(const QString &id)
@@ -1684,10 +1746,20 @@ void FilePanel::remove(const QString &id)
     const int index = m_store->indexOf(id);
     if (index < 0)
         return;
-    const auto answer = QMessageBox::question(this, tr("移除文件"),
-                                              tr("从文件区移除「%1」？电脑上的文件不会删").arg(m_store->at(index).name));
-    if (answer == QMessageBox::Yes)
-        m_store->remove(index);
+    const FileEntry entry = m_store->at(index);
+    // 云端已删除的：本机副本是软件下载的(在缓存目录里)，移除就连它一起删，不然没人管了
+    const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(entry.remote));
+    const bool dropCache = entry.remoteGone && !cache.isEmpty()
+                           && QFileInfo(entry.path).absoluteFilePath() == QFileInfo(cache).absoluteFilePath();
+    const auto answer = QMessageBox::question(
+        this, tr("移除文件"),
+        dropCache ? tr("从文件区移除「%1」？\n此文件已在云端删除，本机副本(包括修改)将一并删除").arg(entry.name)
+                  : tr("从文件区移除「%1」？电脑上的文件不会删").arg(entry.name));
+    if (answer != QMessageBox::Yes)
+        return;
+    m_store->remove(index);
+    if (dropCache)
+        QFile::remove(cache);
 }
 
 void FilePanel::findInFolder()

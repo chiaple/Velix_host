@@ -1,5 +1,6 @@
 #include "data/remotefoldersync.h"
 
+#include <QFile>
 #include <QFileInfo>
 #include <algorithm>
 #include <QPointer>
@@ -174,6 +175,14 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
         }
     }
     result.added = apply(store, folder, connectionId, root, files);
+    for (int i = 0; i < store->count(); ++i) {  // 云端又有了(别人重新上传)：不再算「云端已删除」
+        FileEntry entry = store->at(i);
+        if (entry.remoteGone && onlineFiles.contains(RemoteRef::parse(entry.remote).path)
+            && RemoteRef::parse(entry.remote).connectionId == connectionId) {
+            entry.remoteGone = false;
+            store->update(i, entry);
+        }
+    }
 
     // 在线已经没有的：这一层的在线文件、关联着这一层子文件夹的文件区文件夹
     auto belongsHere = [&](const QString &remoteText, RemoteRef *out) {
@@ -205,24 +214,41 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
                 goneIds.append(entry.id);
         }
     }
-    // 已经保存到本机的(本机副本还在)：不移除，变成普通的本机文件(去掉在线来源)，用户保存下来的不能悄悄没了
+    // 跟云端走：云端删了的，文件区条目和下载到本机的副本一起删。
+    // 只有本机副本下载后被改过的留着(标「云端已删除」)，用户的改动不能悄悄没了
     QStringList removeIds;
+    QStringList deleteCaches;
     for (const QString &id : std::as_const(goneIds)) {
         const int index = store->indexOf(id);
-        if (index < 0)
+        if (index < 0 || removeIds.contains(id))
             continue;
         FileEntry entry = store->at(index);
-        if (QFileInfo(entry.path).isFile()) {
-            entry.remote.clear();
+        if (entry.remoteGone) {
+            ++result.kept;  // 上次就留下了，等用户决定
+            continue;
+        }
+        if (entry.localCopyModified()) {
+            entry.remoteGone = true;
             store->update(index, entry);
             ++result.kept;
-        } else {
-            removeIds.append(id);
+            continue;
         }
+        removeIds.append(id);
+        // 只删软件下载的(在缓存目录里)；关联的是用户自己的文件不动
+        const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(entry.remote));
+        if (!cache.isEmpty() && QFileInfo(entry.path).absoluteFilePath() == QFileInfo(cache).absoluteFilePath())
+            deleteCaches.append(cache);
     }
     result.removed = int(removeIds.size());
     if (!removeIds.isEmpty())
         store->removeFiles(removeIds);
+    for (const QString &cache : std::as_const(deleteCaches)) {
+        bool stillUsed = false;  // 别的条目(同一个在线文件添加了两次)还指着它就不删
+        for (int i = 0; i < store->count() && !stillUsed; ++i)
+            stillUsed = QFileInfo(store->at(i).path).absoluteFilePath() == QFileInfo(cache).absoluteFilePath();
+        if (!stillUsed)
+            QFile::remove(cache);
+    }
     for (const QString &gone : std::as_const(goneFolders)) {
         // 先删最里层的，免得子文件夹被挪到上一层留下来
         QStringList nested;
@@ -232,8 +258,16 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
         std::sort(nested.begin(), nested.end(), [](const QString &a, const QString &b) {
             return FileStore::folderDepth(a) > FileStore::folderDepth(b);
         });
-        for (const QString &f : std::as_const(nested))
-            store->removeFolder(f);
+        for (const QString &f : std::as_const(nested)) {
+            // 里面还有留下的文件(本机改过的、用户自己放进去的)：文件夹留着、不再关联云端，文件不挪位置
+            bool hasFiles = false;
+            for (int i = 0; i < store->count() && !hasFiles; ++i)
+                hasFiles = store->at(i).folder == f || store->at(i).folder.startsWith(f + QLatin1Char('/'));
+            if (hasFiles)
+                store->setFolderRemote(f, QString());
+            else
+                store->removeFolder(f);
+        }
     }
     blocker.unblock();
     if (result.added || result.removed || result.kept || remoteChanged || store->folders() != foldersBefore

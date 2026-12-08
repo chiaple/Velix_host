@@ -7,6 +7,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QStandardPaths>
 #include <QTimeZone>
 #include <QTimer>
 
@@ -582,39 +583,78 @@ void TestRemoteFs::remoteFolderLiveRefresh()
     names.sort();
     QCOMPARE(names, (QStringList{QStringLiteral("a"), QStringLiteral("d"), QStringLiteral("x")}));
 
-    // a.mp4 已保存到本机，然后在线删了：留下来变成本机文件，不移除
-    QTemporaryDir dir;
-    const QString copy = dir.filePath(QStringLiteral("a.mp4"));
-    {
-        QFile file(copy);
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write("x");
-    }
-    for (int i = 0; i < store.count(); ++i) {
-        if (store.at(i).name == QLatin1String("a")) {
+    // 跟云端走：a.mp4 保存到本机后在线删了，条目和本机副本一起删；
+    // d.mp4 保存后本机改过，在线删了：留下，标「云端已删除」，在线来源保留(以后可以传回去)
+    QStandardPaths::setTestModeEnabled(true);
+    auto saveLocally = [&store](const QString &name, bool modify) {
+        for (int i = 0; i < store.count(); ++i) {
+            if (store.at(i).name != name)
+                continue;
             FileEntry saved = store.at(i);
-            saved.path = copy;
+            const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(saved.remote));
+            QDir().mkpath(QFileInfo(cache).absolutePath());
+            QFile file(cache);
+            file.open(QIODevice::WriteOnly);
+            file.write("x");
+            file.close();
+            saved.path = cache;
+            saved.markSaved();
+            if (modify)
+                saved.savedAt -= 60000;  // 相当于下载之后又改过
             store.update(i, saved);
+            return cache;
         }
-    }
+        return QString();
+    };
+    const QString cacheA = saveLocally(QStringLiteral("a"), false);
+    const QString cacheD = saveLocally(QStringLiteral("d"), true);
+    QVERIFY(QFileInfo::exists(cacheA) && QFileInfo::exists(cacheD));
+    // 再放一个在线子文件夹 2025，里面的文件本机改过
+    store.addFolder(QStringLiteral("2025"), folder);
+    store.setFolderRemote(QStringLiteral("盘/2025"), QStringLiteral("c1:/Data/2025"));
+    RemoteFolderSync::applyLive(&store, QStringLiteral("盘/2025"), QStringLiteral("c1"), QStringLiteral("/Data/2025"),
+                                {fakeItem(QStringLiteral("/Data/2025/e.mov"), false)});
+    const QString cacheE = saveLocally(QStringLiteral("e"), true);
+
+    items = {};
+    result = RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"), items);
+    QCOMPARE(result.removed, 1);  // a
+    QCOMPARE(result.kept, 2);     // d、2025/e
+    QVERIFY(!QFileInfo::exists(cacheA));
+    QVERIFY(QFileInfo::exists(cacheD));
+    QVERIFY(QFileInfo::exists(cacheE));
+    auto entryNamed = [&store](const QString &name) -> const FileEntry * {
+        for (int i = 0; i < store.count(); ++i)
+            if (store.at(i).name == name)
+                return &store.at(i);
+        return nullptr;
+    };
+    QVERIFY(!entryNamed(QStringLiteral("a")));
+    QVERIFY(entryNamed(QStringLiteral("d")) && entryNamed(QStringLiteral("d"))->remoteGone);
+    QCOMPARE(entryNamed(QStringLiteral("d"))->remote, QStringLiteral("c1:/Data/d.mp4"));
+    QVERIFY(entryNamed(QStringLiteral("x")));  // 用户自己的本机文件不动
+    // 子文件夹云端删了，但里面有留下的文件：文件夹留着、不再关联云端，文件不挪位置
+    QVERIFY(store.folders().contains(QStringLiteral("盘/2025")));
+    QVERIFY(store.folderRemote(QStringLiteral("盘/2025")).isEmpty());
+    QCOMPARE(entryNamed(QStringLiteral("e"))->folder, QStringLiteral("盘/2025"));
+
+    // 再读一次：还在等用户决定，不重复处理
+    result = RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"), items);
+    QCOMPARE(result.removed, 0);
+    QVERIFY(entryNamed(QStringLiteral("d"))->remoteGone);
+    // 云端又有了 d.mp4：不再算「云端已删除」
     items = {fakeItem(QStringLiteral("/Data/d.mp4"), false)};
-    result = RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"), items);
-    QCOMPARE(result.removed, 0);
-    QCOMPARE(result.kept, 1);
-    bool found = false;
-    for (int i = 0; i < store.count(); ++i) {
-        if (store.at(i).name == QLatin1String("a")) {
-            found = true;
-            QVERIFY(store.at(i).remote.isEmpty());
-            QCOMPARE(store.at(i).path, copy);
-            QCOMPARE(store.at(i).folder, folder);
-        }
-    }
-    QVERIFY(found);
-    // 再读一次：它已经是本机文件，不再动它
-    result = RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"), items);
-    QCOMPARE(result.kept, 0);
-    QCOMPARE(result.removed, 0);
+    RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"), items);
+    QVERIFY(!entryNamed(QStringLiteral("d"))->remoteGone);
+    QFile::remove(cacheD);
+    QFile::remove(cacheE);
+
+    // savedAt、remoteGone 存进布局，重开还在
+    FileStore reloaded;
+    reloaded.loadJson(store.toJson());
+    for (int i = 0; i < reloaded.count(); ++i)
+        if (reloaded.at(i).name == QLatin1String("e"))
+            QVERIFY(reloaded.at(i).remoteGone && reloaded.at(i).savedAt > 0);
 }
 
 void TestRemoteFs::folderRemoteFollowsFolder()

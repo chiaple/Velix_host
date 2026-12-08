@@ -754,6 +754,8 @@ void RemoteBrowserDialog::addSelected()
             if (existing >= 0) {
                 FileEntry entry = m_files->at(existing);
                 entry.path = localFile;
+                entry.markSaved();
+                entry.remoteGone = false;
                 m_files->update(existing, entry);
             } else {
                 FileEntry entry;
@@ -761,6 +763,7 @@ void RemoteBrowserDialog::addSelected()
                 entry.path = localFile;
                 entry.remote = remote;
                 entry.folder = m_folder;
+                entry.markSaved();
                 m_files->add(entry);
             }
             ++m_added;

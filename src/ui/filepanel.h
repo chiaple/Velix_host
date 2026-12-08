@@ -107,6 +107,7 @@ private:
     void saveFolderLocally(const QString &folder);
     void saveNextInFolder(const QString &folder);
     void releaseFolderLocally(const QString &folder);
+    void uploadBack(const QString &id);  // 云端已删除、本机改过的传回云端
     struct FolderSaveState
     {
         int online = 0;  // 文件夹(连同子文件夹)里的在线文件

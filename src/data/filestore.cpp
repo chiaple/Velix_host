@@ -2,6 +2,7 @@
 
 #include <QSet>
 
+#include <QDateTime>
 #include <QDirIterator>
 #include <QHash>
 #include <QFile>
@@ -17,6 +18,19 @@
 QString FileEntry::fileName() const
 {
     return QFileInfo(path).fileName();
+}
+
+void FileEntry::markSaved()
+{
+    const QFileInfo info(path);
+    savedAt = info.isFile() ? info.lastModified().toMSecsSinceEpoch() : 0;
+}
+
+bool FileEntry::localCopyModified() const
+{
+    const QFileInfo info(path);
+    // 差 2 秒以内不算(FAT、SMB 上的时间只精确到 2 秒)
+    return savedAt > 0 && info.isFile() && qAbs(info.lastModified().toMSecsSinceEpoch() - savedAt) > 2000;
 }
 
 bool FileEntry::read(QByteArray *data, QString *error) const
@@ -549,6 +563,10 @@ QJsonArray FileStore::toJson() const
             json.insert("remote", file.remote);
         if (file.favorite)
             json.insert("favorite", true);
+        if (file.savedAt > 0)
+            json.insert("savedAt", double(file.savedAt));
+        if (file.remoteGone)
+            json.insert("remoteGone", true);
         if (file.hasLegacyOptions)  // 老版本设的传输方式原样留着(老流程还要用)
             json.insert("transfer", file.legacyOptions.toJson());
         if (!file.tags.isEmpty())
@@ -580,6 +598,8 @@ void FileStore::loadJson(const QJsonArray &array)
         file.path = json.value("path").toString();
         file.remote = json.value("remote").toString();
         file.favorite = json.value("favorite").toBool();
+        file.savedAt = qint64(json.value("savedAt").toDouble());
+        file.remoteGone = json.value("remoteGone").toBool();
         file.folder = json.value("folder").toString().trimmed();
         for (const QJsonValue &tag : json.value("tags").toArray()) {
             const QString text = tag.toString().trimmed();
