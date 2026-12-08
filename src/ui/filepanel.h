@@ -72,6 +72,10 @@ public:
     // manual：用户点了「刷新」——不管刚读过没有都读，出错弹窗；否则 30 秒内读过就不再读，出错只写在标题上。
     // 不是在线文件夹、正在读、刚读过返回空
     RemoteFolderSync *refreshRemoteFolder(const QString &folder, bool manual = false);
+    // 在线文件保存到本机 / 释放本机副本 / 云端已删除的传回云端(文件管理器控件也用)
+    void saveToLocal(const QString &id) { updateFromRemote(id); }
+    void releaseLocal(const QString &id) { releaseLocalCopy(id); }
+    void uploadToCloud(const QString &id) { uploadBack(id); }
 
 signals:
     void sendRequested(const QString &fileId);

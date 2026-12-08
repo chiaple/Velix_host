@@ -1514,7 +1514,7 @@
  "在线文件夹": "Online Folder",
  "在线文件夹「%1」读取失败：\n%2": "Failed to read online folder \"%1\":\n%2",
  "在线文件夹所属的在线位置连接已删除": "The online location connection for this folder has been deleted",
- "在线文件需先在侧边栏「文件」中单击云图标保存到本机，才能打开": "Online files must be saved to this computer first (click the cloud icon in the sidebar's \"Files\") before they can be opened",
+ "在线文件需先保存到本机才能打开：单击右侧的云图标，或右键选择「保存到本机」": "Online files must be saved to this computer before opening: click the cloud icon on the right, or right-click and choose \"Save to This Computer\"",
  "在线文件，尚未下载到本机": "Online file, not yet downloaded",
  "在线视频地址（http / https、rtsp），按回车播放": "Online video URL (http / https, rtsp); press Enter to play",
  "在表格下方显示「写入其他参数」": "Show \"Write other parameters\" below table",

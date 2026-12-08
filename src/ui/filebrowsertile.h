@@ -45,12 +45,19 @@ public:
     static constexpr int kPathRole = Qt::UserRole + 4;
     static constexpr int kRemoteRole = Qt::UserRole + 5;
     static constexpr int kMissingRole = Qt::UserRole + 6;
+    // 在线文件的状态：0 不是在线文件，1 没保存到本机(云)，2 已保存(绿色勾)，3 云端已删除、本机改过(上传)
+    static constexpr int kSaveRole = Qt::UserRole + 7;
+    enum Save { NotOnline = 0, Unsaved = 1, Saved = 2, RemoteGone = 3 };
 
 signals:
     // 双击视频(或右键「播放」)：工作台交给视频播放器控件
     void playRequested(const QString &fileId);
     // 进了一个文件夹(在线文件夹要实时读一下)：工作台转给主窗口，文件区去读
     void folderOpened(const QString &folder);
+    // 在线文件：保存到本机 / 释放本机副本 / 上传回云端(下载、上传归文件区管，工作台转给它)
+    void saveRequested(const QString &fileId);
+    void releaseRequested(const QString &fileId);
+    void uploadBackRequested(const QString &fileId);
 
 protected:
     QJsonObject saveSettings() const override;
@@ -66,6 +73,7 @@ private:
     void updateStatus();
     void setThumbSize(int size);
     void updateFavoritesIcon();
+    void saveAction(const QString &id, int state);  // 按状态发对应的请求
 
     FileStore *m_files;
     View m_view = View::Grid;

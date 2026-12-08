@@ -29,6 +29,7 @@ private slots:
     void browsesFoldersAndFilters();
     void playsVideoAndKeepsSettings();
     void makesThumbnails();
+    void savesOnlineFiles();
 
 private:
     QTemporaryDir m_dir;
@@ -193,6 +194,58 @@ void TestFileBrowser::makesThumbnails()
     QVERIFY2(!frame.isNull(), "视频缩略图没生成");
     QCOMPARE(frame.size(), QSize(160, 90));
 #endif
+}
+
+// 在线文件：列表视图每行右边是云 / 绿色勾(跟侧边栏一样)，点了请求保存 / 释放；右键菜单里也有
+void TestFileBrowser::savesOnlineFiles()
+{
+    QTemporaryDir dir;
+    const QString savedPath = dir.filePath(QStringLiteral("b.mp4"));
+    QFile file(savedPath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    FileStore files;
+    const QString nas = files.addFolder(QStringLiteral("NAS"));
+    files.setFolderRemote(nas, QStringLiteral("c1:/"));
+    FileEntry unsaved = entry("u", "未保存", dir.filePath(QStringLiteral("a.mp4")), nas);
+    unsaved.remote = QStringLiteral("c1:/a.mp4");
+    files.add(unsaved);
+    FileEntry saved = entry("s", "已保存", savedPath, nas);
+    saved.remote = QStringLiteral("c1:/b.mp4");
+    files.add(saved);
+    files.add(entry("l", "本机", savedPath, QString()));
+
+    ExposedBrowser tile(QStringLiteral("文件管理器"), &files);
+    tile.resize(420, 320);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    tile.openFolder(nas);
+    tile.setView(FileBrowserTile::View::List);
+    auto *list = tile.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QSignalSpy save(&tile, &FileBrowserTile::saveRequested);
+    QSignalSpy release(&tile, &FileBrowserTile::releaseRequested);
+    auto itemOf = [list](const QString &id) {
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->data(FileBrowserTile::kIdRole).toString() == id)
+                return list->item(i);
+        return static_cast<QListWidgetItem *>(nullptr);
+    };
+    QCOMPARE(itemOf("u")->data(FileBrowserTile::kSaveRole).toInt(), int(FileBrowserTile::Unsaved));
+    QCOMPARE(itemOf("s")->data(FileBrowserTile::kSaveRole).toInt(), int(FileBrowserTile::Saved));
+    auto clickButton = [list](QListWidgetItem *item) {
+        const QRect row = list->visualItemRect(item);
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(row.right() - 20, row.center().y()));
+    };
+    clickButton(itemOf("u"));
+    QCOMPARE(save.count(), 1);
+    QCOMPARE(save.first().first().toString(), QStringLiteral("u"));
+    clickButton(itemOf("s"));
+    QCOMPARE(release.count(), 1);
+    // 点在名字上不触发
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, list->visualItemRect(itemOf("u")).center() - QPoint(100, 0));
+    QCOMPARE(save.count(), 1);
+    tile.openFolder(QString());
+    QCOMPARE(itemOf("l")->data(FileBrowserTile::kSaveRole).toInt(), int(FileBrowserTile::NotOnline));
 }
 
 QTEST_MAIN(TestFileBrowser)

@@ -711,6 +711,9 @@ void MainWindow::connectSending()
     connect(m_filePanel, &FilePanel::sendRequested, this, &MainWindow::sendFile);
     connect(m_workspace, &Workspace::remoteFolderOpened, m_filePanel,
             [this](const QString &folder) { m_filePanel->refreshRemoteFolder(folder); });
+    connect(m_workspace, &Workspace::fileSaveRequested, m_filePanel, &FilePanel::saveToLocal);
+    connect(m_workspace, &Workspace::fileReleaseRequested, m_filePanel, &FilePanel::releaseLocal);
+    connect(m_workspace, &Workspace::fileUploadBackRequested, m_filePanel, &FilePanel::uploadToCloud);
     // 侧边栏文件区双击视频：放到工作台的视频播放器里(跟文件管理器控件双击一样)
     connect(m_filePanel, &FilePanel::fileActivated, this, [this](const QString &id) {
         const int index = m_files->indexOf(id);

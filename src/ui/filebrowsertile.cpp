@@ -42,6 +42,12 @@ public:
 
     int imageHeight() const { return thumb * 2 / 3; }
 
+    // 列表视图一行右边的在线按钮(云 / 绿色勾 / 上传)，点击判断也用它
+    static QRect saveIconRect(const QRect &row)
+    {
+        return QRect(row.right() - 30, row.center().y() - 10, 20, 20);
+    }
+
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
     {
         if (view == FileBrowserTile::View::List)
@@ -161,6 +167,20 @@ public:
             if (kind == ThumbnailCache::Kind::Video && !image.isNull())
                 drawBadge(painter, QStringLiteral("video-play"), QStringLiteral("text"), thumbRect.center(), 7);
             QRectF text(thumbRect.right() + 10, card.top(), card.right() - thumbRect.right() - 20, card.height());
+            // 在线文件：最右边是保存到本机的按钮(跟侧边栏文件区一样)
+            if (const int save = index.data(FileBrowserTile::kSaveRole).toInt(); save != FileBrowserTile::NotOnline) {
+                const QRect button = saveIconRect(option.rect);
+                const bool overButton = hover && button.contains(option.widget ? option.widget->mapFromGlobal(QCursor::pos()) : QPoint());
+                const QString icon = save == FileBrowserTile::Saved      ? QStringLiteral("check")
+                                     : save == FileBrowserTile::Unsaved ? QStringLiteral("cloud")
+                                                                        : QStringLiteral("arrow-up");
+                const QString color = save == FileBrowserTile::Saved      ? QStringLiteral("success")
+                                      : save == FileBrowserTile::RemoteGone ? QStringLiteral("accent")
+                                      : overButton                       ? QStringLiteral("text")
+                                                                         : QStringLiteral("mutedText");
+                drawIcon(painter, icon, color, 14, QRectF(button).center());
+                text.setRight(button.left() - 8);
+            }
             painter->setFont(metaFont);
             const int metaWidth = QFontMetrics(metaFont).horizontalAdvance(meta);
             painter->setPen(Theme::color(QStringLiteral("mutedText")));
@@ -428,6 +448,10 @@ void FileBrowserTile::refresh()
         item->setData(kPathRole, entry.path);
         item->setData(kRemoteRole, entry.remote);
         item->setData(kMissingRole, !local && entry.remote.isEmpty());
+        item->setData(kSaveRole, entry.remote.isEmpty() ? NotOnline
+                                 : entry.remoteGone && local ? RemoteGone
+                                 : local                     ? Saved
+                                                             : Unsaved);
         QString tip = entry.fileName().isEmpty() ? entry.name : entry.fileName();
         tip += QLatin1Char('\n') + meta;
         if (!entry.tags.isEmpty())
@@ -486,9 +510,21 @@ void FileBrowserTile::activate(QListWidgetItem *item)
     if (local) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(entry.path));
     } else if (!entry.remote.isEmpty()) {
-        showMessage(tr("在线文件需先在侧边栏「文件」中单击云图标保存到本机，才能打开"), true);
+        showMessage(tr("在线文件需先保存到本机才能打开：单击右侧的云图标，或右键选择「保存到本机」"), true);
     } else {
         showMessage(tr("文件「%1」不存在，可在侧边栏「文件」中使用「在文件夹中查找…」找回").arg(item->text()), true);
+    }
+}
+
+void FileBrowserTile::saveAction(const QString &id, int state)
+{
+    if (state == Unsaved) {
+        showMessage(tr("正在保存到本机…"), false);
+        emit saveRequested(id);
+    } else if (state == Saved) {
+        emit releaseRequested(id);
+    } else if (state == RemoteGone) {
+        emit uploadBackRequested(id);
     }
 }
 
@@ -511,6 +547,13 @@ void FileBrowserTile::fillContextMenu(QMenu *menu)
             connect(open, &QAction::triggered, this, [this, item] { activate(item); });
             connect(menu->addAction(entry.favorite ? tr("取消收藏") : tr("收藏")), &QAction::triggered, this,
                     [this, id, favorite = entry.favorite] { m_files->setFavorite(id, !favorite); });
+            const int save = item->data(kSaveRole).toInt();
+            if (save != NotOnline) {
+                QAction *saveItem = menu->addAction(save == Unsaved ? tr("保存到本机")
+                                                    : save == Saved ? tr("释放本机副本")
+                                                                    : tr("上传回云端"));
+                connect(saveItem, &QAction::triggered, this, [this, id, save] { saveAction(id, save); });
+            }
             QAction *reveal = menu->addAction(tr("在系统文件管理器中显示"));
             reveal->setEnabled(local);
             connect(reveal, &QAction::triggered, this, [path = entry.path] {
@@ -537,6 +580,21 @@ bool FileBrowserTile::eventFilter(QObject *watched, QEvent *event)
         if (wheel->modifiers() & Qt::ControlModifier) {  // Ctrl + 滚轮：缩略图变大 / 变小
             setThumbSize(m_thumbSize + (wheel->angleDelta().y() > 0 ? 16 : -16));
             return true;
+        }
+    }
+    // 列表视图：点在线文件右边的按钮(云 / 勾 / 上传)
+    if (watched == m_items->viewport() && m_view == View::List
+        && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick)) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        QListWidgetItem *item = m_items->itemAt(mouse->position().toPoint());
+        if (item && mouse->button() == Qt::LeftButton) {
+            const int save = item->data(kSaveRole).toInt();
+            if (save != NotOnline
+                && FileBrowserDelegate::saveIconRect(m_items->visualItemRect(item)).contains(mouse->position().toPoint())) {
+                if (event->type() == QEvent::MouseButtonPress)
+                    saveAction(item->data(kIdRole).toString(), save);
+                return true;
+            }
         }
     }
     if (watched == m_items && event->type() == QEvent::KeyPress) {
