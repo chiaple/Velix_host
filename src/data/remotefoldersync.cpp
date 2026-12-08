@@ -1,8 +1,10 @@
 #include "data/remotefoldersync.h"
 
 #include <QFileInfo>
+#include <algorithm>
 #include <QPointer>
 #include <QSet>
+#include <QSignalBlocker>
 
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
@@ -72,7 +74,9 @@ void RemoteFolderSync::onListed(const QString &path, const QList<RemoteItem> &it
         if (isHidden(item.name))
             continue;
         if (item.isDir) {
-            if (depthBelow(m_root, item.path) <= kMaxDepth)
+            if (!m_recursive)
+                m_files.append(item);  // 实时模式：子文件夹也交出去，展开时再读
+            else if (depthBelow(m_root, item.path) <= kMaxDepth)
                 m_pending.append(item.path);
             continue;
         }
@@ -127,8 +131,104 @@ int RemoteFolderSync::apply(FileStore *store, const QString &folder, const QStri
     return int(added.size());
 }
 
+// 在线路径的上一层：/a/b/c.mp4 → /a/b，/c.mp4 → /
+static QString remoteParent(const QString &path)
+{
+    const int slash = path.lastIndexOf(QLatin1Char('/'));
+    return slash <= 0 ? QStringLiteral("/") : path.left(slash);
+}
+
+RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const QString &folder,
+                                                         const QString &connectionId, const QString &rootPath,
+                                                         const QList<RemoteItem> &items)
+{
+    LiveResult result;
+    // 下面要建文件夹、加文件、删文件好几步，每步都发 changed 文件区就重建好几次：先挡住，最后只发一次
+    const QStringList foldersBefore = store->folders();
+    const int countBefore = store->count();
+    QSignalBlocker blocker(store);
+    bool remoteChanged = false;
+    QString root = rootPath;
+    if (root.size() > 1 && root.endsWith(QLatin1Char('/')))
+        root.chop(1);
+    QSet<QString> onlineFiles;  // 在线路径
+    QSet<QString> onlineDirs;
+    QList<RemoteItem> files;
+    for (const RemoteItem &item : items) {
+        if (isHidden(item.name) || remoteParent(item.path) != root)
+            continue;
+        if (item.isDir) {
+            onlineDirs.insert(item.path);
+            // 子文件夹：文件区里建同名的(已有就用它)，关联在线的那个文件夹，展开时再读
+            QString sub = store->addFolder(item.name, folder);
+            if (sub.isEmpty())
+                sub = folder.isEmpty() ? item.name : folder + QLatin1Char('/') + item.name;
+            const QString remote = RemoteRef{connectionId, item.path}.toString();
+            if (store->folderRemote(sub) != remote) {
+                store->setFolderRemote(sub, remote);
+                remoteChanged = true;
+            }
+        } else {
+            onlineFiles.insert(item.path);
+            files.append(item);
+        }
+    }
+    result.added = apply(store, folder, connectionId, root, files);
+
+    // 在线已经没有的：这一层的在线文件、关联着这一层子文件夹的文件区文件夹
+    auto belongsHere = [&](const QString &remoteText, RemoteRef *out) {
+        const RemoteRef ref = RemoteRef::parse(remoteText);
+        if (!ref.isValid() || ref.connectionId != connectionId || remoteParent(ref.path) != root)
+            return false;
+        *out = ref;
+        return true;
+    };
+    QStringList goneIds;
+    for (int i = 0; i < store->count(); ++i) {
+        const FileEntry &entry = store->at(i);
+        RemoteRef ref;
+        if (entry.folder == folder && belongsHere(entry.remote, &ref) && !onlineFiles.contains(ref.path))
+            goneIds.append(entry.id);
+    }
+    QStringList goneFolders;
+    for (const QString &sub : store->folders()) {
+        RemoteRef ref;
+        if (!sub.isEmpty() && FileStore::folderParent(sub) == folder && belongsHere(store->folderRemote(sub), &ref)
+            && !onlineDirs.contains(ref.path))
+            goneFolders.append(sub);
+    }
+    for (const QString &gone : std::as_const(goneFolders)) {
+        // 里面的在线文件一起去掉；用户自己放进去的本机文件留着(删文件夹时挪到上一层)
+        for (int i = 0; i < store->count(); ++i) {
+            const FileEntry &entry = store->at(i);
+            if ((entry.folder == gone || entry.folder.startsWith(gone + QLatin1Char('/'))) && !entry.remote.isEmpty())
+                goneIds.append(entry.id);
+        }
+    }
+    result.removed = int(goneIds.size());
+    if (!goneIds.isEmpty())
+        store->removeFiles(goneIds);
+    for (const QString &gone : std::as_const(goneFolders)) {
+        // 先删最里层的，免得子文件夹被挪到上一层留下来
+        QStringList nested;
+        for (const QString &f : store->folders())
+            if (f == gone || f.startsWith(gone + QLatin1Char('/')))
+                nested.append(f);
+        std::sort(nested.begin(), nested.end(), [](const QString &a, const QString &b) {
+            return FileStore::folderDepth(a) > FileStore::folderDepth(b);
+        });
+        for (const QString &f : std::as_const(nested))
+            store->removeFolder(f);
+    }
+    blocker.unblock();
+    if (result.added || result.removed || remoteChanged || store->folders() != foldersBefore
+        || store->count() != countBefore)
+        emit store->changed();
+    return result;
+}
+
 RemoteFolderSync *RemoteFolderSync::create(RemoteConnectionStore *connections, const RemoteRef &ref, FileStore *store,
-                                           const QString &folder, QObject *parent, QString *error)
+                                           const QString &folder, QObject *parent, QString *error, bool live)
 {
     const auto connection = connections->find(ref.connectionId);
     if (!connection) {
@@ -143,13 +243,26 @@ RemoteFolderSync *RemoteFolderSync::create(RemoteConnectionStore *connections, c
     connect(fs, &RemoteFs::credentialsChanged, connections,
             [connections, id = connection->id](const QString &secret) { connections->updatePassword(id, secret); });
     auto *sync = new RemoteFolderSync(fs, ref.path, fs);  // 跟着 fs 一起释放
+    sync->setRecursive(!live);
     const QString connectionId = connection->id;
     const QString root = ref.path;
     QPointer<FileStore> target(store);
     connect(sync, &RemoteFolderSync::finished, sync,
-            [sync, fs, target, folder, connectionId, root](const QList<RemoteItem> &files, const QString &error,
-                                                          bool truncated) {
-                const int added = target ? apply(target, folder, connectionId, root, files) : 0;
+            [sync, fs, target, folder, connectionId, root, live](const QList<RemoteItem> &files, const QString &error,
+                                                                bool truncated) {
+                int added = 0;
+                if (target && live && error.isEmpty() && !truncated) {
+                    const LiveResult result = applyLive(target, folder, connectionId, root, files);
+                    added = result.added;
+                    sync->m_removed = result.removed;
+                } else if (target) {
+                    // 列失败、没列完时不移除东西(不知道哪些是真没了)，只补上列到的
+                    QList<RemoteItem> onlyFiles;
+                    for (const RemoteItem &item : files)
+                        if (!item.isDir)
+                            onlyFiles.append(item);
+                    added = apply(target, folder, connectionId, root, onlyFiles);
+                }
                 emit sync->done(added, error, truncated);
                 fs->deleteLater();
             });

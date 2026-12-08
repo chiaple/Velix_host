@@ -540,8 +540,8 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     connect(m_addOnline, &QPushButton::clicked, this, &RemoteBrowserDialog::addOnline);
     m_addFolder = new QPushButton(tr("添加文件夹"), this);
     m_addFolder->setObjectName(QStringLiteral("remoteAddFolder"));
-    m_addFolder->setToolTip(tr("把选中的文件夹(未选中文件夹时为当前文件夹)连同子文件夹里的文件添加为在线文件，"
-                               "文件区里建同名文件夹；以后可在文件夹菜单里「与在线文件夹同步」"));
+    m_addFolder->setToolTip(tr("将选中的文件夹(未选中文件夹时为当前文件夹)添加到文件区，内容实时读取："
+                               "展开该文件夹或其子文件夹时自动读取最新内容，在线新增、删除的文件随之更新"));
     connect(m_addFolder, &QPushButton::clicked, this, &RemoteBrowserDialog::addFolder);
     m_upload->setObjectName(QStringLiteral("remoteUpload"));
     m_upload->setToolTip(tr("把本机文件上传到当前在线文件夹"));
@@ -828,7 +828,7 @@ void RemoteBrowserDialog::addFolder()
         }
     }
     const RemoteRef ref{connection->id, remotePath};
-    // 已经关联过这个在线文件夹：直接同步那个文件夹；没有就在当前文件区文件夹下建同名的(重名加序号)
+    // 已经关联过这个在线文件夹：直接重新读取那个文件夹；没有就在当前文件区文件夹下建同名的(重名加序号)
     QString target;
     for (const QString &folder : m_files->folders())
         if (!folder.isEmpty() && m_files->folderRemote(folder) == ref.toString())

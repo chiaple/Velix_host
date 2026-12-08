@@ -709,6 +709,8 @@ void MainWindow::connectSending()
 {
     // 文件：文件区的「发送」、命令行「文件」菜单里选的 -> 传输；菜单里的「添加文件…」 -> 切到文件标签添加
     connect(m_filePanel, &FilePanel::sendRequested, this, &MainWindow::sendFile);
+    connect(m_workspace, &Workspace::remoteFolderOpened, m_filePanel,
+            [this](const QString &folder) { m_filePanel->refreshRemoteFolder(folder); });
     // 侧边栏文件区双击视频：放到工作台的视频播放器里(跟文件管理器控件双击一样)
     connect(m_filePanel, &FilePanel::fileActivated, this, [this](const QString &id) {
         const int index = m_files->indexOf(id);

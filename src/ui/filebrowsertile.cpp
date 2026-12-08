@@ -339,6 +339,8 @@ void FileBrowserTile::openFolder(const QString &folder)
         m_search->clear();
     }
     refresh();
+    if (!m_folder.isEmpty() && m_files && !m_files->folderRemote(m_folder).isEmpty())
+        emit folderOpened(m_folder);
 }
 
 void FileBrowserTile::refresh()

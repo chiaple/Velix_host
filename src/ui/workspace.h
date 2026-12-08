@@ -156,6 +156,8 @@ signals:
     void imageReceived(int id, const QImage &image);
     void commandRequested(const QByteArray &data);  // 按钮控件要发的命令，交给主窗口发出去
     void flowRequested(const QString &flowId);
+    // 文件管理器控件进了一个在线文件夹：主窗口让文件区实时读一下
+    void remoteFolderOpened(const QString &folder);
     void collapsedChanged(bool collapsed);
     void pageChanged();  // 切换了页面
     void presentRequested(bool on);  // 右键「全屏显示这一页」/「退出全屏」，主窗口去做

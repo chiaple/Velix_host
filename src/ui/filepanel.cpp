@@ -368,6 +368,7 @@ QString FilePanel::fileInfoText(const FileEntry &entry, bool *missing)
 void FilePanel::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
+    refreshOpenRemoteFolders();
     if (m_dirty) {
         rebuild();
         return;
@@ -389,6 +390,24 @@ void FilePanel::showEvent(QShowEvent *event)
         }
         if (!missing && text != label->fullText())
             label->setFullText(text);
+    }
+}
+
+// 切到文件区：展开着(看得见)的在线文件夹读一下最新的。30 秒内读过的不读，一次最多读几个
+void FilePanel::refreshOpenRemoteFolders()
+{
+    constexpr int kMaxAtOnce = 6;
+    int started = 0;
+    for (const QString &folder : m_store->folders()) {
+        if (folder.isEmpty() || m_store->folderRemote(folder).isEmpty() || m_collapsed.contains(folder))
+            continue;
+        bool hidden = false;  // 上面哪层折叠着就看不见
+        for (QString parent = FileStore::folderParent(folder); !parent.isEmpty(); parent = FileStore::folderParent(parent))
+            hidden = hidden || m_collapsed.contains(parent);
+        if (hidden)
+            continue;
+        if (refreshRemoteFolder(folder) && ++started >= kMaxAtOnce)
+            break;
     }
 }
 
@@ -549,6 +568,8 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
             m_collapsed.insert(folder);
         QSettings().setValue("files/collapsedFolders", QStringList(m_collapsed.cbegin(), m_collapsed.cend()));
         rebuild();
+        if (!m_collapsed.contains(folder))
+            refreshRemoteFolder(folder);  // 展开在线文件夹：读一下最新的(30 秒内读过就不读)
     });
 
     // 右边的 ⋯：在这里添加文件、改名、删除(「未分类」只能添加文件)
@@ -561,10 +582,10 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     connect(menu->addAction(tr("在此添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
     connect(menu->addAction(tr("从在线位置添加…")), &QAction::triggered, this, [this, folder] { openRemote(folder); });
     if (!folder.isEmpty() && !m_store->folderRemote(folder).isEmpty()) {
-        QAction *sync = menu->addAction(m_syncingFolders.contains(folder) ? tr("正在同步…") : tr("与在线文件夹同步"));
+        QAction *sync = menu->addAction(m_syncingFolders.contains(folder) ? tr("正在读取…") : tr("刷新"));
         sync->setEnabled(!m_syncingFolders.contains(folder));
-        sync->setToolTip(tr("把在线文件夹里新增的文件添加进来(已添加的不重复，在线删除的不会自动移除)"));
-        connect(sync, &QAction::triggered, this, [this, folder] { syncRemoteFolder(folder); });
+        sync->setToolTip(tr("重新读取在线文件夹：新增的文件添加进来，在线已删除的移除。展开文件夹时也会自动读取"));
+        connect(sync, &QAction::triggered, this, [this, folder] { refreshRemoteFolder(folder, true); });
     }
     if (!folder.isEmpty()) {
         connect(menu->addAction(tr("新建子文件夹…")), &QAction::triggered, this, [this, folder] { newFolder(folder); });
@@ -1247,7 +1268,7 @@ void FilePanel::openRemote(const QString &folder)
 {
     RemoteBrowserDialog dialog(m_remote, m_store, folder, this);
     // 「添加文件夹」由文件区在后台读：窗口开着时显示进度，关掉也不停
-    dialog.setFolderSyncStarter([this](const QString &target) { return syncRemoteFolder(target, true); });
+    dialog.setFolderSyncStarter([this](const QString &target) { return refreshRemoteFolder(target, true); });
     dialog.exec();
 }
 
@@ -1263,28 +1284,33 @@ void FilePanel::setSyncNote(const QString &folder, const QString &note)
     }
 }
 
-RemoteFolderSync *FilePanel::syncRemoteFolder(const QString &folder, bool quiet)
+RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool manual)
 {
     const RemoteRef ref = RemoteRef::parse(m_store->folderRemote(folder));
     if (!ref.isValid() || m_syncingFolders.contains(folder))
         return nullptr;
+    constexpr qint64 kFreshMs = 30000;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!manual && m_lastRefresh.contains(folder) && now - m_lastRefresh.value(folder) < kFreshMs)
+        return nullptr;
     QString error;
     // 挂在文件区上(不是「在线位置」窗口)：关掉窗口也接着读
-    RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error);
+    RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error, true);
     if (!sync) {
-        QMessageBox::warning(this, tr("无法同步"), error);
+        if (manual)
+            QMessageBox::warning(this, tr("无法读取"), error);
+        else
+            setSyncNote(folder, tr("无法读取"));
         return nullptr;
     }
     m_syncingFolders.insert(folder);
     const QStringList foldersBefore = m_store->folders();
     setSyncNote(folder, tr("正在读取…"));
-    connect(sync, &RemoteFolderSync::progress, this, [this, folder](int, int files) {
-        setSyncNote(folder, tr("正在读取… 已找到 %n 个文件", nullptr, files));
-    });
     connect(sync, &RemoteFolderSync::done, this,
-            [this, folder, quiet, foldersBefore](int added, const QString &error, bool truncated) {
+            [this, sync, folder, manual, foldersBefore](int added, const QString &error, bool truncated) {
         m_syncingFolders.remove(folder);
-        // 在线文件夹带出来的新子文件夹先折叠：几十个子文件夹、几千个文件全展开，文件区会很长也会卡
+        m_lastRefresh.insert(folder, QDateTime::currentMSecsSinceEpoch());
+        // 新出现的子文件夹先折叠：展开时才去读它(一次读完整棵树又慢又卡)
         bool collapsedAny = false;
         for (const QString &f : m_store->folders()) {
             if (f.startsWith(folder + QLatin1Char('/')) && !foldersBefore.contains(f) && !m_collapsed.contains(f)) {
@@ -1299,27 +1325,23 @@ RemoteFolderSync *FilePanel::syncRemoteFolder(const QString &folder, bool quiet)
             else
                 m_dirty = true;
         }
-        // 标题上留几秒结果
-        setSyncNote(folder, error.isEmpty() ? tr("已新增 %n 个文件", nullptr, added) : tr("部分读取失败"));
-        QTimer::singleShot(8000, this, [this, folder] {
+        const int removed = sync->removed();
+        if (!error.isEmpty()) {
+            setSyncNote(folder, tr("读取失败"));
+            if (manual)
+                QMessageBox::warning(this, tr("读取失败"), tr("在线文件夹「%1」读取失败：\n%2").arg(FileStore::folderName(folder), error));
+        } else if (truncated) {
+            setSyncNote(folder, tr("文件过多，仅显示前 %1 个").arg(RemoteFolderSync::kMaxFiles));
+        } else if (added > 0 || removed > 0) {
+            setSyncNote(folder, removed > 0 ? tr("新增 %1 个，移除 %2 个").arg(added).arg(removed)
+                                            : tr("新增 %n 个文件", nullptr, added));
+        } else {
+            setSyncNote(folder, manual ? tr("已是最新") : QString());
+        }
+        QTimer::singleShot(error.isEmpty() ? 4000 : 10000, this, [this, folder] {
             if (!m_syncingFolders.contains(folder))
                 setSyncNote(folder, QString());
         });
-        const QString name = FileStore::folderName(folder);
-        if (!error.isEmpty()) {
-            QMessageBox::warning(this, tr("同步未完成"),
-                                 tr("文件夹「%1」新增 %2 个文件，部分文件夹读取失败：\n%3").arg(name).arg(added).arg(error));
-        } else if (quiet) {
-            return;
-        } else if (truncated) {
-            QMessageBox::information(this, tr("同步完成"),
-                                     tr("文件夹「%1」新增 %2 个文件(在线文件超过 %3 个，其余未添加)")
-                                         .arg(name).arg(added).arg(RemoteFolderSync::kMaxFiles));
-        } else {
-            QMessageBox::information(this, tr("同步完成"),
-                                     added > 0 ? tr("文件夹「%1」新增 %2 个文件").arg(name).arg(added)
-                                               : tr("文件夹「%1」没有新增的文件").arg(name));
-        }
     });
     sync->start();
     return sync;

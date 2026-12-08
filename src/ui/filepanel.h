@@ -63,10 +63,11 @@ public:
 #endif
     // 「在线位置」窗口(#10)：浏览 WebDAV 等，选中的文件下载到本机缓存后加进 folder
     void openRemote(const QString &folder = QString());
-    // 在线文件夹：补上在线位置里新增的文件。在后台读(属于文件区，关掉「在线位置」窗口也接着读)，
-    // 进度写在文件夹标题上。quiet：完成后不弹窗(「在线位置」窗口里添加的，窗口自己显示结果)，出错照样提示。
-    // 已经在读、关联不对返回空
-    RemoteFolderSync *syncRemoteFolder(const QString &folder, bool quiet = false);
+    // 在线文件夹实时读取：读在线文件夹这一层，让文件区跟在线的一致(新增的补上、在线删掉的去掉)；
+    // 子文件夹展开时再读它自己那一层。在后台读，进度写在文件夹标题上。
+    // manual：用户点了「刷新」——不管刚读过没有都读，出错弹窗；否则 30 秒内读过就不再读，出错只写在标题上。
+    // 不是在线文件夹、正在读、刚读过返回空
+    RemoteFolderSync *refreshRemoteFolder(const QString &folder, bool manual = false);
 
 signals:
     void sendRequested(const QString &fileId);
@@ -82,6 +83,7 @@ protected:
 
 private:
     void rebuild();
+    void refreshOpenRemoteFolders();
     QString fileInfoText(const FileEntry &entry, bool *missing);
     QWidget *createRow(int index);
     QWidget *createFolderHeader(const QString &folder, int count);
@@ -115,7 +117,8 @@ private:
     static constexpr int kRowsTotal = 200;
     bool m_dirty = false;  // 不在这个标签时文件区变了：切过来时重建
     QSet<QString> m_showAll;  // 点过「显示其余…」的文件夹(这次运行里一直全部显示)
-    QSet<QString> m_syncingFolders;  // 正在「与在线文件夹同步」的文件夹
+    QSet<QString> m_syncingFolders;  // 正在读取的在线文件夹
+    QHash<QString, qint64> m_lastRefresh;  // 在线文件夹 → 上次读完的时间(毫秒)，展开、切过来时 30 秒内不重读
     QHash<QString, QString> m_syncNotes;  // 文件夹 → 标题后面写的进度 / 结果
     QHash<QString, QPointer<QPushButton>> m_folderHeaders;  // 进度变了只改标题文字，不重建整个列表
     void setSyncNote(const QString &folder, const QString &note);

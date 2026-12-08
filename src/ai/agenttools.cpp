@@ -848,6 +848,15 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
             }
         }
         out.append(QStringLiteral("\n## Files"));
+        if (host.files) {
+            QStringList online;
+            for (const QString &folder : host.files->folders())
+                if (!folder.isEmpty() && !host.files->folderRemote(folder).isEmpty())
+                    online.append(folder);
+            if (!online.isEmpty())
+                out.append(QStringLiteral("Online folders (read live; a subfolder's files appear only after the user expands it in the file area): ")
+                           + online.join(QStringLiteral(", ")));
+        }
         if (!host.files || host.files->count() == 0) {
             out.append(QStringLiteral("(none)"));
         } else {

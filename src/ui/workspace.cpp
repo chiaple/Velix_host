@@ -820,6 +820,7 @@ Tile *Workspace::createTile(const QString &typeName)
         connect(browser, &FileBrowserTile::playRequested, this, [this, browser](const QString &id) {
             playInVideoTile(browser, id);
         });
+        connect(browser, &FileBrowserTile::folderOpened, this, &Workspace::remoteFolderOpened);
         tile = browser;
     }
     else if (type == QLatin1String("waveform"))

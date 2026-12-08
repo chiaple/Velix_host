@@ -49,6 +49,8 @@ public:
 signals:
     // 双击视频(或右键「播放」)：工作台交给视频播放器控件
     void playRequested(const QString &fileId);
+    // 进了一个文件夹(在线文件夹要实时读一下)：工作台转给主窗口，文件区去读
+    void folderOpened(const QString &folder);
 
 protected:
     QJsonObject saveSettings() const override;
