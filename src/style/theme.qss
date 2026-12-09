@@ -1107,6 +1107,28 @@ QLabel[role="commandName"] {
     font-weight: 600;
 }
 
+/* 可点击的路径(文件管理器顶上)：每段平时只是文字，鼠标放上去显出底色；当前位置加粗 */
+QToolButton[role="breadcrumb"] {
+    padding: 2px 5px;
+    border-radius: 4px;
+    color: @mutedText;
+}
+
+QToolButton[role="breadcrumb"]:hover {
+    background: @buttonHoverBg;
+    color: @text;
+}
+
+QToolButton[role="breadcrumb"][current="true"] {
+    color: @text;
+    font-weight: 600;
+}
+
+QLabel[role="breadcrumbSeparator"] {
+    color: @mutedText;
+    padding: 0px 1px;
+}
+
 QLabel[role="commandContent"] {
     color: @mutedText;
 }

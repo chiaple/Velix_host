@@ -1,5 +1,7 @@
 #include "ui/filebrowsertile.h"
 
+#include "ui/breadcrumb.h"
+
 #include <QApplication>
 #include <QCursor>
 #include <QDesktopServices>
@@ -21,7 +23,6 @@
 #include <QWheelEvent>
 
 #include "data/filestore.h"
-#include "ui/elidedlabel.h"
 #include "ui/theme.h"
 #include "ui/thumbnailcache.h"
 
@@ -235,7 +236,7 @@ public:
 } // namespace
 
 FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget *parent)
-    : Tile(title, parent), m_files(files), m_up(new QToolButton(this)), m_path(new ElidedLabel(QString(), this)),
+    : Tile(title, parent), m_files(files), m_up(new QToolButton(this)), m_path(new Breadcrumb(this)),
       m_search(new QLineEdit(this)), m_favorites(new QToolButton(this)), m_grid(new QToolButton(this)),
       m_list(new QToolButton(this)), m_items(new QListWidget(this)), m_status(new QLabel(this)),
       m_messageTimer(new QTimer(this))
@@ -244,7 +245,11 @@ FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget
     m_up->setToolTip(tr("上一级文件夹"));
     m_up->setAutoRaise(true);
     connect(m_up, &QToolButton::clicked, this, [this] { openFolder(FileStore::folderParent(m_folder)); });
-    m_path->setProperty("role", "commandName");
+    // 点路径里的哪一段就到哪一层
+    connect(m_path, &Breadcrumb::activated, this, [this](int depth) {
+        const QStringList parts = m_folder.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        openFolder(parts.mid(0, depth).join(QLatin1Char('/')));
+    });
 
     m_search->setPlaceholderText(tr("搜索文件"));
     m_search->setClearButtonEnabled(true);
@@ -426,15 +431,12 @@ void FileBrowserTile::refresh()
     const QString search = m_search->text().trimmed();
     const bool flat = !search.isEmpty() || m_favoritesOnly;  // 搜索、只看收藏时不分文件夹
     m_up->setEnabled(!flat && !m_folder.isEmpty());
-    QString location = tr("文件区");
     if (!search.isEmpty())
-        location = tr("搜索「%1」").arg(search);
+        m_path->setText(tr("搜索「%1」").arg(search));
     else if (m_favoritesOnly)
-        location = tr("收藏的文件");
-    else if (!m_folder.isEmpty())
-        location += QStringLiteral(" / ") + QString(m_folder).replace(QLatin1Char('/'), QStringLiteral(" / "));
-    m_path->setFullText(location);
-    m_path->setToolTip(location);
+        m_path->setText(tr("收藏的文件"));
+    else
+        m_path->setPath(tr("文件区"), m_folder.split(QLatin1Char('/'), Qt::SkipEmptyParts));
 
     // 文件夹在前
     if (!flat) {

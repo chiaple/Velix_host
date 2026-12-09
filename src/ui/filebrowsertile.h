@@ -2,7 +2,7 @@
 
 #include "ui/tile.h"
 
-class ElidedLabel;
+class Breadcrumb;
 class FileStore;
 class QLabel;
 class QLineEdit;
@@ -84,7 +84,7 @@ private:
     int m_thumbSize = 132;       // 方格视图里一格的宽度(Ctrl + 滚轮调)
 
     QToolButton *m_up;
-    ElidedLabel *m_path;
+    Breadcrumb *m_path;
     QLineEdit *m_search;
     QToolButton *m_favorites;
     QToolButton *m_grid;

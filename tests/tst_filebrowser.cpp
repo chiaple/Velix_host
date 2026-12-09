@@ -10,6 +10,7 @@
 #include <QToolButton>
 
 #include "data/filestore.h"
+#include "ui/breadcrumb.h"
 #include "ui/filebrowsertile.h"
 #include "ui/thumbnailcache.h"
 
@@ -109,6 +110,40 @@ void TestFileBrowser::browsesFoldersAndFilters()
     QCOMPARE(texts(list), QStringList({"旧录像"}));
     QVERIFY(list->item(0)->data(FileBrowserTile::kFavoriteRole).toBool());
     favorites->click();
+
+    // 路径能点：进到「录像/2024」，点中间的「录像」直接到那一层，点「文件区」回最上层
+    tile.openFolder(QStringLiteral("录像/2024"));
+    auto *path = tile.findChild<Breadcrumb *>();
+    QVERIFY(path);
+    QCOMPARE(path->text(), QStringLiteral("文件区 / 录像 / 2024"));
+    const auto segment = [&](const QString &name) -> QToolButton * {
+        for (QToolButton *button : path->findChildren<QToolButton *>())
+            if (button->property("role") == "breadcrumb" && button->text() == name)
+                return button;
+        return nullptr;
+    };
+    QVERIFY(segment(QStringLiteral("录像")));
+    segment(QStringLiteral("录像"))->click();
+    QCOMPARE(tile.folder(), QStringLiteral("录像"));
+    segment(QStringLiteral("文件区"))->click();
+    QCOMPARE(tile.folder(), QString());
+    // 搜索时显示一句文字，没有可点的段
+    search->setText(QStringLiteral("旧"));
+    QCOMPARE(path->text(), QStringLiteral("搜索「旧」"));
+    QVERIFY(!segment(QStringLiteral("文件区")));
+    search->clear();
+    // 太窄放不下：中间几级收进「…」，根和当前位置还在
+    files.addFolder(QStringLiteral("第一季度的全部测试录像"), QStringLiteral("录像/2024"));
+    tile.openFolder(QStringLiteral("录像/2024/第一季度的全部测试录像"));
+    path->resize(path->minimumSizeHint().width() * 3, path->height());
+    QVERIFY(segment(QStringLiteral("文件区"))->isVisible() || !path->isVisible());
+    QVERIFY(segment(QStringLiteral("录像"))->isHidden());
+    QToolButton *more = nullptr;
+    for (QToolButton *button : path->findChildren<QToolButton *>())
+        if (button->text() == QStringLiteral("…"))
+            more = button;
+    QVERIFY(more && !more->isHidden());
+    tile.openFolder(QStringLiteral("录像"));
 
     // 当前文件夹删掉了：退回上一层
     files.removeFolder(QStringLiteral("录像"));

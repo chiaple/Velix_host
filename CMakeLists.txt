@@ -592,6 +592,8 @@ qt_add_executable(appVelixHost
     src/ui/videotile.cpp
     src/ui/filebrowsertile.h
     src/ui/filebrowsertile.cpp
+    src/ui/breadcrumb.h
+    src/ui/breadcrumb.cpp
     src/ui/thumbnailcache.h
     src/ui/thumbnailcache.cpp
     src/ui/filegrid.h
@@ -1345,6 +1347,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     # 文件管理器控件：方格 / 列表、文件夹、搜索、收藏、缩略图(图片和视频)
     qt_add_executable(tst_filebrowser tests/tst_filebrowser.cpp
         src/ui/filebrowsertile.cpp src/ui/filebrowsertile.h
+        src/ui/breadcrumb.cpp src/ui/breadcrumb.h
         src/ui/thumbnailcache.cpp src/ui/thumbnailcache.h
         src/ui/localmediaserver.cpp src/ui/localmediaserver.h
         src/ui/elidedlabel.cpp src/ui/elidedlabel.h
