@@ -374,10 +374,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     });
     updateWatchedCopies();
     // 往在线文件夹里上传完了：重新读那个在线文件夹，新文件显示出来
-    connect(m_areaOps, &FileAreaOps::onlineFolderChanged, this, [this](const QString &folder) {
-        if (m_store->folders().contains(folder))
-            refreshRemoteFolder(folder, false);
-    });
+    connect(m_areaOps, &FileAreaOps::onlineFolderChanged, this, &FilePanel::rereadAfterChange);
     connect(m_areaOps, &FileAreaOps::progress, this, [this](const QString &text) {
         if (!text.isEmpty())
             showMessage(text);
@@ -2089,6 +2086,22 @@ void FilePanel::setSyncNote(const QString &folder, const QString &note, const QS
     }
 }
 
+// 在线文件夹里刚上传、新建、删除过：不受「30 秒内不重复读取」限制，马上重新读；正在读的等读完再读一次
+void FilePanel::rereadAfterChange(const QString &changed)
+{
+    QString folder = changed;
+    while (!folder.isEmpty() && m_store->folderRemote(folder).isEmpty())
+        folder = FileStore::folderParent(folder);
+    if (folder.isEmpty() || !m_store->folders().contains(folder))
+        return;
+    m_lastRefresh.remove(folder);
+    if (m_syncingFolders.contains(folder)) {
+        m_resyncAfter.insert(folder);
+        return;
+    }
+    refreshRemoteFolder(folder, false);
+}
+
 RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool manual)
 {
     const RemoteRef ref = RemoteRef::parse(m_store->folderRemote(folder));
@@ -2115,6 +2128,8 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
         m_syncingFolders.remove(folder);
         if (m_activeSyncs.value(folder) == sync)
             m_activeSyncs.remove(folder);
+        if (m_resyncAfter.remove(folder))
+            QTimer::singleShot(0, this, [this, folder] { rereadAfterChange(folder); });
         if (error.isEmpty()) {
             const bool firstRead = !m_lastRefresh.contains(folder);
             m_lastRefresh.insert(folder, QDateTime::currentMSecsSinceEpoch());

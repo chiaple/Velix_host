@@ -424,15 +424,17 @@ void TestFilePanel::failedRemoteRefreshKeepsUnknownAndRetries()
     QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
 
     bool allowSuccess = false;
+    int requests = 0;
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost));
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
         QTcpSocket *s = server.nextPendingConnection();
         auto *buf = new QByteArray;
-        QObject::connect(s, &QTcpSocket::readyRead, s, [s, buf, &allowSuccess] {
+        QObject::connect(s, &QTcpSocket::readyRead, s, [s, buf, &allowSuccess, &requests] {
             buf->append(s->readAll());
             if (!buf->contains("\r\n\r\n"))
                 return;
+            ++requests;
             if (allowSuccess) {
                 const QByteArray body =
                     "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">"
@@ -491,6 +493,17 @@ void TestFilePanel::failedRemoteRefreshKeepsUnknownAndRetries()
     QTRY_VERIFY(itemByFolder(list, folder)
                 && !itemByFolder(list, folder)->data(FileBrowserDelegate::kSyncErrorRole).toBool()
                 && itemByFolder(list, folder)->data(FileBrowserDelegate::kMetaRole).toString() == QStringLiteral("0 项"));
+
+    // 刚读过：自动刷新 30 秒内不再读；但在线文件夹里刚上传过东西要马上重读
+    QTRY_VERIFY(panel.refreshRemoteFolder(folder, false) == nullptr);
+    const int before = requests;
+    panel.rereadAfterChange(folder);
+    QTRY_COMPARE(requests, before + 1);
+    // 正在读时又改了：读完再读一次
+    panel.rereadAfterChange(folder);
+    QTRY_COMPARE(requests, before + 2);
+    QTest::qWait(300);
+    QCOMPARE(requests, before + 2);
 
     conns.remove(cid);
 }
