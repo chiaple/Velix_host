@@ -70,6 +70,14 @@ public:
     void saveToLocal(const QString &id) { updateFromRemote(id); }
     void releaseLocal(const QString &id) { releaseLocalCopy(id); }
     void uploadToCloud(const QString &id) { uploadBack(id); }
+    // 关联本机目录(#14)：选一个目录，在 parent 旁边建同名文件夹镜像它(子目录、文件跟着电脑上的目录走)
+    void linkLocalFolder(const QString &parent = QString());
+    // 不弹窗，直接关联 dir(测试也用)。返回建好的文件夹，失败返回空
+    QString linkDirectory(const QString &dir, const QString &parent = QString());
+    // 按电脑上的目录重新同步(folder 是关联文件夹或它的子文件夹)。manual：用户点的，出错弹窗
+    void refreshLinkedFolder(const QString &folder, bool manual = false);
+    // 所有关联本机目录的文件夹都同步一遍(流程运行前调用)
+    void refreshAllLinkedFolders();
     // 在线文件的上传 / 下载(流程步骤也用这一个，同一文件不会同时上传两次)
     RemoteFileOps *remoteOps() const { return m_ops; }
 
@@ -122,6 +130,10 @@ private:
     void localCopyChanged(const QString &path);
     static bool autoSyncEnabled();
     void disconnectRemoteFolder(const QString &folder);
+    QString placeTarget(const QString &folder) const;
+    void unlinkLocalFolder(const QString &folder);
+    void openLinkedDirectory(const QString &folder);
+    void updateLinkedWatches();
     void cancelRemoteSyncs(const QString &folder);
     void saveAction(const QString &id, int state);
 
@@ -148,7 +160,11 @@ private:
     RemoteFileOps *m_ops;
     // 在线文件的本机副本：被改了就刷新列表(标「本机已修改」)，开了自动同步就上传
     QFileSystemWatcher *m_watcher;
+    QSet<QString> m_pendingLinked;
     QTimer *m_syncTimer;
+    // 关联本机目录(#14)：监视目录，有增删就等 0.8 秒(批量复制时不连续刷新)再同步
+    QFileSystemWatcher *m_dirWatcher;
+    QTimer *m_linkTimer;
     QSet<QString> m_pendingSync;
     View m_view = View::Grid;
     QString m_folder;

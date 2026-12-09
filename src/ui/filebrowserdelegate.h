@@ -26,6 +26,7 @@ public:
     static constexpr int kSyncErrorRole = Qt::UserRole + 10;
     static constexpr int kDropTargetRole = Qt::UserRole + 11;
     static constexpr int kTagsRole = Qt::UserRole + 12;  // QStringList，画成一个个小方块
+    static constexpr int kLinkedFolderRole = Qt::UserRole + 13;  // 关联本机目录的文件夹：画链接角标
 
     static constexpr int kMinThumb = 88;
     static constexpr int kMaxThumb = 260;

@@ -2,6 +2,7 @@
 
 #include "ui/breadcrumb.h"
 
+#include <QDir>
 #include <QApplication>
 #include <QCursor>
 #include <QDesktopServices>
@@ -228,7 +229,11 @@ void FileBrowserTile::refresh()
             item->setData(kFolderRole, folder);
             item->setData(FileBrowserDelegate::kOnlineFolderRole, !remote.isEmpty());
             item->setData(kMetaRole, count == 0 && !remote.isEmpty() ? QString() : tr("%n 项", nullptr, count));
-            item->setToolTip(remote.isEmpty() ? folder : tr("%1(在线文件夹)").arg(folder));
+            const QString localDir = m_files->folderLocalPath(folder);
+            item->setData(FileBrowserDelegate::kLinkedFolderRole, !localDir.isEmpty());
+            item->setToolTip(!localDir.isEmpty() ? tr("%1\n关联本机目录：%2").arg(folder, QDir::toNativeSeparators(localDir))
+                             : remote.isEmpty()  ? folder
+                                                 : tr("%1(在线文件夹)").arg(folder));
         }
     }
 

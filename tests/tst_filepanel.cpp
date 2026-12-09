@@ -48,6 +48,7 @@ private slots:
     void displaysTagsInListAndGrid();
     void removesFolderWithNestedFilesAndCaches();
     void linksLocalDirectory();
+    void linkedFolderUiAndWatcher();
 };
 
 namespace {
@@ -809,6 +810,75 @@ void TestFilePanel::linksLocalDirectory()
     QCOMPARE(store.count(), 0);
     QVERIFY(!store.folders().contains(root));
     QVERIFY(QFile::exists(dir.filePath(QStringLiteral("sub/b.hex"))));
+}
+
+// 关联本机目录的界面(#14)：关联后带链接角标和真实路径提示，右键只有刷新 / 打开 / 断开；目录变化自动同步
+void TestFilePanel::linkedFolderUiAndWatcher()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+
+    QTemporaryDir dir;
+    auto write = [&](const QString &rel) {
+        QVERIFY(QDir().mkpath(QFileInfo(dir.filePath(rel)).absolutePath()));
+        QFile f(dir.filePath(rel));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    };
+    write(QStringLiteral("a.bin"));
+    write(QStringLiteral("sub/b.bin"));
+
+    FileStore store;
+    FilePanel panel(&store);
+    panel.resize(320, 420);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+
+    const QString folder = panel.linkDirectory(dir.path());
+    QVERIFY(!folder.isEmpty());
+    QCOMPARE(store.count(), 2);
+    QTRY_VERIFY(itemByFolder(list, folder));
+    QListWidgetItem *item = itemByFolder(list, folder);
+    QVERIFY(item->data(FileBrowserDelegate::kLinkedFolderRole).toBool());
+    QVERIFY(item->toolTip().contains(QDir::toNativeSeparators(QDir::cleanPath(dir.path()))));
+    // 同一个目录不能关联两次
+    QVERIFY(panel.linkDirectory(dir.path()).isEmpty());
+
+    // 关联文件夹里不能再放东西：拖放、挪动都拒绝
+    FileEntry outside;
+    outside.id = QStringLiteral("out");
+    outside.name = QStringLiteral("外部");
+    outside.path = QStringLiteral("/nonexistent/x.bin");
+    store.add(outside);
+    store.moveToFolder(QStringLiteral("out"), folder);
+    QVERIFY(store.at(store.indexOf(QStringLiteral("out"))).folder.isEmpty());
+    QVERIFY(!store.renameFolder(folder + QStringLiteral("/sub"), QStringLiteral("改名")));
+
+    // 右键菜单
+    panel.openFolder(folder);
+    auto *more = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
+    QVERIFY(more && more->menu());
+    emit more->menu()->aboutToShow();
+    QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("refreshLinkedFolder")));
+    QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("unlinkLocalFolder")));
+    QVERIFY(!more->menu()->findChild<QAction *>(QStringLiteral("removeFolder")));
+
+    // 磁盘上新加文件：监视到后自动同步
+    write(QStringLiteral("c.bin"));
+    QTRY_COMPARE_WITH_TIMEOUT(store.count(), 4, 5000);
+    QVERIFY(QFile::remove(dir.filePath(QStringLiteral("a.bin"))));
+    QTRY_COMPARE_WITH_TIMEOUT(store.count(), 3, 5000);
+
+    // 断开关联
+    QTimer::singleShot(0, [] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Yes)->click();
+    });
+    more->menu()->findChild<QAction *>(QStringLiteral("unlinkLocalFolder"))->trigger();
+    QVERIFY(!store.folders().contains(folder));
+    QCOMPARE(store.count(), 1);
+    QVERIFY(QFile::exists(dir.filePath(QStringLiteral("c.bin"))));
 }
 
 int main(int argc, char **argv)

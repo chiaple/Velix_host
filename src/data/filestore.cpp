@@ -279,6 +279,8 @@ bool FileStore::renameFolder(const QString &path, const QString &newName)
     const QString n = newName.trimmed();
     if (path.isEmpty() || n.isEmpty() || n.contains(QLatin1Char('/')))
         return false;
+    if (isLinkedFolder(path) && linkedRoot(path) != path)
+        return false;  // 子文件夹的名字就是电脑上的目录名
     const QString target = joinFolder(folderParent(path), n);
     if (target == path)
         return true;
@@ -337,6 +339,8 @@ bool FileStore::moveFolder(const QString &path, const QString &newParent, const 
         return false;
     if (inside(newParent, path))
         return false;  // 不能挪进自己或者自己的子文件夹里
+    if (isLinkedFolder(newParent) || (isLinkedFolder(path) && linkedRoot(path) != path))
+        return false;  // 关联本机目录的子文件夹跟着电脑上的目录走
     if (!anchor.isEmpty() && inside(anchor, path))
         return anchor == path;  // 放在自己前后 = 没动
     const QString target = joinFolder(newParent, folderName(path));
@@ -676,6 +680,8 @@ void FileStore::moveToFolder(const QString &fileId, const QString &folder)
     const int index = indexOf(fileId);
     if (index < 0 || m_files.at(index).folder == folder)
         return;
+    if (isLinkedFolder(folder.trimmed()) || isLinkedFolder(m_files.at(index).folder))
+        return;  // 关联本机目录里的文件位置跟着电脑上的目录走
     FileEntry moved = m_files.at(index);
     if (!isOnlineFolder(folder.trimmed()) && !settleOutsideOnline(moved))
         return;  // 没保存到本机的在线文件不能挪进本机文件夹
@@ -737,6 +743,9 @@ void FileStore::update(int index, const FileEntry &file)
     FileEntry settled = file;
     if (!isOnlineFolder(settled.folder) && !settleOutsideOnline(settled))
         settled.folder = m_files.at(index).folder;  // 没保存的在线文件不能挪进本机文件夹：留在原处
+    if (settled.folder != m_files.at(index).folder
+        && (isLinkedFolder(settled.folder) || isLinkedFolder(m_files.at(index).folder)))
+        settled.folder = m_files.at(index).folder;  // 关联本机目录里的文件位置跟着电脑上的目录走
     m_files[index] = settled;
     m_files[index].id = id;
     rememberFolder(settled.folder);

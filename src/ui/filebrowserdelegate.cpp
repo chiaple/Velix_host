@@ -178,6 +178,7 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     const bool missing = index.data(kMissingRole).toBool();
     const bool favorite = index.data(kFavoriteRole).toBool();
     const bool onlineFolder = folder && index.data(kOnlineFolderRole).toBool();
+    const bool linkedFolder = folder && index.data(kLinkedFolderRole).toBool();
     const bool syncError = folder && index.data(kSyncErrorRole).toBool();
     const bool dropTarget = index.data(kDropTargetRole).toBool();
     const int save = index.data(kSaveRole).toInt();
@@ -260,8 +261,8 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
                 }
             }
         }
-        if (onlineFolder) {
-            drawBadge(painter, QStringLiteral("cloud"),
+        if (onlineFolder || linkedFolder) {
+            drawBadge(painter, onlineFolder ? QStringLiteral("cloud") : QStringLiteral("link"),
                       syncError ? QStringLiteral("danger") : QStringLiteral("mutedText"),
                       QPointF(thumbRect.right() - 14, thumbRect.bottom() - 14), 10);
         }
@@ -312,8 +313,8 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
             drawIcon(painter, folder ? QStringLiteral("folder") : QStringLiteral("file"),
                      folder ? QStringLiteral("accent") : QStringLiteral("mutedText"), 18, thumbRect.center());
         }
-        if (onlineFolder) {
-            drawBadge(painter, QStringLiteral("cloud"),
+        if (onlineFolder || linkedFolder) {
+            drawBadge(painter, onlineFolder ? QStringLiteral("cloud") : QStringLiteral("link"),
                       syncError ? QStringLiteral("danger") : QStringLiteral("mutedText"),
                       QPointF(thumbRect.right() - 6, thumbRect.bottom() - 6), 9);
         }
