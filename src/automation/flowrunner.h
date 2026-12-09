@@ -289,6 +289,7 @@ private:
     QThreadPool *m_checksumPool = nullptr;  // 用到时才建；析构时等它结束
     std::shared_ptr<std::atomic_bool> m_checksumCancel;
     quint64 m_checksumGeneration = 0;
+    Checksum::CrcSpec m_checksumSpec;  // 正在算的校验用的算法(模型写变量时运行时才确定)
     void startChecksum(const Step &step);
     void checksumFinished(const Step &step, bool ok, quint64 value, qint64 bytes, const QString &what,
                           const QString &error);

@@ -587,11 +587,16 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                 return fail(detail);
         } else {
             const QString model = json.value("model").toString(QStringLiteral("CRC-32")).trimmed();
-            if (!Checksum::findPreset(model, &step.checksum.spec))
-                return fail(QObject::tr("不认识的校验模型 model「%1」").arg(model));
-            step.checksum.preset = Checksum::presetName(step.checksum.spec);
-            if (step.checksum.preset.isEmpty())
+            if (model.contains(QLatin1String("${"))) {
+                // 写变量(如 ${CRC_MODEL})：运行时按变量的值找预设
                 step.checksum.preset = model;
+            } else if (!Checksum::findPreset(model, &step.checksum.spec))
+                return fail(QObject::tr("不认识的校验模型 model「%1」").arg(model));
+            else {
+                step.checksum.preset = Checksum::presetName(step.checksum.spec);
+                if (step.checksum.preset.isEmpty())
+                    step.checksum.preset = model;
+            }
         }
         const QJsonObject range = json.value("range").toObject();
         for (const char *key : {"start", "end", "excludeTail"}) {

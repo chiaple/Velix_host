@@ -4158,6 +4158,22 @@ void TestAutomation::checksumStep()
     QCOMPARE(line, 3);
     QVERIFY2(error.contains("CRC-99") && !error.contains("(checksum)"), qPrintable(error));
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    checksum url \"a\"\n}\n"), &flow, &error, &line));
+
+    // 模型写变量：保存时不检查，运行时按变量的值找预设
+    QVERIFY2(FlowCode::parse(QStringLiteral("flow F {\n    CRC = checksum text \"123456789\" model \"${M}\"\n    log \"var ${CRC}\"\n}\n"),
+                             &flow, &error, &line), qPrintable(error));
+    QCOMPARE(flow.steps[0].checksum.preset, QStringLiteral("${M}"));
+    QVERIFY(FlowCode::format(flow).contains(QStringLiteral("model \"${M}\"")));
+    FlowRunner varRunner;
+    varRunner.setFlows({flow});
+    varRunner.setVariables(Variables{{"M", "CRC-16/MODBUS"}});
+    log.clear();
+    QCOMPARE(runFlow(varRunner, "F", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("var 4B37"), qPrintable(log.join('|')));
+    varRunner.setVariables(Variables{{"M", "CRC-99"}});
+    log.clear();
+    QCOMPARE(runFlow(varRunner, "F", &log), FlowRunner::Result::Failed);
+    QVERIFY2(log.join('|').contains("CRC-99"), qPrintable(log.join('|')));
 }
 
 // 遍历文件夹(#13)：文件区的文件夹 / 电脑上的文件夹，筛选、子文件夹、每次的变量、空文件夹

@@ -27,6 +27,8 @@ public:
     void setSettings(const Checksum::Settings &settings);  // 不发 changed
     void setOutputNote(const QString &text);                // 输出格式后面的说明，空 = 不显示
     bool hasError() const;                                  // 有标红的参数
+    // 算法下拉框里加上 ${变量}(流程步骤用)：选了就运行时按变量的值找预设，参数不再可编辑
+    void setVariableNames(const QStringList &names);
 
 signals:
     void changed();
@@ -37,6 +39,8 @@ private:
     void outputEdited();
     void updateFields();
     void updateSummary();
+    bool variableModel() const { return m_settings.preset.contains(QLatin1String("${")); }
+    int customIndex() const;  // 「自定义」是最后一项
 
     Checksum::Settings m_settings;
     bool m_updating = false;

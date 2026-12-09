@@ -1061,8 +1061,20 @@ void FlowRunner::cancelExternal()
 void FlowRunner::startChecksum(const Step &step)
 {
     const Checksum::Settings &settings = step.checksum;
-    const Checksum::CrcSpec spec = settings.effectiveSpec();
-    const QString model = settings.preset.isEmpty() ? tr("自定义 CRC") : settings.preset;
+    Checksum::CrcSpec spec = settings.effectiveSpec();
+    QString model = settings.preset.isEmpty() ? tr("自定义 CRC") : settings.preset;
+    if (model.contains(QLatin1String("${"))) {
+        // 模型写的是变量：运行时按变量的值找预设
+        const QString name = expand(model).trimmed();
+        if (!Checksum::findPreset(name, &spec)) {
+            checksumFinished(step, false, 0, 0, QString(),
+                             name.isEmpty() ? tr("校验模型「%1」的值为空").arg(model)
+                                            : tr("不认识的校验模型「%1」(来自 %2)").arg(name, model));
+            return;
+        }
+        model = Checksum::presetName(spec).isEmpty() ? name : Checksum::presetName(spec);
+    }
+    m_checksumSpec = spec;
 
     // 十六进制字节、文本：数据就在手边，当场算完
     if (step.checksumSource == Step::ChecksumSource::Hex || step.checksumSource == Step::ChecksumSource::Text) {
@@ -1299,7 +1311,7 @@ void FlowRunner::checksumFinished(const Step &step, bool ok, quint64 value, qint
         failed(tr("计算校验失败：%1").arg(error));
         return;
     }
-    const Checksum::CrcSpec spec = step.checksum.effectiveSpec();
+    const Checksum::CrcSpec spec = m_checksumSpec;
     const QString text = Checksum::format(value, spec, step.checksum.output);
     emit logMessage(tr("校验值：%1(%2，%3 字节参与计算)").arg(text, what).arg(bytes));
     if (!step.saveAs.isEmpty())

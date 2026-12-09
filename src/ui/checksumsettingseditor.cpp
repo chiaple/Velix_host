@@ -211,6 +211,24 @@ void ChecksumSettingsEditor::setOutputNote(const QString &text)
     m_outputNote->setVisible(!text.isEmpty());
 }
 
+int ChecksumSettingsEditor::customIndex() const
+{
+    return m_model->count() - 1;
+}
+
+void ChecksumSettingsEditor::setVariableNames(const QStringList &names)
+{
+    m_updating = true;
+    // 预设之后、「自定义」之前；先去掉上次加的
+    while (m_model->count() > Checksum::presets().size() + 1)
+        m_model->removeItem(Checksum::presets().size());
+    int at = int(Checksum::presets().size());
+    for (const QString &name : names)
+        m_model->insertItem(at++, QStringLiteral("${%1}").arg(name));
+    m_updating = false;
+    updateFields();
+}
+
 bool ChecksumSettingsEditor::hasError() const
 {
     for (QWidget *widget : {static_cast<QWidget *>(m_poly), static_cast<QWidget *>(m_init), static_cast<QWidget *>(m_xorOut)}) {
@@ -225,12 +243,19 @@ void ChecksumSettingsEditor::updateFields()
 {
     m_updating = true;
     const Checksum::CrcSpec spec = m_settings.effectiveSpec();
-    int index = m_model->count() - 1;
-    for (int i = 0; i < Checksum::presets().size(); ++i) {
-        if (Checksum::presets().at(i).name == m_settings.preset)
-            index = i;
+    int index = m_model->findText(m_settings.preset);
+    if (index < 0 && variableModel()) {
+        // 写了下拉框里没有的变量(如手写代码)：补上一项
+        index = customIndex();
+        m_model->insertItem(index, m_settings.preset);
     }
+    if (index < 0 || m_settings.preset.isEmpty())
+        index = customIndex();
     m_model->setCurrentIndex(index);
+    const bool editable = !variableModel();
+    for (QWidget *w : {static_cast<QWidget *>(m_width), static_cast<QWidget *>(m_poly), static_cast<QWidget *>(m_init),
+                       static_cast<QWidget *>(m_xorOut), static_cast<QWidget *>(m_refIn), static_cast<QWidget *>(m_refOut)})
+        w->setEnabled(editable);
     m_width->setValue(spec.width);
     m_poly->setText(hexText(spec.poly));
     m_init->setText(hexText(spec.init));
@@ -253,6 +278,10 @@ void ChecksumSettingsEditor::updateFields()
 
 void ChecksumSettingsEditor::updateSummary()
 {
+    if (variableModel()) {
+        m_summary->setText(tr("运行时按变量 %1 的值选择校验模型，例如 CRC-32、CRC-16/MODBUS").arg(m_settings.preset));
+        return;
+    }
     const Checksum::CrcSpec spec = m_settings.effectiveSpec();
     const int digits = (spec.width + 3) / 4;
     const auto hex = [digits](quint64 v) { return QStringLiteral("0x") + QString::number(v, 16).toUpper().rightJustified(digits, QLatin1Char('0')); };
@@ -269,6 +298,8 @@ void ChecksumSettingsEditor::applyPreset(int index)
     if (index >= 0 && index < Checksum::presets().size()) {
         m_settings.preset = Checksum::presets().at(index).name;
         m_settings.spec = Checksum::presets().at(index).spec;
+    } else if (index >= 0 && index < customIndex()) {
+        m_settings.preset = m_model->itemText(index);  // ${变量}
     } else {
         // 选「自定义」：以当前参数为起点
         m_settings.spec = m_settings.effectiveSpec();

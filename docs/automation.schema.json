@@ -154,7 +154,7 @@
         "path": {"type": "string", "minLength": 1, "description": "file path on this computer, may contain ${var}"},
         "hex": {"type": "string", "description": "hex bytes such as \"AA 55 ${CMD}\", may contain ${var}"},
         "text": {"type": "string", "description": "text hashed as UTF-8, may contain ${var}"},
-        "model": {"type": "string", "minLength": 1, "default": "CRC-32", "description": "standard CRC model, e.g. CRC-16/MODBUS, CRC-16/CCITT-FALSE, CRC-8, CRC-32, CRC-32/MPEG-2; not with spec"},
+        "model": {"type": "string", "minLength": 1, "default": "CRC-32", "description": "standard CRC model, e.g. CRC-16/MODBUS, CRC-16/CCITT-FALSE, CRC-8, CRC-32, CRC-32/MPEG-2; may be a ${var} holding the model name, checked at run time; not with spec"},
         "spec": {
           "type": "object", "additionalProperties": false, "required": ["width"],
           "description": "custom CRC instead of model; poly / init / xorOut are hex strings",

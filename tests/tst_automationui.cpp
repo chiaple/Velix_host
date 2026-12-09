@@ -756,6 +756,15 @@ void TestAutomationUi::checksumStepForm()
     QCOMPARE(result.fileBy, FileStore::Match::Tag);
     const QString text = describeStep(result, nullptr);
     QVERIFY2(text == QStringLiteral("CRC, FW_SIZE = CRC-16/MODBUS(标签「0x1234」) · 期望 ${EXPECT}"), qPrintable(text));
+
+    // 模型选变量：参数不可编辑，存成 ${CMD}
+    model->setCurrentText(QStringLiteral("${CMD}"));
+    QCOMPARE(model->currentText(), QStringLiteral("${CMD}"));
+    QVERIFY(okButton(&dialog)->isEnabled());
+    QCOMPARE(dialog.step().checksum.preset, QStringLiteral("${CMD}"));
+    // 重新打开：还是选着这个变量
+    StepDialog reopened(dialog.step(), {}, {}, nullptr, &files, {{QStringLiteral("CMD"), QStringLiteral("01")}});
+    QCOMPARE(reopened.findChild<QComboBox *>(QStringLiteral("checksumModel"))->currentText(), QStringLiteral("${CMD}"));
 }
 
 // 遍历文件夹(循环第 4 种方式)和文件标签步骤的表单(#13)

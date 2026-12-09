@@ -870,6 +870,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_checksumData->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         m_checksumDataRow = withVariableButton(m_checksumData, allVariables, this);
         m_checksumSettings = new ChecksumSettingsEditor(ChecksumSettingsEditor::Layout::Compact, this);
+        m_checksumSettings->setVariableNames(variableNames);
         m_checksumSettings->setSettings(step.checksum);
         m_checksumSettings->setOutputNote(tr("校验值按此格式存入变量，期望值也按此格式读取"));
         m_expect = new QLineEdit(step.expect, this);
@@ -1304,6 +1305,10 @@ QJsonObject StepDialog::buildJson() const
         for (const char *key : {"model", "spec", "range", "output"}) {
             if (settings.contains(QLatin1String(key)))
                 json.insert(QLatin1String(key), settings.value(QLatin1String(key)));
+        }
+        if (const QString preset = m_checksumSettings->settings().preset; preset.contains(QLatin1String("${"))) {
+            json.remove("spec");
+            json.insert("model", preset);  // 模型写变量：运行时再找预设
         }
         for (const auto &[key, edit] : {std::pair{"expect", m_expect}, std::pair{"saveAs", m_saveAs},
                                         std::pair{"sizeAs", m_sizeAs}}) {
