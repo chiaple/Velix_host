@@ -296,6 +296,18 @@ void TestFileBrowser::savesOnlineFiles()
 
     tile.openFolder(QString());
     QCOMPARE(itemOf("l")->data(FileBrowserTile::kSaveRole).toInt(), int(FileBrowserTile::NotOnline));
+
+    // 文件标签也会传给 FileBrowserTile 的列表项并在方格/列表视图下绘制
+    FileEntry tagged = entry("t", "带标签", savedPath);
+    tagged.tags = {QStringLiteral("0x8000"), QStringLiteral("Boot")};
+    files.add(tagged);
+    QListWidgetItem *tItem = itemOf("t");
+    QVERIFY(tItem);
+    QCOMPARE(tItem->data(FileBrowserTile::kTagsRole).toStringList(), tagged.tags);
+    QVERIFY(!tile.grab().isNull());
+    tile.setView(FileBrowserTile::View::List);
+    QCoreApplication::processEvents();
+    QVERIFY(!tile.grab().isNull());
 }
 
 QTEST_MAIN(TestFileBrowser)

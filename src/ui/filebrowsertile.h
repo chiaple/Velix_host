@@ -53,6 +53,7 @@ public:
     static constexpr int kMissingRole = FileBrowserDelegate::kMissingRole;
     static constexpr int kSaveRole = FileBrowserDelegate::kSaveRole;
     static constexpr int kProgressRole = FileBrowserDelegate::kProgressRole;
+    static constexpr int kTagsRole = FileBrowserDelegate::kTagsRole;
 
 signals:
     // 双击视频(或右键「播放」)：工作台交给视频播放器控件

@@ -612,6 +612,8 @@ void FilePanel::refresh()
             item->setData(FileBrowserDelegate::kPathRole, entry.path);
             item->setData(FileBrowserDelegate::kRemoteRole, entry.remote);
             item->setData(FileBrowserDelegate::kMissingRole, !local && !remote.isValid());
+            if (!entry.tags.isEmpty())
+                item->setData(FileBrowserDelegate::kTagsRole, entry.tags);
             if (m_store->hasProgress(entry.id)) {
                 const FileStore::Progress progress = m_store->progress(entry.id);
                 item->setData(FileBrowserDelegate::kProgressRole,

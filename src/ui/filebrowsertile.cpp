@@ -270,6 +270,8 @@ void FileBrowserTile::refresh()
         item->setData(kPathRole, entry.path);
         item->setData(kRemoteRole, entry.remote);
         item->setData(kMissingRole, !local && entry.remote.isEmpty());
+        if (!entry.tags.isEmpty())
+            item->setData(kTagsRole, entry.tags);
         if (m_files->hasProgress(entry.id)) {
             const FileStore::Progress progress = m_files->progress(entry.id);
             item->setData(kProgressRole, progress.total > 0 ? double(progress.received) / double(progress.total) : -1.0);

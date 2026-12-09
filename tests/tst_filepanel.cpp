@@ -45,6 +45,7 @@ private slots:
     void failedRemoteRefreshKeepsUnknownAndRetries();
     void viewToggleFavoriteAndMultiSelect();
     void movesFileViaDrop();
+    void displaysTagsInListAndGrid();
 };
 
 namespace {
@@ -596,6 +597,54 @@ void TestFilePanel::movesFileViaDrop()
     QVERIFY(list->viewport()->acceptDrops());
     panel.setView(FilePanel::View::Grid);
     QVERIFY(list->viewport()->acceptDrops());
+}
+
+// 文件标签同时在方格和列表视图里写入 kTagsRole 并绘制成小方块
+void TestFilePanel::displaysTagsInListAndGrid()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    QSettings().remove("files/view");
+    const auto cleanup = qScopeGuard([] { QSettings().remove("files/view"); });
+
+    QTemporaryDir dir;
+    const QString binPath = dir.filePath(QStringLiteral("app.bin"));
+    QFile f(binPath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("firmware");
+    f.close();
+
+    FileStore store;
+    FileEntry tagged;
+    tagged.id = QStringLiteral("t1");
+    tagged.name = QStringLiteral("app.bin");
+    tagged.path = binPath;
+    tagged.tags = {QStringLiteral("0x1234"), QStringLiteral("Flash"), QStringLiteral("CRC-A1B2C3")};
+    store.add(tagged);
+
+    FileEntry plain;
+    plain.id = QStringLiteral("t2");
+    plain.name = QStringLiteral("plain.bin");
+    plain.path = binPath;
+    store.add(plain);
+
+    FilePanel panel(&store);
+    panel.resize(320, 420);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QListWidgetItem *tItem = itemById(list, QStringLiteral("t1"));
+    QListWidgetItem *pItem = itemById(list, QStringLiteral("t2"));
+    QVERIFY(tItem && pItem);
+    QCOMPARE(tItem->data(FileBrowserDelegate::kTagsRole).toStringList(), tagged.tags);
+    QVERIFY(pItem->data(FileBrowserDelegate::kTagsRole).toStringList().isEmpty());
+
+    // 方格与列表视图下实际绘制(包含窄宽度下 +N 折叠分支)
+    QVERIFY(!panel.grab().isNull());
+    panel.setView(FilePanel::View::List);
+    QCoreApplication::processEvents();
+    QVERIFY(!panel.grab().isNull());
 }
 
 int main(int argc, char **argv)
