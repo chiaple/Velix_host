@@ -645,7 +645,7 @@ void TestFilePanel::displaysTagsInListAndGrid()
     QVERIFY(!gridShot.isNull());
     panel.setView(FilePanel::View::List);
     QCoreApplication::processEvents();
-    QVERIFY(list->visualItemRect(tItem).height() > list->visualItemRect(pItem).height());
+    QCOMPARE(list->visualItemRect(tItem).height(), list->visualItemRect(pItem).height());
     const QPixmap listShot = panel.grab();
     QVERIFY(!listShot.isNull());
     if (qEnvironmentVariableIsSet("VELIX_SCREENSHOT")) {
