@@ -756,7 +756,7 @@ void TestFilePanel::linksLocalDirectory()
         QVERIFY(QDir().mkpath(QFileInfo(dir.filePath(rel)).absolutePath()));
         QFile f(dir.filePath(rel));
         QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write("x");
+        f.write(rel.toUtf8());  // 内容各不相同(大小不同，同步时不会被当成改名)
     };
     write(QStringLiteral("a.bin"));
     write(QStringLiteral("sub/b.hex"));
@@ -965,6 +965,46 @@ void TestFilePanel::linkedFolderEditsRealFiles()
     const QStringList actions = popupActions(list, fileItem);
     QVERIFY2(actions.contains(QStringLiteral("renameSourceFile")), qPrintable(actions.join(',')));
     QVERIFY(actions.contains(QStringLiteral("deleteSourceFile")));
+
+    // 「修改…」窗口里改名称：电脑上的文件一并改名，标签留着
+    {
+        const QString aId = fileItem->data(FileBrowserDelegate::kIdRole).toString();
+        QVERIFY(!aId.isEmpty());
+        QTimer::singleShot(0, [] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            QAction *edit = menu ? menu->findChild<QAction *>(QStringLiteral("editFile")) : nullptr;
+            if (!edit)
+                return;
+            menu->close();
+            QTimer::singleShot(0, [] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog)
+                    return;
+                const auto edits = dialog->findChildren<QLineEdit *>();
+                edits.at(0)->setText(QStringLiteral("renamed.bin"));  // 第一个是文件名
+                for (QLineEdit *edit : edits)
+                    if (edit->placeholderText().contains(QStringLiteral("0x1234")))
+                        edit->setText(QStringLiteral("T9"));  // 标签
+                dialog->accept();
+            });
+            edit->trigger();
+        });
+        emit list->customContextMenuRequested(list->viewport()->mapTo(list, list->visualItemRect(fileItem).center()));
+        QTRY_VERIFY(QFile::exists(dir.filePath(QStringLiteral("renamed.bin"))));
+        QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("a.bin"))));
+        if (!aId.isEmpty()) {
+            QCOMPARE(store.at(store.indexOf(aId)).tags, QStringList{QStringLiteral("T9")});
+            QCOMPARE(store.at(store.indexOf(aId)).name, QStringLiteral("renamed.bin"));
+        }
+        QVERIFY(QFile::rename(dir.filePath(QStringLiteral("renamed.bin")), dir.filePath(QStringLiteral("a.bin"))));
+        panel.refreshLinkedFolder(folder, false);
+        QTRY_VERIFY(list->count() >= 2);
+        fileItem = nullptr;
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->text().contains(QStringLiteral("a.bin")))
+                fileItem = list->item(i);
+        QVERIFY(fileItem);
+    }
 
     // 关联文件夹里不能再关联别的目录、添加在线位置(三种文件不混放)
     const QPoint blank(list->viewport()->width() - 5, list->viewport()->height() - 5);

@@ -238,10 +238,10 @@ void FileAreaOps::renameFile(const QString &fileId, const QString &newNameArg, D
         return;
     }
     const FileEntry entry = m_files->at(index);
-    // 显示名跟着文件名的(没单独改过)一起换
+    // 真实文件的显示名就是文件名：显示的是不带扩展名的(在线文件默认这样)就仍不带，其余都换成新文件名
     const auto renamed = [](FileEntry e, const QString &oldFileName, const QString &newFileName) {
-        if (e.name == oldFileName || e.name == QFileInfo(oldFileName).completeBaseName())
-            e.name = e.name == oldFileName ? newFileName : QFileInfo(newFileName).completeBaseName();
+        const bool baseOnly = e.name != oldFileName && e.name == QFileInfo(oldFileName).completeBaseName();
+        e.name = baseOnly ? QFileInfo(newFileName).completeBaseName() : newFileName;
         return e;
     };
     switch (fileKind(fileId)) {

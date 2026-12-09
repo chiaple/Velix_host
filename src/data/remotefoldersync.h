@@ -50,9 +50,12 @@ public:
         int added = 0;
         int removed = 0;
         int kept = 0;  // 在线已删除、但已保存到本机的：留下来变成本机文件
+        int renamed = 0;  // 在线改了名的：原来的记录(标签等)跟过去
     };
     static LiveResult applyLive(FileStore *store, const QString &folder, const QString &connectionId,
                                 const QString &rootPath, const QList<RemoteItem> &items);
+    static int followRenames(FileStore *store, const QString &folder, const QString &connectionId,
+                             const QString &root, const QList<RemoteItem> &files);
 
     // 一步到位：按 ref 的连接造一个 RemoteFs，列完放进 store 的 folder，发 done(之后自己释放)。
     // 连接删了、暂不支持返回 nullptr，error 里写原因。接好 done 再调 start()

@@ -145,6 +145,7 @@ public:
     {
         int added = 0;
         int removed = 0;
+        int renamed = 0;  // 磁盘上改了名(或挪到别的子目录)的：留着原来的记录，路径跟着改
         QString error;  // 目录不在了等
     };
     LocalSyncResult syncLinkedFolder(const QString &folder);
@@ -181,6 +182,22 @@ public:
     Relink findMissingIn(const QString &folder, int maxFiles = 200000) const;
     int missingCount() const;  // 路径在这台电脑上不存在的文件有几个(在线文件不算：可以重新下载)
 
+    // 关联目录里的文件(按本机路径)、在线文件(按在线来源)上次同步时的大小、修改时间(毫秒)，不存盘：
+    // 改了名的文件靠它认出来——大小、修改时间都跟上次记下的一样且只有一个，留着原来的记录(编号、标签、收藏)，
+    // 不当成删一个加一个。记不下来(软件刚打开、在线位置不给修改时间)就不认，免得把标签挪到别的文件上
+    struct FileStat
+    {
+        qint64 size = -1;
+        qint64 modified = 0;
+        qint64 born = 0;  // 创建时间(本机文件，系统给得出时)：改名不变，删了重建会变
+        bool sameAs(const FileStat &other) const
+        {
+            return size >= 0 && modified > 0 && size == other.size && modified == other.modified
+                   && (born == 0 || other.born == 0 || born == other.born);
+        }
+    };
+    void rememberStat(const QString &key, const FileStat &stat) { m_stats.insert(key, stat); }
+    FileStat statOf(const QString &key) const { return m_stats.value(key); }
     // 登记了这个电脑上路径的文件(按绝对路径比)，没有返回 -1
     int indexOfLocalPath(const QString &path) const;
     QString add(FileEntry file);  // 没有编号就分配一个，返回编号
@@ -227,6 +244,7 @@ private:
     QStringList m_folders;
     QHash<QString, QString> m_folderRemote;  // 文件夹 → 关联的在线文件夹
     QHash<QString, QString> m_folderLocal;   // 文件夹 → 关联的本机目录(#14)
+    QHash<QString, FileStat> m_stats;  // 见 rememberStat
     void rememberFolder(const QString &folder);
     void rebaseFolderRemote(const QString &from, const QString &to);
     bool renameFolderOnly(const QString &path, const QString &target);

@@ -1,5 +1,6 @@
 #include "data/remotefoldersync.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <algorithm>
@@ -166,6 +167,70 @@ static QString remoteParent(const QString &path)
     return slash <= 0 ? QStringLiteral("/") : path.left(slash);
 }
 
+// 在线位置上改了名的文件：这一层消失的文件区条目，上次读到的大小、修改时间跟某个新出现的在线文件一样且只有它一个，
+// 就把原来的记录(编号、标签、收藏)改指新的在线路径，本机副本跟着改名。读完把这次的大小、修改时间记下来
+static FileStore::FileStat statOfItem(const RemoteItem &item)
+{
+    return {item.size, item.modified.isValid() ? item.modified.toMSecsSinceEpoch() : 0, 0};
+}
+
+int RemoteFolderSync::followRenames(FileStore *store, const QString &folder, const QString &connectionId,
+                                    const QString &root, const QList<RemoteItem> &files)
+{
+    QSet<QString> onlinePaths;
+    for (const RemoteItem &item : files)
+        onlinePaths.insert(item.path);
+    QSet<QString> known;
+    QList<int> gone;
+    for (int i = 0; i < store->count(); ++i) {
+        const RemoteRef ref = RemoteRef::parse(store->at(i).remote);
+        if (!ref.isValid() || ref.connectionId != connectionId)
+            continue;
+        known.insert(ref.path);
+        if (store->at(i).folder == folder && remoteParent(ref.path) == root && !onlinePaths.contains(ref.path)
+            && !store->at(i).remoteGone)
+            gone.append(i);
+    }
+    QList<RemoteItem> fresh;
+    for (const RemoteItem &item : files)
+        if (!item.isDir && !known.contains(item.path))
+            fresh.append(item);
+    int renamed = 0;
+    QSet<QString> taken;
+    for (int index : std::as_const(gone)) {
+        FileEntry entry = store->at(index);
+        const FileStore::FileStat before = store->statOf(entry.remote);
+        QList<RemoteItem> candidates;
+        for (const RemoteItem &item : std::as_const(fresh))
+            if (!taken.contains(item.path) && before.sameAs(statOfItem(item)))
+                candidates.append(item);
+        if (candidates.size() != 1)
+            continue;
+        const RemoteItem &item = candidates.first();
+        taken.insert(item.path);
+        const RemoteRef newRef{connectionId, item.path};
+        const QString oldFileName = RemoteRef::parse(entry.remote).path.section(QLatin1Char('/'), -1);
+        entry.name = entry.name == oldFileName ? item.name : QFileInfo(item.name).completeBaseName();
+        const QString oldCache = RemoteConnectionStore::cachePath(RemoteRef::parse(entry.remote));
+        const QString newCache = RemoteConnectionStore::cachePath(newRef);
+        if (QFileInfo(entry.path).absoluteFilePath() == QFileInfo(oldCache).absoluteFilePath()) {
+            if (QFile::exists(oldCache)) {
+                QDir().mkpath(QFileInfo(newCache).absolutePath());
+                QFile::remove(newCache);
+                QFile::rename(oldCache, newCache);
+            }
+            entry.path = newCache;
+        }
+        entry.remote = newRef.toString();
+        store->update(index, entry);
+        ++renamed;
+    }
+    for (const RemoteItem &item : files)
+        if (!item.isDir)
+            store->rememberStat(RemoteRef{connectionId, item.path}.toString(), statOfItem(item));
+    return renamed;
+}
+
 RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const QString &folder,
                                                          const QString &connectionId, const QString &rootPath,
                                                          const QList<RemoteItem> &items)
@@ -201,6 +266,7 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
             files.append(item);
         }
     }
+    result.renamed = followRenames(store, folder, connectionId, root, files);
     result.added = apply(store, folder, connectionId, root, files);
     for (int i = 0; i < store->count(); ++i) {  // 云端又有了(别人重新上传)：不再算「云端已删除」
         FileEntry entry = store->at(i);
@@ -300,7 +366,7 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
         }
     }
     blocker.unblock();
-    if (result.added || result.removed || result.kept || remoteChanged || store->folders() != foldersBefore
+    if (result.added || result.removed || result.kept || result.renamed || remoteChanged || store->folders() != foldersBefore
         || store->count() != countBefore)
         emit store->changed();
     return result;

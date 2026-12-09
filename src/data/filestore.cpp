@@ -673,6 +673,7 @@ FileStore::LocalSyncResult FileStore::syncLinkedFolder(const QString &folder)
     // 从关联的最上层整个扫一遍(本机目录很快)：目录 → 文件区文件夹
     QHash<QString, QString> dirToFolder{{QDir::cleanPath(rootDir), root}};
     QHash<QString, QString> wantedFiles;  // 本机路径 → 文件区文件夹
+    QHash<QString, FileStat> stats;       // 本机路径 → 这次扫到的大小、修改时间
     QStringList order{QDir::cleanPath(rootDir)};
     bool changedAny = false;
     for (int i = 0; i < order.size() && wantedFiles.size() < 50000; ++i) {
@@ -698,13 +699,17 @@ FileStore::LocalSyncResult FileStore::syncLinkedFolder(const QString &folder)
                 order.append(QDir::cleanPath(info.filePath()));
             } else if (info.isFile()) {
                 wantedFiles.insert(QDir::cleanPath(info.filePath()), area);
+                const QDateTime born = info.birthTime();
+                stats.insert(QDir::cleanPath(info.filePath()), {info.size(), info.lastModified().toMSecsSinceEpoch(),
+                                                                born.isValid() ? born.toMSecsSinceEpoch() : 0});
             }
         }
     }
-    // 已有条目：还在的留着(文件夹跟着磁盘走)，没了的移除
+    // 已有条目：还在的留着(文件夹跟着磁盘走)，没了的先记下来，看是不是改了名
     const QString rootPrefix = root + QLatin1Char('/');
     QSet<QString> have;
-    for (int i = int(m_files.size()) - 1; i >= 0; --i) {
+    QList<int> goneEntries;
+    for (int i = 0; i < int(m_files.size()); ++i) {
         FileEntry &file = m_files[i];
         if (file.folder != root && !file.folder.startsWith(rootPrefix))
             continue;
@@ -713,9 +718,7 @@ FileStore::LocalSyncResult FileStore::syncLinkedFolder(const QString &folder)
         const QString path = QDir::cleanPath(file.path);
         const auto it = wantedFiles.constFind(path);
         if (it == wantedFiles.cend()) {
-            m_files.removeAt(i);
-            ++result.removed;
-            changedAny = true;
+            goneEntries.append(i);
             continue;
         }
         have.insert(path);
@@ -730,6 +733,36 @@ FileStore::LocalSyncResult FileStore::syncLinkedFolder(const QString &folder)
             newPaths.append(it.key());
     std::sort(newPaths.begin(), newPaths.end(),
               [](const QString &a, const QString &b) { return naturalCompare(a, b) < 0; });
+    // 改名(含移到另一个子目录)：上次同步记下的大小、修改时间跟某个新文件一样(改名不改这两样)，且只有它一个
+    const auto renamedTo = [&](const FileEntry &file) -> QString {
+        const FileStat known = m_stats.value(QDir::cleanPath(file.path));
+        QStringList candidates;
+        for (const QString &p : std::as_const(newPaths))
+            if (known.sameAs(stats.value(p)))
+                candidates.append(p);
+        return candidates.size() == 1 ? candidates.first() : QString();
+    };
+    QList<int> removeIndexes;
+    for (int g : std::as_const(goneEntries)) {
+        FileEntry &file = m_files[g];
+        const QString target = renamedTo(file);
+        if (target.isEmpty()) {
+            removeIndexes.append(g);
+            continue;
+        }
+        file.name = QFileInfo(target).fileName();  // 关联目录里显示的就是文件名
+        file.path = target;
+        file.folder = wantedFiles.value(target);
+        newPaths.removeAll(target);
+        ++result.renamed;
+        changedAny = true;
+    }
+    std::sort(removeIndexes.begin(), removeIndexes.end(), std::greater<int>());
+    for (int g : std::as_const(removeIndexes)) {
+        m_files.removeAt(g);
+        ++result.removed;
+        changedAny = true;
+    }
     for (const QString &path : std::as_const(newPaths)) {
         FileEntry file;
         file.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -740,6 +773,11 @@ FileStore::LocalSyncResult FileStore::syncLinkedFolder(const QString &folder)
         ++result.added;
         changedAny = true;
     }
+    // 这次的大小、修改时间记下来，下次认改名用(先去掉这个关联目录的旧记录)
+    const QString dirPrefix = QDir::cleanPath(rootDir) + QLatin1Char('/');
+    for (auto it = m_stats.begin(); it != m_stats.end();)
+        it = it.key().startsWith(dirPrefix) ? m_stats.erase(it) : std::next(it);
+    m_stats.insert(stats);
     // 磁盘上没了的子目录：文件夹去掉(里面的条目上面已经移除)
     QStringList gone;
     QSet<QString> present;

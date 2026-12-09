@@ -1057,6 +1057,8 @@
  "修改共享变量「%1」，按回车或离开输入框生效；是数字时可按 ↑ / ↓ 微调": "Edits shared variable \"%1\"; applied on Enter or when the box loses focus. Up/Down nudges a number",
  "修改共享变量「%1」；没有设置发送命令": "Change shared variable \"%1\"; no send command set",
  "修改单位…": "Edit unit…",
+ "修改后在线位置中的文件将一并重命名": "The file in the online location will be renamed as well",
+ "修改后电脑上的文件将一并重命名": "The file on the computer will be renamed as well",
  "修改应用 ID 或应用密钥后需要重新登录": "Sign in again after changing the application ID or secret",
  "修改指令": "Edit command",
  "修改文件": "Edit file",

@@ -959,7 +959,9 @@ void FilePanel::fillFileMenu(QMenu *menu, const QString &id)
 
     connect(menu->addAction(entry.favorite ? tr("取消收藏") : tr("收藏")), &QAction::triggered, this,
             [this, id, favorite = entry.favorite] { m_store->setFavorite(id, !favorite); });
-    connect(menu->addAction(tr("修改…")), &QAction::triggered, this, [this, id] { edit(id); });
+    QAction *editAction = menu->addAction(tr("修改…"));
+    editAction->setObjectName(QStringLiteral("editFile"));
+    connect(editAction, &QAction::triggered, this, [this, id] { edit(id); });
 
     QAction *reveal = menu->addAction(tr("在系统文件管理器中显示"));
     reveal->setEnabled(local);
@@ -1958,6 +1960,14 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
     folder->setCurrentText(entry.folder);
     folder->setEnabled(!source);
     folder->lineEdit()->setPlaceholderText(tr("可以不填；选一个，或者打个新名字"));
+    // 真实文件的名称就是文件名：改了就改电脑上 / 在线位置的文件名
+    const bool onlineFile = source && m_areaOps->fileKind(id) == FileAreaOps::Kind::Online;
+    const QString realName = !source ? QString()
+                             : onlineFile ? entry.remote.section(QLatin1Char('/'), -1) : QFileInfo(entry.path).fileName();
+    if (source) {
+        name->setText(realName);
+        name->setToolTip(onlineFile ? tr("修改后在线位置中的文件将一并重命名") : tr("修改后电脑上的文件将一并重命名"));
+    }
     auto *tags = new QLineEdit(entry.tags.join(QStringLiteral(", ")), &dialog);
     tags->setPlaceholderText(tr("可选；例如 0x1234, Flash(以逗号或空格分隔)"));
     tags->setToolTip(tr("流程的「传输文件」步骤可按标签查找文件。\n"
@@ -2016,7 +2026,7 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
     refreshDialog();
 
     auto *form = new QFormLayout(&dialog);
-    form->addRow(tr("名称"), name);
+    form->addRow(source ? tr("文件名") : tr("名称"), name);
     form->addRow(tr("文件夹"), folder);
     form->addRow(tr("标签"), tags);
     form->addRow(QString(), tagError);
@@ -2027,6 +2037,22 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
 
     if (dialog.exec() != QDialog::Accepted)
         return;
+    if (source) {
+        // 标签照常改；名称改了就重命名真实文件(成功后文件区跟着改)，位置和路径不动
+        entry.tags = FileStore::parseTags(tags->text());
+        const int at = m_store->indexOf(id);
+        if (at >= 0)
+            m_store->update(at, entry);
+        const QString newName = name->text().trimmed();
+        if (!newName.isEmpty() && newName != realName) {
+            QPointer<FilePanel> self = this;
+            m_areaOps->renameFile(id, newName, [self](const QString &error) {
+                if (self && !error.isEmpty())
+                    QMessageBox::warning(self, tr("未重命名"), error);
+            });
+        }
+        return;
+    }
     entry.path = path->text().trimmed();
     entry.name = name->text().trimmed().isEmpty() ? QFileInfo(entry.path).fileName() : name->text().trimmed();
     entry.tags = FileStore::parseTags(tags->text());

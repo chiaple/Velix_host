@@ -171,6 +171,7 @@ private slots:
     void disconnectedFolderNotResurrected();
     void areaOpsLinked();
     void areaOpsOnline();
+    void renamesKeepRecords();
     // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
     // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
     void realServer();
@@ -1236,6 +1237,78 @@ void TestRemoteFs::areaOpsLinked()
 }
 
 // 在线文件夹里的新建、重命名、添加(上传)、删除都在在线位置上做
+// 在软件外改了名：关联目录、在线文件夹都认出来，原来的记录(编号、标签)留着；删一个加一个的不认
+void TestRemoteFs::renamesKeepRecords()
+{
+    // 关联目录
+    QTemporaryDir dir;
+    writeText(dir.filePath("a.bin"), "aaaa");
+    writeText(dir.filePath("old.bin"), "123");
+    FileStore store;
+    store.addFolder(QStringLiteral("L"));
+    store.setFolderLocalPath(QStringLiteral("L"), dir.path());
+    store.syncLinkedFolder(QStringLiteral("L"));
+    int a = findByFile(store, "a.bin");
+    FileEntry tagged = store.at(a);
+    tagged.tags = {QStringLiteral("CRC:1")};
+    tagged.favorite = true;
+    store.update(a, tagged);
+    const int old = findByFile(store, "old.bin");
+    FileEntry oldTagged = store.at(old);
+    oldTagged.tags = {QStringLiteral("CRC:2")};
+    store.update(old, oldTagged);
+    QDir().mkpath(dir.filePath("sub"));
+    QVERIFY(QFile::rename(dir.filePath("a.bin"), dir.filePath("sub/b.bin")));  // 改名并挪进子目录
+    QVERIFY(QFile::remove(dir.filePath("old.bin")));                            // 删一个、加一个(内容不同)
+    writeText(dir.filePath("new.bin"), "45678");
+    const FileStore::LocalSyncResult r = store.syncLinkedFolder(QStringLiteral("L"));
+    QCOMPARE(r.renamed, 1);
+    QCOMPARE(r.removed, 1);
+    QCOMPARE(r.added, 1);
+    const int at = store.indexOf(tagged.id);
+    QVERIFY(at >= 0);
+    QCOMPARE(store.at(at).tags, QStringList{QStringLiteral("CRC:1")});
+    QVERIFY(store.at(at).favorite);
+    QCOMPARE(store.at(at).name, QStringLiteral("b.bin"));
+    QCOMPARE(store.at(at).folder, QStringLiteral("L/sub"));
+    QCOMPARE(QDir::cleanPath(store.at(at).path), QDir::cleanPath(dir.filePath("sub/b.bin")));
+    QCOMPARE(store.indexOf(oldTagged.id), -1);
+    QVERIFY(store.at(findByFile(store, "new.bin")).tags.isEmpty());  // 标签不会挪到别的文件上
+
+    // 在线文件夹
+    FileStore online;
+    const QString folder = online.addFolder(QStringLiteral("盘"));
+    online.setFolderRemote(folder, QStringLiteral("c1:/D"));
+    const auto item = [](const QString &path, qint64 size, qint64 mtime) {
+        RemoteItem i = fakeItem(path, false);
+        i.size = size;
+        i.modified = QDateTime::fromMSecsSinceEpoch(mtime);
+        return i;
+    };
+    RemoteFolderSync::applyLive(&online, folder, QStringLiteral("c1"), QStringLiteral("/D"),
+                                {item("/D/fw.bin", 10, 1000), item("/D/x.bin", 20, 2000)});
+    QCOMPARE(online.count(), 2);
+    int fw = -1;
+    for (int i = 0; i < online.count(); ++i)
+        if (online.at(i).remote == QStringLiteral("c1:/D/fw.bin"))
+            fw = i;
+    QVERIFY(fw >= 0);
+    FileEntry onlineTagged = online.at(fw);
+    onlineTagged.tags = {QStringLiteral("V1")};
+    online.update(fw, onlineTagged);
+    // fw.bin 改名为 fw2.bin；x.bin 删了、来了个大小不同的 y.bin
+    const auto res = RemoteFolderSync::applyLive(&online, folder, QStringLiteral("c1"), QStringLiteral("/D"),
+                                                 {item("/D/fw2.bin", 10, 1000), item("/D/y.bin", 21, 3000)});
+    QCOMPARE(res.renamed, 1);
+    QCOMPARE(res.added, 1);
+    QCOMPARE(res.removed, 1);
+    const int moved = online.indexOf(onlineTagged.id);
+    QVERIFY(moved >= 0);
+    QCOMPARE(online.at(moved).remote, QStringLiteral("c1:/D/fw2.bin"));
+    QCOMPARE(online.at(moved).tags, QStringList{QStringLiteral("V1")});
+    QCOMPARE(online.at(moved).name, QStringLiteral("fw2"));
+}
+
 void TestRemoteFs::areaOpsOnline()
 {
     QTemporaryDir remoteRoot;
