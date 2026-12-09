@@ -366,6 +366,8 @@ void FileBrowserTile::fillContextMenu(QMenu *menu)
         const QString id = item->data(kIdRole).toString();
         if (id.isEmpty()) {
             connect(menu->addAction(tr("打开文件夹")), &QAction::triggered, this, [this, item] { activate(item); });
+            connect(menu->addAction(tr("批量校验文件夹…")), &QAction::triggered, this,
+                    [this, folder = item->data(kFolderRole).toString()] { emit checksumFolderRequested(folder); });
         } else if (const int index = m_files->indexOf(id); index >= 0) {
             const FileEntry entry = m_files->at(index);
             const bool video = ThumbnailCache::kindOf(entry.fileName().isEmpty() ? entry.remote : entry.fileName())
@@ -388,6 +390,7 @@ void FileBrowserTile::fillContextMenu(QMenu *menu)
             connect(reveal, &QAction::triggered, this, [path = entry.path] {
                 QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
             });
+            connect(menu->addAction(tr("校验文件…")), &QAction::triggered, this, [this, id] { emit checksumFilesRequested({id}); });
         }
         menu->addSeparator();
     }

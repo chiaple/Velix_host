@@ -41,6 +41,8 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
     m_view->setMaximumBlockCount(kMaxBlocks);
     m_view->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     m_view->setPlaceholderText(tr("设备发来的数据、发出的内容会显示在这里"));
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_view, &QPlainTextEdit::customContextMenuRequested, this, &SerialAssistantTile::showViewMenu);
 
     // ---- 输入框 + 行尾 ----
     m_input = new QLineEdit(content);
@@ -478,3 +480,16 @@ void SerialAssistantTile::loadSettings(const QJsonObject &settings)
     m_atLineStart = true;
 }
 
+
+void SerialAssistantTile::showViewMenu(const QPoint &pos)
+{
+    QMenu *menu = m_view->createStandardContextMenu(pos);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    const QString selected = m_view->textCursor().selectedText().replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    menu->addSeparator();
+    QAction *checksum = menu->addAction(tr("计算校验"));
+    checksum->setToolTip(tr("在校验计算器中计算选中内容的校验值"));
+    checksum->setEnabled(!selected.isEmpty());
+    connect(checksum, &QAction::triggered, this, [this, selected] { emit checksumDataRequested(selected); });
+    menu->popup(m_view->viewport()->mapToGlobal(pos));
+}

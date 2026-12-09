@@ -73,6 +73,9 @@ signals:
     void sendRequested(const QString &fileId);
     // 双击了一个视频文件(非多选)：主窗口放到工作台的视频播放器里
     void fileActivated(const QString &fileId);
+    // 右键「校验文件…」、多选栏「校验…」/ 文件夹「批量校验文件夹…」(连同子文件夹)：主窗口交给校验计算器
+    void checksumFilesRequested(const QStringList &fileIds);
+    void checksumFolderRequested(const QString &folder);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -201,6 +204,7 @@ private:
     QWidget *m_selectBar = nullptr;
     QPushButton *m_selectAll = nullptr;
     QPushButton *m_moveSelected = nullptr;
+    QPushButton *m_checksumSelected = nullptr;
     QPushButton *m_deleteSelected = nullptr;
 
     QWidget *m_missingRow = nullptr;

@@ -254,6 +254,9 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_moveSelected = new QPushButton(tr("移动到…"), m_selectBar);
     m_moveSelected->setToolTip(tr("将选中的文件移动到文件夹"));
     connect(m_moveSelected, &QPushButton::clicked, this, &FilePanel::moveSelected);
+    m_checksumSelected = new QPushButton(tr("校验…"), m_selectBar);
+    m_checksumSelected->setToolTip(tr("在校验计算器中计算选中文件的校验值"));
+    connect(m_checksumSelected, &QPushButton::clicked, this, [this] { emit checksumFilesRequested(selectedFileIds()); });
     m_deleteSelected = new QPushButton(m_selectBar);
     m_deleteSelected->setObjectName(QStringLiteral("deleteSelectedFiles"));
     m_deleteSelected->setProperty("role", "dangerButton");
@@ -266,6 +269,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     selectLayout->setContentsMargins(0, 0, 0, 0);
     selectLayout->addWidget(m_selectAll);
     selectLayout->addWidget(m_moveSelected);
+    selectLayout->addWidget(m_checksumSelected);
     selectLayout->addWidget(m_deleteSelected, 1);
     selectLayout->addWidget(done);
     m_selectBar->hide();
@@ -746,6 +750,8 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
     menu->addSeparator();
     connect(menu->addAction(tr("新建子文件夹…")), &QAction::triggered, this, [this, folder] { newFolder(folder); });
     connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
+    connect(menu->addAction(tr("批量校验文件夹…")), &QAction::triggered, this,
+            [this, folder] { emit checksumFolderRequested(folder); });
     if (onlineRoot) {
         menu->addSeparator();
         QAction *disconnectAction = menu->addAction(tr("断开在线文件夹…"));
@@ -809,6 +815,7 @@ void FilePanel::fillFileMenu(QMenu *menu, const QString &id)
     connect(reveal, &QAction::triggered, this, [path = entry.path] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
     });
+    connect(menu->addAction(tr("校验文件…")), &QAction::triggered, this, [this, id] { emit checksumFilesRequested({id}); });
 
     menu->addSeparator();
     connect(menu->addAction(tr("从文件区移除…")), &QAction::triggered, this, [this, id] { remove(id); });
@@ -829,6 +836,8 @@ void FilePanel::showContextMenu(const QPoint &pos)
         const QStringList selected = selectedFileIds();
         if (selected.size() > 1 && selected.contains(id)) {
             connect(menu.addAction(tr("移动到…")), &QAction::triggered, this, &FilePanel::moveSelected);
+            connect(menu.addAction(tr("校验 %1 个文件…").arg(selected.size())), &QAction::triggered, this,
+                    [this, selected] { emit checksumFilesRequested(selected); });
             connect(menu.addAction(tr("从文件区移除 %1 个文件…").arg(selected.size())), &QAction::triggered, this,
                     &FilePanel::deleteSelected);
             menu.addSeparator();

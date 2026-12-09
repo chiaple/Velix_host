@@ -33,6 +33,10 @@ public:
     static constexpr int kMaxHistory = 50;
     static constexpr int kMaxBlocks = 5000;  // 接收区最多留几行
 
+signals:
+    // 收发记录右键「计算校验」：选中的内容交给校验计算器(十六进制还是文本由校验计算器判断)
+    void checksumDataRequested(const QString &text);
+
 protected:
     // 名称放在收发记录右上角(跟终端控件一样)，按住名称拖动控件
     QPoint titlePosition(const QSize &titleSize) const override;
@@ -62,6 +66,7 @@ private:
     void updateSendMode();
     void arrange();  // 窄的时候 HEX、指令、文件挪到第二行
     void fillSettingsMenu(QMenu *menu);
+    void showViewMenu(const QPoint &pos);
 
     ConsolePanel *m_console;
     QPlainTextEdit *m_view;

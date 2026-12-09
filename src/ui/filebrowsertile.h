@@ -64,6 +64,9 @@ signals:
     void saveRequested(const QString &fileId);
     void releaseRequested(const QString &fileId);
     void uploadBackRequested(const QString &fileId);
+    // 右键「校验文件…」「批量校验文件夹…」：工作台转给主窗口的校验计算器
+    void checksumFilesRequested(const QStringList &fileIds);
+    void checksumFolderRequested(const QString &folder);
 
 protected:
     QJsonObject saveSettings() const override;

@@ -2,6 +2,7 @@
 // 从 mainwindow.cpp 分出来，免得一个文件几千行
 #include "ui/mainwindow.h"
 #include "ui/ambientrenderer.h"
+#include "ui/checksumwindow.h"
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
 #include "comm/replaysource.h"
@@ -714,6 +715,23 @@ void MainWindow::connectSending()
     connect(m_workspace, &Workspace::fileSaveRequested, m_filePanel, &FilePanel::saveToLocal);
     connect(m_workspace, &Workspace::fileReleaseRequested, m_filePanel, &FilePanel::releaseLocal);
     connect(m_workspace, &Workspace::fileUploadBackRequested, m_filePanel, &FilePanel::uploadToCloud);
+    // 校验计算器(#12)：文件区、文件管理器右键过来的文件 / 文件夹
+    const auto checksumFiles = [this](const QStringList &ids) {
+        checksumWindow()->addFileEntries(ids);
+        checksumWindow()->showWindow();
+    };
+    const auto checksumFolder = [this](const QString &folder) {
+        checksumWindow()->addFolderEntries(folder);
+        checksumWindow()->showWindow();
+    };
+    connect(m_filePanel, &FilePanel::checksumFilesRequested, this, checksumFiles);
+    connect(m_filePanel, &FilePanel::checksumFolderRequested, this, checksumFolder);
+    connect(m_workspace, &Workspace::checksumFilesRequested, this, checksumFiles);
+    connect(m_workspace, &Workspace::checksumFolderRequested, this, checksumFolder);
+    connect(m_workspace, &Workspace::checksumDataRequested, this, [this](const QString &text) {
+        checksumWindow()->setData(text);
+        checksumWindow()->showWindow();
+    });
     // 侧边栏文件区双击视频：放到工作台的视频播放器里(跟文件管理器控件双击一样)
     connect(m_filePanel, &FilePanel::fileActivated, this, [this](const QString &id) {
         const int index = m_files->indexOf(id);

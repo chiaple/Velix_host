@@ -824,6 +824,8 @@ Tile *Workspace::createTile(const QString &typeName)
         connect(browser, &FileBrowserTile::saveRequested, this, &Workspace::fileSaveRequested);
         connect(browser, &FileBrowserTile::releaseRequested, this, &Workspace::fileReleaseRequested);
         connect(browser, &FileBrowserTile::uploadBackRequested, this, &Workspace::fileUploadBackRequested);
+        connect(browser, &FileBrowserTile::checksumFilesRequested, this, &Workspace::checksumFilesRequested);
+        connect(browser, &FileBrowserTile::checksumFolderRequested, this, &Workspace::checksumFolderRequested);
         tile = browser;
     }
     else if (type == QLatin1String("waveform"))
@@ -943,8 +945,11 @@ Tile *Workspace::createTile(const QString &typeName)
         tile = new FrameInspectorTile(tr("协议帧 %1").arg(number), m_frameLog, m_store);
     else if (type == QLatin1String("console") && m_console)
         tile = new ConsoleTile(tr("终端 %1").arg(number), m_console);
-    else if ((type == QLatin1String("serial") || type == QLatin1String("send")) && m_console)
-        tile = new SerialAssistantTile(tr("串口助手 %1").arg(number), m_console);
+    else if ((type == QLatin1String("serial") || type == QLatin1String("send")) && m_console) {
+        auto *serial = new SerialAssistantTile(tr("串口助手 %1").arg(number), m_console);
+        connect(serial, &SerialAssistantTile::checksumDataRequested, this, &Workspace::checksumDataRequested);
+        tile = serial;
+    }
     else if (type == QLatin1String("feed") && m_console)
         tile = new FeedTile(tr("事件流 %1").arg(number), m_console);
 
