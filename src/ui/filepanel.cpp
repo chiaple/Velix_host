@@ -229,6 +229,8 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     linkAction->setObjectName(QStringLiteral("linkLocalFolder"));
     linkAction->setToolTip(tr("文件区中的文件夹跟随电脑上的目录：新增、删除的文件自动同步"));
     connect(linkAction, &QAction::triggered, this, [this] { linkLocalFolder(m_folder); });
+    // 关联 / 在线文件夹里只能添加真实文件，不能再关联别的目录(三种文件不混放)
+    connect(addMenu, &QMenu::aboutToShow, this, [this, linkAction] { linkAction->setVisible(!isSourceFolder(m_folder)); });
     m_addButton->setMenu(addMenu);
     m_remoteButton = makeBoxButton(QStringLiteral("cloud"), tr("在线位置：连接 WebDAV 等在线位置，将其中的文件添加到文件区"));
     m_remoteButton->setObjectName(QStringLiteral("remoteLocations"));
@@ -825,10 +827,11 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
     connect(menu->addAction(tr("在此添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
     connect(menu->addAction(tr("在此添加文件夹…")), &QAction::triggered, this, [this, folder] { addLocalFolder(folder); });
 #endif
-    connect(menu->addAction(tr("从在线位置添加…")), &QAction::triggered, this, [this, folder] { openRemote(folder); });
-    if (!m_store->isOnlineFolder(folder))
+    if (!m_store->isOnlineFolder(folder)) {  // 在线文件夹里只放这个在线位置自己的文件
+        connect(menu->addAction(tr("从在线位置添加…")), &QAction::triggered, this, [this, folder] { openRemote(folder); });
         connect(menu->addAction(tr("在此关联本机文件夹…")), &QAction::triggered, this,
                 [this, folder] { linkLocalFolder(folder); });
+    }
     const bool online = !folder.isEmpty() && !m_store->folderRemote(folder).isEmpty();
     if (online) {
         QAction *sync = menu->addAction(m_syncingFolders.contains(folder) ? tr("正在读取…") : tr("刷新"));
@@ -1034,9 +1037,14 @@ void FilePanel::showContextMenu(const QPoint &pos)
     connect(menu.addAction(tr("添加文件夹…")), &QAction::triggered, this,
             [this, targetFolder] { addLocalFolder(targetFolder); });
 #endif
-    connect(menu.addAction(tr("从在线位置添加…")), &QAction::triggered, this, [this, targetFolder] { openRemote(targetFolder); });
-    connect(menu.addAction(tr("关联本机文件夹…")), &QAction::triggered, this,
-            [this, targetFolder] { linkLocalFolder(targetFolder); });
+    if (!isSourceFolder(targetFolder)) {  // 关联 / 在线文件夹里不再关联别的目录或在线位置
+        QAction *fromRemote = menu.addAction(tr("从在线位置添加…"));
+        fromRemote->setObjectName(QStringLiteral("addFromRemote"));
+        connect(fromRemote, &QAction::triggered, this, [this, targetFolder] { openRemote(targetFolder); });
+        QAction *link = menu.addAction(tr("关联本机文件夹…"));
+        link->setObjectName(QStringLiteral("linkLocalFolderHere"));
+        connect(link, &QAction::triggered, this, [this, targetFolder] { linkLocalFolder(targetFolder); });
+    }
     menu.addSeparator();
     connect(menu.addAction(targetFolder.isEmpty() ? tr("新建文件夹…") : tr("新建子文件夹…")), &QAction::triggered,
             this, [this, targetFolder] { newFolder(targetFolder); });

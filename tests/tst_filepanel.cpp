@@ -884,7 +884,7 @@ void TestFilePanel::linkedFolderUiAndWatcher()
 }
 
 // 菜单里的动作名(右键菜单弹出来后收集，再关掉)
-static QStringList popupActions(QListWidget *list, QListWidgetItem *item)
+static QStringList popupActions(QListWidget *list, const QPoint &viewportPos)
 {
     QStringList names;
     QTimer::singleShot(0, [&names] {
@@ -895,8 +895,13 @@ static QStringList popupActions(QListWidget *list, QListWidgetItem *item)
             menu->close();
         }
     });
-    emit list->customContextMenuRequested(list->viewport()->mapTo(list, list->visualItemRect(item).center()));
+    emit list->customContextMenuRequested(list->viewport()->mapTo(list, viewportPos));
     return names;
+}
+
+static QStringList popupActions(QListWidget *list, QListWidgetItem *item)
+{
+    return popupActions(list, list->visualItemRect(item).center());
 }
 
 // 关联文件夹里的新建、拖入、删除都改电脑上的真实文件
@@ -947,6 +952,21 @@ void TestFilePanel::linkedFolderEditsRealFiles()
     const QStringList actions = popupActions(list, fileItem);
     QVERIFY2(actions.contains(QStringLiteral("renameSourceFile")), qPrintable(actions.join(',')));
     QVERIFY(actions.contains(QStringLiteral("deleteSourceFile")));
+
+    // 关联文件夹里不能再关联别的目录、添加在线位置(三种文件不混放)
+    const QPoint blank(list->viewport()->width() - 5, list->viewport()->height() - 5);
+    const QStringList blankActions = popupActions(list, blank);
+    QVERIFY(!blankActions.contains(QStringLiteral("linkLocalFolderHere")));
+    QVERIFY(!blankActions.contains(QStringLiteral("addFromRemote")));
+    auto *addButton = panel.findChild<QToolButton *>(QStringLiteral("addFiles"));
+    emit addButton->menu()->aboutToShow();
+    QVERIFY(!addButton->menu()->findChild<QAction *>(QStringLiteral("linkLocalFolder"))->isVisible());
+    panel.openFolder(QString());
+    emit addButton->menu()->aboutToShow();
+    QVERIFY(addButton->menu()->findChild<QAction *>(QStringLiteral("linkLocalFolder"))->isVisible());
+    QVERIFY(popupActions(list, blank).contains(QStringLiteral("linkLocalFolderHere")));
+    panel.openFolder(folder);
+    QTRY_VERIFY(list->count() >= 2);
 
     // 从电脑上拖文件进来：复制进目录
     QTemporaryDir outside;
