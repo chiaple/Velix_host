@@ -28,6 +28,9 @@ public:
     // 在线播放：RETR 开着不关，接着往后读就从数据连接里继续读；跳到别处用 REST 重新开始
     bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
               QString *error) override;
+    bool makeDir(const QString &path, QString *error) override;
+    bool remove(const QString &path, bool isDir, QString *error) override;
+    bool rename(const QString &path, const QString &newPath, QString *error) override;
 
     // 下面几个解析函数是 static 的，单元测试直接调
     // MLSD 的一行："type=file;size=42;modify=20261202080000; app.bin"

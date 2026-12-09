@@ -180,6 +180,68 @@ bool LocalDirRemote::read(const QString &path, qint64 offset, qint64 length, QBy
     return true;
 }
 
+bool LocalDirRemote::makeDir(const QString &path, QString *error)
+{
+    if (!prepare(error))
+        return false;
+    const QString target = localPath(path);
+    if (QFileInfo(target).isDir())
+        return true;
+    if (!QFileInfo(QFileInfo(target).absolutePath()).isDir()) {
+        *error = tr("在线位置中不存在目标文件夹");
+        return false;
+    }
+    if (!QDir().mkdir(target)) {
+        *error = QFileInfo::exists(target) ? tr("在线位置中已有同名文件") : tr("无法新建文件夹(没有写入权限？)");
+        return false;
+    }
+    return true;
+}
+
+bool LocalDirRemote::remove(const QString &path, bool isDir, QString *error)
+{
+    if (!prepare(error))
+        return false;
+    const QString target = localPath(path);
+    if (target == localPath(QString())) {
+        *error = tr("不能删除在线位置的根目录");
+        return false;
+    }
+    const QFileInfo info(target);
+    if (!info.exists() && !info.isSymLink())
+        return true;
+    const bool ok = isDir && info.isDir() && !info.isSymLink() ? QDir(target).removeRecursively() : QFile::remove(target);
+    if (!ok)
+        *error = tr("无法删除「%1」(没有写入权限或文件正在使用)").arg(info.fileName());
+    return ok;
+}
+
+bool LocalDirRemote::rename(const QString &path, const QString &newPath, QString *error)
+{
+    if (!prepare(error))
+        return false;
+    const QString from = localPath(path);
+    const QString to = localPath(newPath);
+    if (!QFileInfo::exists(from)) {
+        *error = tr("在线位置中不存在该路径");
+        return false;
+    }
+    // 只改大小写时目标「已存在」的是它自己(不区分大小写的文件系统)
+    if (QFileInfo::exists(to) && from.compare(to, Qt::CaseInsensitive) != 0) {
+        *error = tr("在线位置中已有同名的文件或文件夹");
+        return false;
+    }
+    if (!QFileInfo(QFileInfo(to).absolutePath()).isDir()) {
+        *error = tr("在线位置中不存在目标文件夹");
+        return false;
+    }
+    if (!QFile::rename(from, to)) {
+        *error = tr("无法重命名(没有写入权限或文件正在使用)");
+        return false;
+    }
+    return true;
+}
+
 // ───────────────────────── SMB ─────────────────────────
 
 SmbRemote::SmbRemote(const QString &url, const QString &user, const QString &password)

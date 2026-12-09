@@ -643,6 +643,230 @@ void CloudFs::downloadTo(const QString &path, const QString &localFile, const QN
     (*start)(req, verb, 0);
 }
 
+// ───────────────────────── 新建、删除、重命名 ─────────────────────────
+
+void CloudFs::forget(const QString &path)
+{
+    const QString p = remoteNormalizePath(path);
+    const QString prefix = p + QLatin1Char('/');
+    for (auto it = m_ids.begin(); it != m_ids.end();) {
+        if (it.key() == p || it.key().startsWith(prefix))
+            it = m_ids.erase(it);
+        else
+            ++it;
+    }
+    m_rangeUrls.remove(p);
+}
+
+void CloudFs::sendJson(const QUrl &url, const QByteArray &verb, const QJsonObject &body, const QList<int> &accept,
+                       const std::function<void(const QString &, const QByteArray &, int)> &done)
+{
+    const QByteArray data = body.isEmpty() && verb == "DELETE" ? QByteArray() : jsonBody(body);
+    send([=] {
+        QNetworkRequest r = request(url);
+        if (!data.isEmpty())
+            r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        return m_net->sendCustomRequest(r, verb, data);
+    }, [=](QNetworkReply *reply) {
+        const int status = reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+        if (reply && accept.contains(status)) {
+            done(QString(), reply->readAll(), status);
+            return;
+        }
+        QString error = failure(reply);
+        if (status == 409 && m_provider.kind != QLatin1String("dropbox"))  // Dropbox 的各种错误都是 409
+            error = tr("在线位置中已有同名的文件或文件夹");
+        done(error, error.isEmpty() ? reply->readAll() : QByteArray(), status);
+    });
+}
+
+void CloudFs::makeDir(const QString &path)
+{
+    const QString remote = remoteNormalizePath(path);
+    const QString parent = parentPath(remote);
+    const QString name = remote.section(QLatin1Char('/'), -1);
+    const Done finish = [this, remote](const QString &error) { emit changed(remote, error); };
+    if (remote == QLatin1String("/"))
+        return finish(QString());
+    const QString kind = m_provider.kind;
+    if (kind == QLatin1String("onedrive") || kind == QLatin1String("sharepoint")) {
+        graphPrefix([=](const QString &prefix, const QString &error) {
+            if (!error.isEmpty())
+                return finish(error);
+            // 409：已经有了
+            sendJson(graphItemUrl(prefix, parent, QStringLiteral("children")), "POST",
+                     {{"name", name}, {"folder", QJsonObject()}, {"@microsoft.graph.conflictBehavior", "fail"}}, {409},
+                     [=](const QString &e, const QByteArray &, int) { finish(e); });
+        });
+    } else if (kind == QLatin1String("dropbox")) {
+        sendJson(join(m_provider.apiBase, QStringLiteral("/files/create_folder_v2")), "POST",
+                 {{"path", remote}, {"autorename", false}}, {}, [=](const QString &e, const QByteArray &, int) {
+            finish(e.contains(QLatin1String("conflict/folder")) ? QString() : e);  // 已经有了
+        });
+    } else if (kind == QLatin1String("googledrive")) {
+        listFolder(parent, [=](const QList<RemoteItem> &items, const QString &error) {
+            if (!error.isEmpty())
+                return finish(error == tr("在线位置中不存在该路径") ? tr("在线位置中不存在目标文件夹") : error);
+            for (const RemoteItem &item : items)
+                if (item.path == remote)
+                    return finish(item.isDir ? QString() : tr("在线位置中已有同名文件"));
+            QUrl url = join(m_provider.apiBase, QStringLiteral("/files"));
+            url.setQuery(QStringLiteral("supportsAllDrives=true&fields=id"));
+            sendJson(url, "POST",
+                     {{"name", name}, {"mimeType", "application/vnd.google-apps.folder"}, {"parents", QJsonArray{m_ids.value(parent)}}},
+                     {}, [=](const QString &e, const QByteArray &reply, int) {
+                const QString id = QJsonDocument::fromJson(reply).object().value("id").toString();
+                if (e.isEmpty() && !id.isEmpty())
+                    m_ids.insert(remote, id);
+                finish(e);
+            });
+        });
+    } else if (kind == QLatin1String("box")) {
+        resolveId(parent, [=](const QString &parentId, const QString &error) {
+            if (!error.isEmpty())
+                return finish(error == tr("在线位置中不存在该路径") ? tr("在线位置中不存在目标文件夹") : error);
+            sendJson(join(m_provider.apiBase, QStringLiteral("/folders")), "POST",
+                     {{"name", name}, {"parent", QJsonObject{{"id", parentId}}}}, {409},
+                     [=](const QString &e, const QByteArray &reply, int) {
+                const QString id = QJsonDocument::fromJson(reply).object().value("id").toString();
+                if (e.isEmpty() && !id.isEmpty())
+                    m_ids.insert(remote, id);
+                finish(e);
+            });
+        });
+    } else {
+        finish(tr("暂不支持此类型的连接"));
+    }
+}
+
+void CloudFs::remove(const QString &path, bool isDir)
+{
+    const QString remote = remoteNormalizePath(path);
+    const Done finish = [this, remote](const QString &error) {
+        if (error.isEmpty())
+            forget(remote);
+        emit changed(remote, error);
+    };
+    if (remote == QLatin1String("/"))
+        return finish(tr("不能删除在线位置的根目录"));
+    const QString kind = m_provider.kind;
+    const auto byId = [=](const std::function<void(const QString &id)> &next) {
+        resolveId(remote, [=](const QString &id, const QString &error) {
+            if (error == tr("在线位置中不存在该路径"))
+                return finish(QString());  // 在线已经没有了
+            if (!error.isEmpty())
+                return finish(error);
+            next(id);
+        });
+    };
+    if (kind == QLatin1String("onedrive") || kind == QLatin1String("sharepoint")) {
+        graphPrefix([=](const QString &prefix, const QString &error) {
+            if (!error.isEmpty())
+                return finish(error);
+            sendJson(graphItemUrl(prefix, remote, QString()), "DELETE", {}, {404},
+                     [=](const QString &e, const QByteArray &, int) { finish(e); });
+        });
+    } else if (kind == QLatin1String("dropbox")) {
+        sendJson(join(m_provider.apiBase, QStringLiteral("/files/delete_v2")), "POST", {{"path", remote}}, {},
+                 [=](const QString &e, const QByteArray &, int) {
+            finish(e == tr("在线位置中不存在该路径") ? QString() : e);  // 在线已经没有了
+        });
+    } else if (kind == QLatin1String("googledrive")) {
+        // 移到回收站(云端硬盘里还能找回)，不直接删
+        byId([=](const QString &id) {
+            QUrl url = join(m_provider.apiBase, QStringLiteral("/files/") + id);
+            url.setQuery(QStringLiteral("supportsAllDrives=true"));
+            sendJson(url, "PATCH", {{"trashed", true}}, {404}, [=](const QString &e, const QByteArray &, int) { finish(e); });
+        });
+    } else if (kind == QLatin1String("box")) {
+        byId([=](const QString &id) {
+            QUrl url = join(m_provider.apiBase, (isDir ? QStringLiteral("/folders/") : QStringLiteral("/files/")) + id);
+            if (isDir)
+                url.setQuery(QStringLiteral("recursive=true"));
+            sendJson(url, "DELETE", {}, {404}, [=](const QString &e, const QByteArray &, int) { finish(e); });
+        });
+    } else {
+        finish(tr("暂不支持此类型的连接"));
+    }
+}
+
+void CloudFs::rename(const QString &path, const QString &newPath, bool isDir)
+{
+    const QString remote = remoteNormalizePath(path);
+    const QString target = remoteNormalizePath(newPath);
+    const QString oldParent = parentPath(remote);
+    const QString newParent = parentPath(target);
+    const QString newName = target.section(QLatin1Char('/'), -1);
+    const bool moving = oldParent != newParent;
+    const Done finish = [this, remote, target](const QString &error) {
+        if (error.isEmpty()) {
+            forget(remote);
+            forget(target);
+        }
+        emit changed(remote, error);
+    };
+    if (remote == QLatin1String("/") || target == QLatin1String("/"))
+        return finish(tr("不能重命名在线位置的根目录"));
+    const QString exists = tr("在线位置中已有同名的文件或文件夹");
+    const QString kind = m_provider.kind;
+    if (kind == QLatin1String("onedrive") || kind == QLatin1String("sharepoint")) {
+        graphPrefix([=](const QString &prefix, const QString &error) {
+            if (!error.isEmpty())
+                return finish(error);
+            QJsonObject body{{"name", newName}, {"@microsoft.graph.conflictBehavior", "fail"}};
+            if (moving)
+                body.insert("parentReference",
+                            QJsonObject{{"path", newParent == QLatin1String("/") ? QStringLiteral("/drive/root:")
+                                                                                 : QStringLiteral("/drive/root:") + newParent}});
+            sendJson(graphItemUrl(prefix, remote, QString()), "PATCH", body, {},
+                     [=](const QString &e, const QByteArray &, int) { finish(e); });
+        });
+    } else if (kind == QLatin1String("dropbox")) {
+        sendJson(join(m_provider.apiBase, QStringLiteral("/files/move_v2")), "POST",
+                 {{"from_path", remote}, {"to_path", target}, {"autorename", false}}, {},
+                 [=](const QString &e, const QByteArray &, int status) {
+            finish(status == 409 && e.contains(QLatin1String("conflict")) ? exists : e);
+        });
+    } else if (kind == QLatin1String("googledrive") || kind == QLatin1String("box")) {
+        // 按编号访问：先看目标在不在，再找要改的、旧的上一级、新的上一级的编号
+        listFolder(newParent, [=](const QList<RemoteItem> &items, const QString &error) {
+            if (!error.isEmpty())
+                return finish(error == tr("在线位置中不存在该路径") ? tr("在线位置中不存在目标文件夹") : error);
+            for (const RemoteItem &item : items)
+                if (item.path == target && target.compare(remote, Qt::CaseInsensitive) != 0)
+                    return finish(exists);
+            const QString newParentId = m_ids.value(newParent);
+            resolveId(remote, [=](const QString &id, const QString &error2) {
+                if (!error2.isEmpty())
+                    return finish(error2);
+                resolveId(oldParent, [=](const QString &oldParentId, const QString &error3) {
+                    if (!error3.isEmpty())
+                        return finish(error3);
+                    if (kind == QLatin1String("googledrive")) {
+                        QUrl url = join(m_provider.apiBase, QStringLiteral("/files/") + id);
+                        QUrlQuery query;
+                        query.addQueryItem(QStringLiteral("supportsAllDrives"), QStringLiteral("true"));
+                        if (moving) {
+                            query.addQueryItem(QStringLiteral("addParents"), newParentId);
+                            query.addQueryItem(QStringLiteral("removeParents"), oldParentId);
+                        }
+                        url.setQuery(query);
+                        sendJson(url, "PATCH", {{"name", newName}}, {}, [=](const QString &e, const QByteArray &, int) { finish(e); });
+                    } else {
+                        QJsonObject body{{"name", newName}};
+                        if (moving)
+                            body.insert("parent", QJsonObject{{"id", newParentId}});
+                        const QUrl url = join(m_provider.apiBase, (isDir ? QStringLiteral("/folders/") : QStringLiteral("/files/")) + id);
+                        sendJson(url, "PUT", body, {}, [=](const QString &e, const QByteArray &, int) { finish(e); });
+                    }
+                });
+            });
+        });
+    } else {
+        finish(tr("暂不支持此类型的连接"));
+    }
+}
+
 void CloudFs::cancel()
 {
     const auto replies = m_replies;

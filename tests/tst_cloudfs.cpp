@@ -113,6 +113,7 @@ private slots:
     void dropboxDownloadUsesArgHeader();
     void readRangeFollowsRedirect();
     void uploadGraph();
+    void changesGraphAndDropbox();
     void uploadDropbox();
     void uploadGoogle();
     void uploadBox();
@@ -462,6 +463,46 @@ void TestCloudFs::uploadGraph()
     QCOMPARE(assembled, QByteArray("0123456789"));
     QCOMPARE(ranges, (QList<QByteArray>{"bytes 0-3/10", "bytes 4-7/10", "bytes 8-9/10"}));
     QVERIFY(!progress.isEmpty());
+}
+
+// 新建、删除、重命名(文件区在线文件夹里的操作)
+void TestCloudFs::changesGraphAndDropbox()
+{
+    FakeHttp http;
+    http.handler = [&](const Request &r) -> Response {
+        if (r.method == "POST" && r.target == "/api/me/drive/root:/%E5%9B%BA:/children")
+            return {QJsonDocument::fromJson(r.body).object().value("name").toString() == "已有" ? 409 : 201, "{}", {}};
+        if (r.method == "PATCH" && r.target == "/api/me/drive/root:/%E5%9B%BA/a.bin:")
+            return {200, "{}", {}};
+        if (r.method == "DELETE" && r.target == "/api/me/drive/root:/%E5%9B%BA/a.bin:")
+            return {204, {}, {}};
+        if (r.target == "/api/files/create_folder_v2")
+            return {409, json({{"error_summary", "path/conflict/folder/.."}}), {}};
+        if (r.target == "/api/files/move_v2")
+            return {409, json({{"error_summary", "to/conflict/file/.."}}), {}};
+        if (r.target == "/api/files/delete_v2")
+            return {409, json({{"error_summary", "path_lookup/not_found/.."}}), {}};
+        return {500, {}, {}};
+    };
+    auto run = [](RemoteFs &fs, const std::function<void()> &op) {
+        QSignalSpy changed(&fs, &RemoteFs::changed);
+        op();
+        if (!changed.wait(5000))
+            return QStringLiteral("timeout");
+        return changed.at(0).at(1).toString();
+    };
+    CloudFs graph(fakeProvider("onedrive", http), "cid", validToken().toString());
+    QCOMPARE(run(graph, [&] { graph.makeDir("/固/新"); }), QString());
+    QCOMPARE(run(graph, [&] { graph.makeDir("/固/已有"); }), QString());
+    QCOMPARE(run(graph, [&] { graph.rename("/固/a.bin", "/固/b.bin", false); }), QString());
+    QCOMPARE(QJsonDocument::fromJson(http.requests.last().body).object().value("name").toString(), QStringLiteral("b.bin"));
+    QVERIFY(!QJsonDocument::fromJson(http.requests.last().body).object().contains("parentReference"));
+    QCOMPARE(run(graph, [&] { graph.remove("/固/a.bin", false); }), QString());
+
+    CloudFs dropbox(fakeProvider("dropbox", http), "cid", validToken().toString());
+    QCOMPARE(run(dropbox, [&] { dropbox.makeDir("/固"); }), QString());  // 已经有了
+    QCOMPARE(run(dropbox, [&] { dropbox.rename("/a", "/b", false); }), QStringLiteral("在线位置中已有同名的文件或文件夹"));
+    QCOMPARE(run(dropbox, [&] { dropbox.remove("/a", false); }), QString());  // 已经没有了
 }
 
 void TestCloudFs::uploadDropbox()

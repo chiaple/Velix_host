@@ -560,3 +560,120 @@ bool FtpRemote::read(const QString &path, qint64 offset, qint64 length, QByteArr
     }
     return false;
 }
+
+bool FtpRemote::makeDir(const QString &path, QString *error)
+{
+    closeStream();
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        if (!ensureConnected(error))
+            return false;
+        QString reply;
+        const int code = command("MKD " + fullPath(path).toUtf8(), &reply, error);
+        if (code == 257)
+            return true;
+        if (code <= 0) {
+            disconnectControl();
+            continue;
+        }
+        // 550 可能是已经有了：列一下上一级看看
+        const QString parent = remoteNormalizePath(path).section(QLatin1Char('/'), 0, -2);
+        QList<RemoteItem> items;
+        QString listError;
+        if (list(parent, &items, &listError)) {
+            for (const RemoteItem &item : items) {
+                if (item.path == remoteNormalizePath(path)) {
+                    if (item.isDir)
+                        return true;
+                    *error = tr("在线位置中已有同名文件");
+                    return false;
+                }
+            }
+        }
+        *error = tr("无法新建文件夹：%1").arg(reply);
+        return false;
+    }
+    return false;
+}
+
+bool FtpRemote::remove(const QString &path, bool isDir, QString *error)
+{
+    closeStream();
+    if (remoteNormalizePath(path) == QLatin1String("/")) {
+        *error = tr("不能删除在线位置的根目录");
+        return false;
+    }
+    if (isDir) {
+        // FTP 只能删空文件夹：先把里面的删掉
+        QList<RemoteItem> items;
+        if (!list(path, &items, error)) {
+            if (*error != tr("在线位置中不存在该路径"))
+                return false;
+            error->clear();  // 在线已经没有了
+            return true;
+        }
+        for (const RemoteItem &item : items)
+            if (!remove(item.path, item.isDir, error))
+                return false;
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        if (!ensureConnected(error))
+            return false;
+        QString reply;
+        const int code = command((isDir ? "RMD " : "DELE ") + fullPath(path).toUtf8(), &reply, error);
+        if (code == 250 || code == 200)
+            return true;
+        if (code <= 0) {
+            disconnectControl();
+            continue;
+        }
+        *error = tr("无法删除：%1").arg(reply);
+        return false;
+    }
+    return false;
+}
+
+bool FtpRemote::rename(const QString &path, const QString &newPath, QString *error)
+{
+    closeStream();
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        if (!ensureConnected(error))
+            return false;
+        // 目标已存在时有的服务器会直接覆盖：先看一下
+        const QString target = remoteNormalizePath(newPath);
+        if (target.compare(remoteNormalizePath(path), Qt::CaseInsensitive) != 0) {
+            QList<RemoteItem> items;
+            QString listError;
+            if (list(target.section(QLatin1Char('/'), 0, -2), &items, &listError)) {
+                for (const RemoteItem &item : items) {
+                    if (item.path == target) {
+                        *error = tr("在线位置中已有同名的文件或文件夹");
+                        return false;
+                    }
+                }
+            }
+        }
+        QString reply;
+        int code = command("RNFR " + fullPath(path).toUtf8(), &reply, error);
+        if (code <= 0) {
+            disconnectControl();
+            continue;
+        }
+        if (code != 350) {
+            *error = code == 550 ? tr("在线位置中不存在该路径") : tr("无法重命名：%1").arg(reply);
+            return false;
+        }
+        code = command("RNTO " + fullPath(newPath).toUtf8(), &reply, error);
+        if (code == 250)
+            return true;
+        if (code <= 0) {
+            disconnectControl();
+            return false;
+        }
+        *error = tr("无法重命名：%1").arg(reply);
+        return false;
+    }
+    return false;
+}

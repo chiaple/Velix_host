@@ -49,6 +49,13 @@ public:
     // 读在线文件的一段(视频在线播放用)：从 offset 起最多 length 字节，结果用 rangeRead 返回，tag 原样带回。
     // 读到文件末尾时 data 比 length 短；total 是文件总大小(不知道是 -1)
     virtual void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag) = 0;
+    // 改动在线位置(文件区在线文件夹里的新建、删除、重命名)，结果都用 changed(path, error) 返回：
+    // makeDir：建文件夹，上一级要已存在；已经有这个文件夹也算成功
+    // remove：删除文件或文件夹(文件夹连里面的一起删)
+    // rename：改名或移到别处(newPath 含新名字)，目标已存在时不覆盖、报错
+    virtual void makeDir(const QString &path) = 0;
+    virtual void remove(const QString &path, bool isDir) = 0;
+    virtual void rename(const QString &path, const QString &newPath, bool isDir) = 0;
     virtual void cancel() {}
 
 signals:
@@ -58,6 +65,7 @@ signals:
     void uploadProgress(const QString &path, qint64 sent, qint64 total);
     void uploaded(const QString &path, const QString &error);
     void rangeRead(quint64 tag, const QByteArray &data, qint64 total, const QString &error);
+    void changed(const QString &path, const QString &error);
     // 云存储刷新了令牌：新的凭据(要存回连接，不然下次用旧的刷新令牌会失败)
     void credentialsChanged(const QString &secret);
 };
@@ -74,6 +82,9 @@ public:
     void download(const QString &path, const QString &localFile) override;
     void upload(const QString &localFile, const QString &path) override;
     void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag) override;
+    void makeDir(const QString &path) override;
+    void remove(const QString &path, bool isDir) override;
+    void rename(const QString &path, const QString &newPath, bool isDir) override;
     void cancel() override;
 
     // 解析 PROPFIND 的回复(multistatus XML)。basePath 是服务器地址里的路径部分(比如 /dav)，
@@ -108,6 +119,10 @@ public:
     // 读一段(见 RemoteFs::readRange)。连续往后读时实现可以接着上次的传输读，不用每次重新打开
     virtual bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
                       QString *error) = 0;
+    // 见 RemoteFs::makeDir / remove / rename
+    virtual bool makeDir(const QString &path, QString *error) = 0;
+    virtual bool remove(const QString &path, bool isDir, QString *error) = 0;
+    virtual bool rename(const QString &path, const QString &newPath, QString *error) = 0;
 };
 
 class ThreadedRemoteWorker;
@@ -127,6 +142,9 @@ public:
     void download(const QString &path, const QString &localFile) override;
     void upload(const QString &localFile, const QString &path) override;
     void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag) override;
+    void makeDir(const QString &path) override;
+    void remove(const QString &path, bool isDir) override;
+    void rename(const QString &path, const QString &newPath, bool isDir) override;
     void cancel() override;
 
 private:

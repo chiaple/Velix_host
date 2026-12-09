@@ -22,6 +22,9 @@ public:
     // 在线播放：同一个文件开着不关，跳到要读的位置读
     bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
               QString *error) override;
+    bool makeDir(const QString &path, QString *error) override;
+    bool remove(const QString &path, bool isDir, QString *error) override;
+    bool rename(const QString &path, const QString &newPath, QString *error) override;
 
 private:
     QString m_host;

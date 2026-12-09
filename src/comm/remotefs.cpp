@@ -180,6 +180,30 @@ public slots:
         emit rangeRead(tag, data, total, error);
     }
 
+    void makeDir(const QString &path)
+    {
+        QString error;
+        if (backend(&error) && !m_backend->makeDir(path, &error) && error.isEmpty())
+            error = tr("无法新建文件夹");
+        emit changed(path, error);
+    }
+
+    void remove(const QString &path, bool isDir)
+    {
+        QString error;
+        if (backend(&error) && !m_backend->remove(path, isDir, &error) && error.isEmpty())
+            error = tr("无法删除");
+        emit changed(path, error);
+    }
+
+    void rename(const QString &path, const QString &newPath)
+    {
+        QString error;
+        if (backend(&error) && !m_backend->rename(path, newPath, &error) && error.isEmpty())
+            error = tr("无法重命名");
+        emit changed(path, error);
+    }
+
 signals:
     void listed(const QString &path, const QList<RemoteItem> &items, const QString &error);
     void downloadProgress(const QString &path, qint64 received, qint64 total);
@@ -187,6 +211,7 @@ signals:
     void uploadProgress(const QString &path, qint64 sent, qint64 total);
     void uploaded(const QString &path, const QString &error);
     void rangeRead(quint64 tag, const QByteArray &data, qint64 total, const QString &error);
+    void changed(const QString &path, const QString &error);
 
 private:
     bool backend(QString *error)
@@ -218,6 +243,7 @@ ThreadedRemoteFs::ThreadedRemoteFs(std::function<std::unique_ptr<BlockingRemote>
     connect(m_worker, &ThreadedRemoteWorker::uploadProgress, this, &RemoteFs::uploadProgress);
     connect(m_worker, &ThreadedRemoteWorker::uploaded, this, &RemoteFs::uploaded);
     connect(m_worker, &ThreadedRemoteWorker::rangeRead, this, &RemoteFs::rangeRead);
+    connect(m_worker, &ThreadedRemoteWorker::changed, this, &RemoteFs::changed);
     // 线程结束时删掉 worker(在它自己的线程里删，连接也在那里断开)和线程本身
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
@@ -255,6 +281,26 @@ void ThreadedRemoteFs::readRange(const QString &path, qint64 offset, qint64 leng
 {
     QMetaObject::invokeMethod(m_worker, "readRange", Qt::QueuedConnection, Q_ARG(QString, remoteNormalizePath(path)),
                               Q_ARG(qint64, offset), Q_ARG(qint64, length), Q_ARG(quint64, tag));
+}
+
+void ThreadedRemoteFs::makeDir(const QString &path)
+{
+    m_cancel->store(false);
+    QMetaObject::invokeMethod(m_worker, "makeDir", Qt::QueuedConnection, Q_ARG(QString, remoteNormalizePath(path)));
+}
+
+void ThreadedRemoteFs::remove(const QString &path, bool isDir)
+{
+    m_cancel->store(false);
+    QMetaObject::invokeMethod(m_worker, "remove", Qt::QueuedConnection, Q_ARG(QString, remoteNormalizePath(path)),
+                              Q_ARG(bool, isDir));
+}
+
+void ThreadedRemoteFs::rename(const QString &path, const QString &newPath, bool)
+{
+    m_cancel->store(false);
+    QMetaObject::invokeMethod(m_worker, "rename", Qt::QueuedConnection, Q_ARG(QString, remoteNormalizePath(path)),
+                              Q_ARG(QString, remoteNormalizePath(newPath)));
 }
 
 void ThreadedRemoteFs::cancel()
@@ -490,6 +536,85 @@ void WebDavFs::readRange(const QString &path, qint64 offset, qint64 length, quin
         else if (!r.ok())
             error = tr("服务器返回 HTTP %1").arg(r.status);
         emit rangeRead(tag, error.isEmpty() ? r.data : QByteArray(), r.total, error);
+    });
+}
+
+void WebDavFs::makeDir(const QString &path)
+{
+    const QString remote = normalizePath(path);
+    QNetworkRequest request(urlFor(remote, true));
+    if (!m_auth.isEmpty())
+        request.setRawHeader("Authorization", m_auth);
+    QNetworkReply *reply = m_net->sendCustomRequest(request, "MKCOL");
+    m_replies.append(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, remote] {
+        reply->deleteLater();
+        m_replies.removeAll(reply);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString error;
+        if (reply->error() == QNetworkReply::OperationCanceledError)
+            error = tr("已取消");
+        else if (status == 405)
+            error.clear();  // 已经有了
+        else if (status == 409)
+            error = tr("在线位置中不存在目标文件夹");
+        else if (status < 200 || status >= 300 || reply->error() != QNetworkReply::NoError)
+            error = replyError(reply);
+        emit changed(remote, error);
+    });
+}
+
+void WebDavFs::remove(const QString &path, bool isDir)
+{
+    const QString remote = normalizePath(path);
+    if (remote == QLatin1String("/")) {
+        emit changed(remote, tr("不能删除在线位置的根目录"));
+        return;
+    }
+    QNetworkRequest request(urlFor(remote, isDir));
+    if (!m_auth.isEmpty())
+        request.setRawHeader("Authorization", m_auth);
+    QNetworkReply *reply = m_net->sendCustomRequest(request, "DELETE");
+    m_replies.append(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, remote] {
+        reply->deleteLater();
+        m_replies.removeAll(reply);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString error;
+        if (reply->error() == QNetworkReply::OperationCanceledError)
+            error = tr("已取消");
+        else if (status == 404)
+            error.clear();  // 在线已经没有了
+        else if (status < 200 || status >= 300 || reply->error() != QNetworkReply::NoError)
+            error = replyError(reply);
+        emit changed(remote, error);
+    });
+}
+
+void WebDavFs::rename(const QString &path, const QString &newPath, bool isDir)
+{
+    const QString remote = normalizePath(path);
+    QNetworkRequest request(urlFor(remote, isDir));
+    if (!m_auth.isEmpty())
+        request.setRawHeader("Authorization", m_auth);
+    request.setRawHeader("Destination", urlFor(normalizePath(newPath), isDir).toEncoded());
+    request.setRawHeader("Overwrite", "F");
+    QNetworkReply *reply = m_net->sendCustomRequest(request, "MOVE");
+    m_replies.append(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, remote] {
+        reply->deleteLater();
+        m_replies.removeAll(reply);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString error;
+        if (reply->error() == QNetworkReply::OperationCanceledError)
+            error = tr("已取消");
+        else if (status == 412)
+            error = tr("在线位置中已有同名的文件或文件夹");
+        else if (status == 409)
+            error = tr("在线位置中不存在目标文件夹");
+        else if (status < 200 || status >= 300 || reply->error() != QNetworkReply::NoError)
+            error = replyError(reply);
+        emit changed(remote, error);
     });
 }
 

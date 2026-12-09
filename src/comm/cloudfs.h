@@ -32,6 +32,9 @@ public:
     void download(const QString &path, const QString &localFile) override;
     void upload(const QString &localFile, const QString &path) override;
     void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag) override;
+    void makeDir(const QString &path) override;
+    void remove(const QString &path, bool isDir) override;
+    void rename(const QString &path, const QString &newPath, bool isDir) override;
     void cancel() override;
 
     // 单元测试用：多大以上分块上传、每块多大(0 是各家的默认值)
@@ -98,6 +101,11 @@ private:
                       const Done &finish);
     void uploadBox(const QString &path, const QString &parentId, const QString &fileId, const FilePtr &file,
                    const Done &finish);
+    // 改动之后：路径编号缓存里去掉这一项和它下面的
+    void forget(const QString &path);
+    // 发 JSON 请求(改动在线位置用)，done 拿到 failure(reply) 与回复；accept 里的状态码也算成功
+    void sendJson(const QUrl &url, const QByteArray &verb, const QJsonObject &body, const QList<int> &accept,
+                  const std::function<void(const QString &error, const QByteArray &reply, int status)> &done);
     void uploadBoxChunked(const QString &path, const QString &parentId, const QString &fileId, const FilePtr &file,
                           const Done &finish);
 };

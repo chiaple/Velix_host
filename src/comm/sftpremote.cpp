@@ -384,3 +384,117 @@ bool SftpRemote::read(const QString &path, qint64 offset, qint64 length, QByteAr
     }
     return false;
 }
+
+namespace {
+
+// 删除整个文件夹：先删里面的(链接只删链接本身，不进去)，再删文件夹
+bool sftpRemoveTree(sftp_session sftp, const QByteArray &dirPath)
+{
+    sftp_dir dir = sftp_opendir(sftp, dirPath.constData());
+    if (!dir)
+        return false;
+    bool ok = true;
+    while (sftp_attributes attr = sftp_readdir(sftp, dir)) {
+        const QByteArray name(attr->name);
+        const bool isDir = attr->type == SSH_FILEXFER_TYPE_DIRECTORY;
+        sftp_attributes_free(attr);
+        if (name == "." || name == ".." || name.isEmpty())
+            continue;
+        const QByteArray child = dirPath + '/' + name;
+        if (!(isDir ? sftpRemoveTree(sftp, child) : sftp_unlink(sftp, child.constData()) == SSH_OK)) {
+            ok = false;
+            break;
+        }
+    }
+    sftp_closedir(dir);
+    return ok && sftp_rmdir(sftp, dirPath.constData()) == SSH_OK;
+}
+
+}  // namespace
+
+bool SftpRemote::makeDir(const QString &path, QString *error)
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        if (!ensureConnected(error))
+            return false;
+        auto sftp = static_cast<sftp_session>(m_sftp);
+        const QByteArray encoded = fullPath(path).toUtf8();
+        if (sftp_mkdir(sftp, encoded.constData(), 0755) == SSH_OK)
+            return true;
+        if (!ssh_is_connected(static_cast<ssh_session>(m_session))) {
+            disconnect();
+            continue;
+        }
+        // 已经有了也算成功(有的服务器回 FILE_ALREADY_EXISTS，有的只回 FAILURE)
+        if (sftp_attributes attr = sftp_stat(sftp, encoded.constData())) {
+            const bool isDir = attr->type == SSH_FILEXFER_TYPE_DIRECTORY;
+            sftp_attributes_free(attr);
+            if (isDir)
+                return true;
+            *error = tr("在线位置中已有同名文件");
+            return false;
+        }
+        *error = sftp_get_error(sftp) == SSH_FX_PERMISSION_DENIED ? tr("没有写入权限") : sftpError(fullPath(path));
+        return false;
+    }
+    return false;
+}
+
+bool SftpRemote::remove(const QString &path, bool isDir, QString *error)
+{
+    if (remoteNormalizePath(path) == QLatin1String("/")) {
+        *error = tr("不能删除在线位置的根目录");
+        return false;
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        if (!ensureConnected(error))
+            return false;
+        auto sftp = static_cast<sftp_session>(m_sftp);
+        const QByteArray encoded = fullPath(path).toUtf8();
+        sftp_attributes attr = sftp_lstat(sftp, encoded.constData());
+        if (!attr) {
+            if (!ssh_is_connected(static_cast<ssh_session>(m_session))) {
+                disconnect();
+                continue;
+            }
+            return true;  // 在线已经没有了
+        }
+        const bool dir = attr->type == SSH_FILEXFER_TYPE_DIRECTORY;
+        sftp_attributes_free(attr);
+        const bool ok = dir && isDir ? sftpRemoveTree(sftp, encoded) : sftp_unlink(sftp, encoded.constData()) == SSH_OK;
+        if (!ok)
+            *error = sftp_get_error(sftp) == SSH_FX_PERMISSION_DENIED ? tr("没有写入权限") : sftpError(fullPath(path));
+        return ok;
+    }
+    return false;
+}
+
+bool SftpRemote::rename(const QString &path, const QString &newPath, QString *error)
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        if (!ensureConnected(error))
+            return false;
+        auto sftp = static_cast<sftp_session>(m_sftp);
+        const QByteArray from = fullPath(path).toUtf8();
+        const QByteArray to = fullPath(newPath).toUtf8();
+        if (sftp_attributes existing = sftp_lstat(sftp, to.constData())) {
+            sftp_attributes_free(existing);
+            if (from.toLower() != to.toLower()) {
+                *error = tr("在线位置中已有同名的文件或文件夹");
+                return false;
+            }
+        }
+        if (sftp_rename(sftp, from.constData(), to.constData()) == SSH_OK)
+            return true;
+        if (!ssh_is_connected(static_cast<ssh_session>(m_session))) {
+            disconnect();
+            continue;
+        }
+        *error = sftp_get_error(sftp) == SSH_FX_PERMISSION_DENIED ? tr("没有写入权限") : sftpError(fullPath(path));
+        return false;
+    }
+    return false;
+}

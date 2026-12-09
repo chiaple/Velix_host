@@ -17,6 +17,9 @@ public:
                 const std::function<bool(qint64, qint64)> &progress, QString *error) override;
     bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
               QString *error) override;
+    bool makeDir(const QString &path, QString *error) override;
+    bool remove(const QString &path, bool isDir, QString *error) override;
+    bool rename(const QString &path, const QString &newPath, QString *error) override;
 
 protected:
     // 子类在这里把共享挂载好、确定 m_root；失败返回 false

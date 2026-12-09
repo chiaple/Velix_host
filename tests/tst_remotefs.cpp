@@ -33,6 +33,7 @@ public:
     QByteArray lastMethod;
     QByteArray lastPath;
     QByteArray lastBody;
+    QByteArray lastDestination;
 
     FakeDav()
     {
@@ -68,6 +69,16 @@ public:
                 } else if (lastMethod == "PUT") {
                     lastBody = buf->mid(end + 4, bodyLen);
                     status = QUrl::fromPercentEncoding(lastPath).startsWith(QStringLiteral("/dav/没有/")) ? "409 Conflict"
+                                                                                                         : "201 Created";
+                } else if (lastMethod == "MKCOL") {
+                    status = QUrl::fromPercentEncoding(lastPath).contains(QStringLiteral("已有")) ? "405 Method Not Allowed"
+                                                                                                   : "201 Created";
+                } else if (lastMethod == "DELETE") {
+                    status = "204 No Content";
+                } else if (lastMethod == "MOVE") {
+                    const int at = head.indexOf("Destination: ");
+                    lastDestination = head.mid(at + 13, head.indexOf('\r', at) - at - 13);
+                    status = QUrl::fromPercentEncoding(lastDestination).contains(QStringLiteral("冲突")) ? "412 Precondition Failed"
                                                                                                          : "201 Created";
                 } else if (lastMethod == "GET" && QUrl::fromPercentEncoding(lastPath) == QStringLiteral("/dav/说明 1.txt")) {
                     status = "200 OK";
@@ -107,6 +118,18 @@ public:
     void download(const QString &, const QString &) override {}
     void upload(const QString &, const QString &) override {}
     void readRange(const QString &, qint64, qint64, quint64) override {}
+    // 记下改动(「mkdir /a」「rm /a」「mv /a /b」)，异步回成功
+    QStringList changes;
+    void makeDir(const QString &path) override { change(QStringLiteral("mkdir ") + path, path); }
+    void remove(const QString &path, bool) override { change(QStringLiteral("rm ") + path, path); }
+    void rename(const QString &path, const QString &to, bool) override { change(QStringLiteral("mv %1 %2").arg(path, to), path); }
+
+private:
+    void change(const QString &what, const QString &path)
+    {
+        changes.append(what);
+        QTimer::singleShot(0, this, [this, path] { emit changed(path, QString()); });
+    }
 };
 
 static RemoteItem fakeItem(const QString &path, bool dir)
@@ -127,6 +150,8 @@ private slots:
     void storeKeepsConnectionsAndPasswords();
     void webDavListAndDownload();
     void webDavWrongPassword();
+    void webDavChanges();
+    void localDirChanges();
     void fileEntryKeepsRemote();
     void ftpParsers();
     void joinPaths();
@@ -282,6 +307,63 @@ void TestRemoteFs::webDavWrongPassword()
     fs.list("/");
     QTRY_COMPARE(listed.size(), 1);
     QVERIFY(listed.at(0).at(2).toString().contains("401"));
+}
+
+// 在线文件夹里新建、删除、重命名：MKCOL / DELETE / MOVE
+void TestRemoteFs::webDavChanges()
+{
+    FakeDav dav;
+    WebDavFs fs(dav.url(), "user", "pass");
+    QSignalSpy changed(&fs, &RemoteFs::changed);
+    fs.makeDir(QStringLiteral("/固件/新"));
+    QTRY_COMPARE(changed.size(), 1);
+    QCOMPARE(changed.at(0).at(1).toString(), QString());
+    QCOMPARE(dav.lastMethod, QByteArray("MKCOL"));
+    QCOMPARE(QUrl::fromPercentEncoding(dav.lastPath), QStringLiteral("/dav/固件/新/"));
+    fs.makeDir(QStringLiteral("/已有"));  // 已经有了也算成功
+    QTRY_COMPARE(changed.size(), 2);
+    QCOMPARE(changed.at(1).at(1).toString(), QString());
+    fs.remove(QStringLiteral("/固件/a.bin"), false);
+    QTRY_COMPARE(changed.size(), 3);
+    QCOMPARE(dav.lastMethod, QByteArray("DELETE"));
+    QCOMPARE(changed.at(2).at(1).toString(), QString());
+    fs.rename(QStringLiteral("/固件/a.bin"), QStringLiteral("/固件/b 1.bin"), false);
+    QTRY_COMPARE(changed.size(), 4);
+    QCOMPARE(dav.lastMethod, QByteArray("MOVE"));
+    QCOMPARE(QUrl::fromPercentEncoding(dav.lastDestination), dav.url() + QStringLiteral("固件/b 1.bin"));
+    QCOMPARE(changed.at(3).at(1).toString(), QString());
+    fs.rename(QStringLiteral("/固件/a.bin"), QStringLiteral("/冲突.bin"), false);
+    QTRY_COMPARE(changed.size(), 5);
+    QVERIFY(!changed.at(4).at(1).toString().isEmpty());
+    fs.remove(QStringLiteral("/"), true);  // 根目录不删
+    QTRY_COMPARE(changed.size(), 6);
+    QVERIFY(!changed.at(5).at(1).toString().isEmpty());
+}
+
+void TestRemoteFs::localDirChanges()
+{
+    QTemporaryDir dir;
+    LocalDirRemote remote(dir.path());
+    QString error;
+    QVERIFY(remote.makeDir(QStringLiteral("/a"), &error));
+    QVERIFY(remote.makeDir(QStringLiteral("/a"), &error));  // 已有
+    QVERIFY(!remote.makeDir(QStringLiteral("/x/y"), &error));  // 上一级没有
+    QVERIFY(QFileInfo(dir.filePath("a")).isDir());
+    QFile f(dir.filePath("a/1.txt"));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("1");
+    f.close();
+    QVERIFY(remote.rename(QStringLiteral("/a/1.txt"), QStringLiteral("/a/2.txt"), &error));
+    QVERIFY(QFile::exists(dir.filePath("a/2.txt")));
+    QVERIFY(remote.makeDir(QStringLiteral("/b"), &error));
+    QVERIFY(!remote.rename(QStringLiteral("/a"), QStringLiteral("/b"), &error));  // 目标已存在
+    QVERIFY(remote.rename(QStringLiteral("/a"), QStringLiteral("/b/a"), &error));  // 移进别的文件夹
+    QVERIFY(QFile::exists(dir.filePath("b/a/2.txt")));
+    QVERIFY(remote.remove(QStringLiteral("/b"), true, &error));
+    QVERIFY(!QFileInfo::exists(dir.filePath("b")));
+    QVERIFY(remote.remove(QStringLiteral("/b"), true, &error));  // 已经没有了也算成功
+    QVERIFY(!remote.remove(QStringLiteral("/"), true, &error));
+    QVERIFY(QFileInfo(dir.path()).isDir());
 }
 
 void TestRemoteFs::fileEntryKeepsRemote()
