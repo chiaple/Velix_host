@@ -46,6 +46,7 @@ private slots:
     void viewToggleFavoriteAndMultiSelect();
     void movesFileViaDrop();
     void displaysTagsInListAndGrid();
+    void removesFolderWithNestedFilesAndCaches();
 };
 
 namespace {
@@ -653,6 +654,81 @@ void TestFilePanel::displaysTagsInListAndGrid()
         gridShot.save(out + QStringLiteral("/filepanel_tags_grid.png"));
         listShot.save(out + QStringLiteral("/filepanel_tags_list.png"));
     }
+}
+
+// 删除普通文件夹时，连同子文件夹和其中的文件条目一起从文件区移除，不放回未分类；电脑原文件不动，在线缓存清理
+void TestFilePanel::removesFolderWithNestedFilesAndCaches()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+
+    QTemporaryDir dir;
+    const QString localPath = dir.filePath(QStringLiteral("fw.bin"));
+    QFile localFile(localPath);
+    QVERIFY(localFile.open(QIODevice::WriteOnly));
+    localFile.write("fw");
+    localFile.close();
+
+    const RemoteRef ref{QStringLiteral("c9"), QStringLiteral("/pkg/online.bin")};
+    const QString cachePath = RemoteConnectionStore::cachePath(ref);
+    QVERIFY(QDir().mkpath(QFileInfo(cachePath).absolutePath()));
+    QFile cacheFile(cachePath);
+    QVERIFY(cacheFile.open(QIODevice::WriteOnly));
+    cacheFile.write("cached");
+    cacheFile.close();
+
+    FileStore store;
+    const QString top = store.addFolder(QStringLiteral("固件包"));
+    const QString sub = store.addFolder(QStringLiteral("子目录"), top);
+
+    FileEntry inTop;
+    inTop.id = QStringLiteral("f1");
+    inTop.name = QStringLiteral("fw.bin");
+    inTop.path = localPath;
+    inTop.folder = top;
+    store.add(inTop);
+
+    FileEntry inSub;
+    inSub.id = QStringLiteral("f2");
+    inSub.name = QStringLiteral("online.bin");
+    inSub.path = cachePath;
+    inSub.remote = ref.toString();
+    inSub.folder = sub;
+    store.add(inSub);
+
+    FileEntry outside;
+    outside.id = QStringLiteral("keep");
+    outside.name = QStringLiteral("keep.bin");
+    outside.path = localPath;
+    store.add(outside);
+
+    FilePanel panel(&store);
+    panel.resize(320, 420);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    panel.openFolder(top);
+
+    auto *more = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
+    QVERIFY(more && more->isVisible() && more->menu());
+    emit more->menu()->aboutToShow();
+    auto *removeAction = more->menu()->findChild<QAction *>(QStringLiteral("removeFolder"));
+    QVERIFY(removeAction);
+
+    QTimer::singleShot(0, [] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(box);
+        for (QAbstractButton *b : box->buttons())
+            if (b->text() == QStringLiteral("删除"))
+                b->click();
+    });
+    removeAction->trigger();
+
+    QVERIFY(!store.folders().contains(top));
+    QVERIFY(!store.folders().contains(sub));
+    QCOMPARE(store.count(), 1);
+    QCOMPARE(store.at(0).id, QStringLiteral("keep"));
+    QVERIFY(QFileInfo::exists(localPath));    // 电脑原文件不动
+    QVERIFY(!QFileInfo::exists(cachePath));   // 无引用的在线缓存副本已清理
 }
 
 int main(int argc, char **argv)

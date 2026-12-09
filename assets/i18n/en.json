@@ -4146,5 +4146,8 @@
  "文件「%1」不存在，可使用「在文件夹中查找…」找回": "File \"%1\" does not exist; use \"Find in Folder…\" to locate it",
  "这些有好几个同名的文件，分不出该用哪个，点「修改…」自己选：\n%1": "Multiple files share these names; click \"Edit…\" to choose manually:\n%1",
  "这些在这个文件夹里没找到，可以换个文件夹再找，或者点「修改…」自己选：\n%1": "Not found in this folder; try another folder or click \"Edit…\" to locate manually:\n%1",
- "重新读取在线文件夹：新增的文件添加进来，在线已删除的移除": "Refresh the online folder: newly added files are included and deleted ones removed"
+ "重新读取在线文件夹：新增的文件添加进来，在线已删除的移除": "Refresh the online folder: newly added files are included and deleted ones removed",
+ "删除文件夹「%1」？\n文件夹及其中 %n 个文件将从文件区移除，电脑上的原文件不受影响。": "Delete folder \"%1\"?\nThe folder and %n file(s) inside will be removed from the File Area; original files on disk are untouched.",
+ "删除文件夹「%1」及其 %n 个子文件夹？": "Delete folder \"%1\" and its %n subfolder(s)?",
+ "删除文件夹「%1」？": "Delete folder \"%1\"?"
 }

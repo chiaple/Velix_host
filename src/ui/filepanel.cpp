@@ -753,7 +753,9 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
         connect(disconnectAction, &QAction::triggered, this, [this, folder] { disconnectRemoteFolder(folder); });
     } else if (!online) {
         menu->addSeparator();
-        connect(menu->addAction(tr("删除文件夹…")), &QAction::triggered, this, [this, folder] { removeFolder(folder); });
+        QAction *removeAction = menu->addAction(tr("删除文件夹…"));
+        removeAction->setObjectName(QStringLiteral("removeFolder"));
+        connect(removeAction, &QAction::triggered, this, [this, folder] { removeFolder(folder); });
     }
 }
 
@@ -1542,12 +1544,79 @@ void FilePanel::renameFolder(const QString &folder)
 
 void FilePanel::removeFolder(const QString &folder)
 {
-    const QString parent = FileStore::folderParent(folder);
-    const QString where = parent.isEmpty() ? tr("「未分类」") : tr("上一层「%1」").arg(FileStore::folderName(parent));
-    const QString question = tr("删除文件夹「%1」？\n其中的文件和子文件夹不会删除，将移至%2")
-                                 .arg(FileStore::folderName(folder), parent.isEmpty() ? tr("最外面(文件放进「未分类」)") : where);
-    if (QMessageBox::question(this, tr("删除文件夹"), question) == QMessageBox::Yes)
-        m_store->removeFolder(folder);
+    const QString prefix = folder + QLatin1Char('/');
+    QStringList fileIds;
+    QStringList caches;
+    int saved = 0;
+    int modified = 0;
+    for (int i = 0; i < m_store->count(); ++i) {
+        const FileEntry &entry = m_store->at(i);
+        if (entry.folder != folder && !entry.folder.startsWith(prefix))
+            continue;
+        fileIds.append(entry.id);
+        if (!entry.remote.isEmpty()) {
+            const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(entry.remote));
+            if (!cache.isEmpty() && QFileInfo(entry.path).isFile()
+                && QFileInfo(entry.path).absoluteFilePath() == QFileInfo(cache).absoluteFilePath()) {
+                caches.append(cache);
+                ++saved;
+                if (entry.remoteGone || entry.localCopyModified())
+                    ++modified;
+            }
+        }
+    }
+    QStringList nested;
+    for (const QString &f : m_store->folders())
+        if (f == folder || f.startsWith(prefix))
+            nested.append(f);
+
+    QString text;
+    if (!fileIds.isEmpty()) {
+        text = tr("删除文件夹「%1」？\n文件夹及其中 %n 个文件将从文件区移除，电脑上的原文件不受影响。", nullptr,
+                  int(fileIds.size()))
+                   .arg(FileStore::folderName(folder));
+    } else if (nested.size() > 1) {
+        text = tr("删除文件夹「%1」及其 %n 个子文件夹？", nullptr, int(nested.size() - 1))
+                   .arg(FileStore::folderName(folder));
+    } else {
+        text = tr("删除文件夹「%1」？").arg(FileStore::folderName(folder));
+    }
+    if (saved > 0)
+        text += QLatin1Char('\n') + tr("已保存到本机的 %n 个副本将一并删除。", nullptr, saved);
+    if (modified > 0)
+        text += QLatin1Char('\n') + tr("其中 %n 个本机副本有修改且未上传，修改将丢失。", nullptr, modified);
+
+    QMessageBox box(QMessageBox::Question, tr("删除文件夹"), text, QMessageBox::Cancel, this);
+    QPushButton *confirm = box.addButton(tr("删除"), QMessageBox::AcceptRole);
+    confirm->setProperty("role", "danger");
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != confirm)
+        return;
+
+    cancelRemoteSyncs(folder);
+    std::sort(nested.begin(), nested.end(), [](const QString &a, const QString &b) {
+        return FileStore::folderDepth(a) > FileStore::folderDepth(b);
+    });
+    {
+        const QSignalBlocker blocker(m_store);
+        m_store->removeFiles(fileIds);
+        for (const QString &f : std::as_const(nested)) {
+            m_store->setFolderRemote(f, QString());
+            m_store->removeFolder(f);
+            m_lastRefresh.remove(f);
+        }
+    }
+    if (m_folder == folder || m_folder.startsWith(prefix))
+        m_folder = FileStore::folderParent(folder);
+    emit m_store->changed();
+    for (const QString &cache : std::as_const(caches)) {
+        bool stillUsed = false;
+        for (int i = 0; i < m_store->count() && !stillUsed; ++i)
+            stillUsed = QFileInfo(m_store->at(i).path).absoluteFilePath() == QFileInfo(cache).absoluteFilePath();
+        if (!stillUsed)
+            QFile::remove(cache);
+    }
 }
 
 void FilePanel::disconnectRemoteFolder(const QString &folder)
