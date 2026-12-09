@@ -59,6 +59,8 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
         // 有可选值：只能从里面选
         auto *box = new QComboBox(row);
         box->addItems(input.choices);
+        if (!value.isEmpty() && box->findText(value) < 0)
+            box->insertItem(0, value);  // 当前值已不在可选值里(如文件夹改名了)：照实显示
         box->setCurrentIndex(qMax(0, box->findText(value)));
         connect(box, &QComboBox::activated, this, [this, name, box] { setVariable(name, box->currentText(), m_store->isKept(name)); });
         valueWidget = box;
@@ -162,8 +164,26 @@ void FlowPanel::editVariableInput(const QString &name)
     ask->setChecked(input.ask);
     auto *label = new QLineEdit(input.label, &dialog);
     label->setPlaceholderText(tr("询问时显示的说明，例如「板子序列号」；留空则显示变量名"));
-    auto *choices = new QLineEdit(input.choices.join(QStringLiteral(", ")), &dialog);
+    // 可选值：手动填写，或由程序生成(全部校验模型、文件区的文件夹，跟着实时变)
+    auto *source = new QComboBox(&dialog);
+    source->setObjectName(QStringLiteral("variableChoicesFrom"));
+    source->addItem(tr("手动填写"), QString());
+    source->addItem(tr("全部校验模型"), QStringLiteral("checksumModels"));
+    source->addItem(tr("文件区的文件夹"), QStringLiteral("fileFolders"));
+    source->setCurrentIndex(qMax(0, source->findData(input.choicesFrom)));
+    auto *choices = new QLineEdit(input.choicesFrom.isEmpty() ? input.choices.join(QStringLiteral(", ")) : QString(), &dialog);
+    choices->setObjectName(QStringLiteral("variableChoices"));
     choices->setPlaceholderText(tr("例如 A, B, C；填写后只能从中选择(下拉框)"));
+    const auto syncSource = [source, choices] {
+        const bool manual = source->currentData().toString().isEmpty();
+        choices->setEnabled(manual);
+        if (!manual)
+            choices->setPlaceholderText(tr("由程序生成，随之实时更新"));
+        else
+            choices->setPlaceholderText(tr("例如 A, B, C；填写后只能从中选择(下拉框)"));
+    };
+    syncSource();
+    connect(source, &QComboBox::currentIndexChanged, &dialog, syncSource);
     auto *minimum = new QLineEdit(input.min ? QString::number(*input.min, 'g', 15) : QString(), &dialog);
     minimum->setPlaceholderText(tr("不限"));
     auto *maximum = new QLineEdit(input.max ? QString::number(*input.max, 'g', 15) : QString(), &dialog);
@@ -180,6 +200,7 @@ void FlowPanel::editVariableInput(const QString &name)
     auto *form = new QFormLayout(&dialog);
     form->addRow(ask);
     form->addRow(tr("提示文字"), label);
+    form->addRow(tr("可选值来源"), source);
     form->addRow(tr("可选值"), choices);
     form->addRow(tr("最小值"), minimum);
     form->addRow(tr("最大值"), maximum);
@@ -191,7 +212,7 @@ void FlowPanel::editVariableInput(const QString &name)
     QJsonObject variables = m_store->toJson().value("variables").toObject();
     QJsonObject object = variables.value(name).isObject() ? variables.value(name).toObject()
                                                           : QJsonObject{{"value", variables.value(name)}};
-    for (const char *key : {"ask", "label", "choices", "min", "max", "fileBy"})
+    for (const char *key : {"ask", "label", "choices", "choicesFrom", "min", "max", "fileBy"})
         object.remove(QLatin1String(key));  // 保留("static")不在这里改：控件绑定了就保留
     if (ask->isChecked())
         object.insert("ask", true);
@@ -201,7 +222,9 @@ void FlowPanel::editVariableInput(const QString &name)
     QJsonArray list;
     for (const QString &choice : choices->text().split(separators, Qt::SkipEmptyParts))
         if (!choice.trimmed().isEmpty()) list.append(choice.trimmed());
-    if (!list.isEmpty())
+    if (const QString from = source->currentData().toString(); !from.isEmpty())
+        object.insert("choicesFrom", from);
+    else if (!list.isEmpty())
         object.insert("choices", list);
     // 范围：填了不是数字的，原样写成文字，读配置时会说清楚哪里不对
     for (const auto &[key, edit] : {std::pair{"min", minimum}, std::pair{"max", maximum}}) {

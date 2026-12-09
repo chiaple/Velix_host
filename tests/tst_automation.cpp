@@ -4391,6 +4391,40 @@ void TestAutomation::varDeclarations()
     QCOMPARE(line, 3);
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    var A = \"C\" choices(\"A\", \"B\")\n}\n"), &flow, &error, &line));
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F (A) {\n    var A = \"1\"\n}\n"), &flow, &error, &line));
+
+    // 可选值由程序生成：全部校验模型、文件区的文件夹(跟着文件区实时变)
+    FileStore files;
+    files.addFolder("固件");
+    files.addFolder("主控", "固件");
+    setChoiceSourceFiles(&files);
+    QVERIFY2(FlowCode::parse(QStringLiteral("flow G {\n"
+                                            "    var M = \"CRC-32\" ask choices(checksum_models)\n"
+                                            "    var D = \"固件/主控\" ask choices(file_folders)\n"
+                                            "    log \"${M} ${D}\"\n}\n"),
+                             &flow, &error, &line), qPrintable(error));
+    QCOMPARE(flow.variables[0].choicesFrom, QStringLiteral("checksumModels"));
+    QVERIFY(FlowCode::format(flow).contains(QStringLiteral("choices(file_folders)")));
+    QJsonObject sourced{{"flows", QJsonArray{flow.toJson()}}};
+    AutomationStore::mergeDeclarations(sourced, flow.variables);
+    AutomationStore live;
+    QVERIFY2(live.load(sourced, nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(live.variableInput("M").choices.size(), Checksum::presets().size());
+    QCOMPARE(live.variableInput("D").choices, (QStringList{"固件", "固件/主控"}));
+    files.addFolder("驱动", "固件");
+    QVERIFY(live.variableInput("D").choices.contains("固件/驱动"));  // 文件区新建的文件夹马上能选
+    QCOMPARE(live.toJson().value("variables").toObject().value("D").toObject().value("choicesFrom").toString(),
+             QStringLiteral("fileFolders"));
+    QVERIFY(!live.toJson().value("variables").toObject().value("D").toObject().contains("choices"));
+    QCOMPARE(live.declarationsFor(*live.findFlow("G")).at(1).choicesFrom, QStringLiteral("fileFolders"));
+    // 文件夹删掉了也能读配置(值在运行前询问时再检查)
+    files.removeFolder("固件/主控");
+    QVERIFY(live.load(live.toJson(), nullptr, &errors));
+    QVERIFY(!live.variableInput("D").check("固件/主控").isEmpty());
+    setChoiceSourceFiles(nullptr);
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    var A = \"1\" choices(colors)\n}\n"), &flow, &error, &line));
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    var A = \"CRC-99\" choices(checksum_models)\n}\n"), &flow, &error, &line));
+    QVERIFY(!live.load(QJsonObject{{"variables", QJsonObject{{"X", QJsonObject{{"value", ""}, {"choicesFrom", "colors"}}}}}},
+                       nullptr, &errors));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

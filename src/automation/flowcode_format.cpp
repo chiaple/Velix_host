@@ -1,4 +1,5 @@
 #include "automation/flowcode.h"
+#include "automation/automationstore.h"
 
 #include <QJsonObject>
 #include <QStringList>
@@ -549,7 +550,9 @@ QString format(const Flow &flow)
             line += QStringLiteral(" ask");
         if (!decl.label.isEmpty())
             line += QStringLiteral(" label %1").arg(quote(decl.label));
-        if (!decl.choices.isEmpty()) {
+        if (!decl.choicesFrom.isEmpty()) {
+            line += QStringLiteral(" choices(%1)").arg(choiceSourceCodeName(decl.choicesFrom));
+        } else if (!decl.choices.isEmpty()) {
             QStringList quoted;
             for (const QString &choice : decl.choices)
                 quoted.append(quote(choice));

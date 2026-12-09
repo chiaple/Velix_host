@@ -1,5 +1,8 @@
 #include "automation/automationstore.h"
 
+#include "comm/checksum.h"
+#include "data/filestore.h"
+
 #include <QCoreApplication>
 #include <QHash>
 #include <QJsonArray>
@@ -203,6 +206,61 @@ bool AutomationStore::setSharedValue(const QString &name, const QString &value)
     return true;
 }
 
+namespace {
+const FileStore *g_choiceFiles = nullptr;
+}
+
+void setChoiceSourceFiles(const FileStore *files)
+{
+    g_choiceFiles = files;
+}
+
+QStringList choiceSourceValues(const QString &source, bool *known)
+{
+    QStringList values;
+    bool ok = true;
+    if (source == QLatin1String("checksumModels")) {
+        for (const Checksum::CrcPreset &preset : Checksum::presets())
+            values.append(preset.name);
+    } else if (source == QLatin1String("fileFolders")) {
+        if (g_choiceFiles) {
+            for (const QString &folder : g_choiceFiles->folders())
+                if (!folder.isEmpty()) values.append(folder);
+        }
+    } else {
+        ok = false;
+    }
+    if (known)
+        *known = ok;
+    return values;
+}
+
+QString choiceSourceCodeName(const QString &source)
+{
+    if (source == QLatin1String("checksumModels"))
+        return QStringLiteral("checksum_models");
+    if (source == QLatin1String("fileFolders"))
+        return QStringLiteral("file_folders");
+    return source;
+}
+
+QString choiceSourceFromCodeName(const QString &codeName)
+{
+    if (codeName == QLatin1String("checksum_models"))
+        return QStringLiteral("checksumModels");
+    if (codeName == QLatin1String("file_folders"))
+        return QStringLiteral("fileFolders");
+    return QString();
+}
+
+VariableInput AutomationStore::variableInput(const QString &name) const
+{
+    VariableInput input = m_variableInputs.value(name);
+    if (!input.choicesFrom.isEmpty())
+        input.choices = choiceSourceValues(input.choicesFrom);
+    return input;
+}
+
 QString VariableInput::check(const QString &value) const
 {
     if (!choices.isEmpty() && !choices.contains(value))
@@ -377,6 +435,16 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
                 for (const QJsonValue &choice : object.value("choices").toArray()) {
                     const QString text = choice.isDouble() ? QString::number(choice.toDouble(), 'g', 15) : choice.toString();
                     if (!text.isEmpty() && !input.choices.contains(text)) input.choices.append(text);
+                }
+                if (object.contains("choicesFrom")) {
+                    bool known = false;
+                    input.choicesFrom = object.value("choicesFrom").toString();
+                    if (object.contains("choices"))
+                        problems.append(tr("变量「%1」的 choices 和 choicesFrom 只能写一种").arg(it.key()));
+                    // 列表在 variableInput() 里按当前情况展开(文件区的文件夹会变)，读配置时不按它检查值
+                    choiceSourceValues(input.choicesFrom, &known);
+                    if (!known)
+                        problems.append(tr("变量「%1」的 choicesFrom 只能是 checksumModels(全部校验模型)或 fileFolders(文件区的文件夹)").arg(it.key()));
                 }
                 for (const char *key : {"min", "max"}) {
                     if (!object.contains(QLatin1String(key)))
@@ -581,7 +649,9 @@ QJsonObject AutomationStore::toJson() const
                 object.insert("ask", true);
             if (!input.label.isEmpty())
                 object.insert("label", input.label);
-            if (!input.choices.isEmpty())
+            if (!input.choicesFrom.isEmpty())
+                object.insert("choicesFrom", input.choicesFrom);
+            else if (!input.choices.isEmpty())
                 object.insert("choices", QJsonArray::fromStringList(input.choices));
             if (input.min)
                 object.insert("min", *input.min);
@@ -603,7 +673,8 @@ QList<VariableDecl> AutomationStore::declarationsFor(const Flow &flow) const
         if (!m_variables.contains(name) || flow.paramNames().contains(name) || flow.localNames().contains(name))
             continue;
         const VariableInput input = variableInput(name);
-        decls.append({name, m_variables.value(name), input.ask, input.label, input.choices});
+        decls.append({name, m_variables.value(name), input.ask, input.label,
+                      input.choicesFrom.isEmpty() ? input.choices : QStringList(), input.choicesFrom});
     }
     return decls;
 }
@@ -619,8 +690,10 @@ void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<Variabl
         object.insert("value", decl.value);
         if (decl.ask) object.insert("ask", true); else object.remove("ask");
         if (!decl.label.isEmpty()) object.insert("label", decl.label); else object.remove("label");
-        if (!decl.choices.isEmpty()) object.insert("choices", QJsonArray::fromStringList(decl.choices));
-        else object.remove("choices");
+        object.remove("choices");
+        object.remove("choicesFrom");
+        if (!decl.choicesFrom.isEmpty()) object.insert("choicesFrom", decl.choicesFrom);
+        else if (!decl.choices.isEmpty()) object.insert("choices", QJsonArray::fromStringList(decl.choices));
         variables.insert(decl.name, object);
     }
     config.insert("variables", variables);

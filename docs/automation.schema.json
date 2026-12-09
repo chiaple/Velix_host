@@ -37,6 +37,7 @@
               "ask": {"type": "boolean", "default": false, "description": "ask the operator before every run of a flow (or its sub-flows) that uses it, e.g. serial number; last answer becomes the default"},
               "label": {"type": "string", "description": "prompt text shown when asking"},
               "choices": {"type": "array", "items": {"type": ["string", "number"]}, "description": "only these values allowed (drop-down); not together with min/max"},
+              "choicesFrom": {"enum": ["checksumModels", "fileFolders"], "description": "generated choices instead of choices: all checksum models, or the file area's current folders (follows the file area live); not together with choices or min/max"},
               "min": {"type": "number", "description": "value must be a number >= min"},
               "max": {"type": "number", "description": "value must be a number <= max"}
             }

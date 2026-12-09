@@ -202,7 +202,7 @@ struct Step
 };
 
 // 一个流程：编号、名字、可选的参数/局部变量、一串步骤
-// 代码视图里的方案变量声明：var NAME = "值" [ask] [label "说明"] [choices("A", "B")]
+// 代码视图里的方案变量声明：var NAME = "值" [ask] [label "说明"] [choices("A", "B") | choices(checksum_models)]
 // 保存时写进方案的「变量」(侧边栏「自动化」里显示)，不存进流程本身；打开代码视图时按方案变量填回来
 struct VariableDecl
 {
@@ -211,6 +211,7 @@ struct VariableDecl
     bool ask = false;
     QString label;
     QStringList choices;
+    QString choicesFrom;  // 可选值来源(配置里的写法，如 checksumModels)，代替 choices
 };
 
 struct Flow

@@ -13,6 +13,7 @@
 #include "automation/variables.h"
 
 class CommandStore;
+class FileStore;
 
 namespace Automation {
 
@@ -20,15 +21,26 @@ namespace Automation {
 //   "ask": true          每次运行用到它的流程前弹窗问(产线上填序列号、批次、选型号)，上次填的当默认值
 //   "label": "板子序列号"  问的时候显示的说明，不写就显示变量名
 //   "choices": ["A", "B"]  只能从这几个里选(下拉框)
+//   "choicesFrom": "checksumModels"  可选值由程序生成，代替 choices：checksumModels 全部校验模型、
+//                  fileFolders 文件区里现有的文件夹(跟着文件区实时变)
 //   "min": 0, "max": 24    是数字，不能超出范围(写一个也行)
+// 可选值来源："checksumModels" = 全部校验模型，"fileFolders" = 文件区的文件夹。不认识的来源 known 为 false
+QStringList choiceSourceValues(const QString &source, bool *known = nullptr);
+// fileFolders 从哪个文件区取(主窗口启动时设一次)
+void setChoiceSourceFiles(const FileStore *files);
+// 代码视图里的写法 checksum_models <-> 配置里的 checksumModels
+QString choiceSourceCodeName(const QString &source);
+QString choiceSourceFromCodeName(const QString &codeName);
+
 struct VariableInput
 {
     bool ask = false;
     QString label;
-    QStringList choices;
+    QStringList choices;    // 有 choicesFrom 时是生成出来的列表
+    QString choicesFrom;    // 可选值来源，见 choiceSourceValues
     std::optional<double> min;
     std::optional<double> max;
-    bool isDefault() const { return !ask && label.isEmpty() && choices.isEmpty() && !min && !max; }
+    bool isDefault() const { return !ask && label.isEmpty() && choices.isEmpty() && choicesFrom.isEmpty() && !min && !max; }
     // 这个值能不能用：不在可选值里、不是数字、超出范围时返回原因，能用返回空
     QString check(const QString &value) const;
 };
@@ -62,7 +74,8 @@ public:
     const Flow *findFlow(const QString &id) const;
     const Variables &variables() const { return m_variables; }
     // 变量怎么填(运行前问、下拉、数字范围)，没设过的是默认(随便填)
-    VariableInput variableInput(const QString &name) const { return m_variableInputs.value(name); }
+    // 可选值来源(choicesFrom)在这里展开成当前的列表
+    VariableInput variableInput(const QString &name) const;
     // 运行这个流程前要问的变量：流程(连同它调用的子流程)里用到的、设了 "ask" 的，按名字排
     QStringList askVariables(const QString &flowId) const;
     // 一次改几个变量的值(运行前问到的)：先查能不能用，有一个不行就都不改、返回 false；

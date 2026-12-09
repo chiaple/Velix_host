@@ -383,6 +383,7 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("ask"), boolProp(QStringLiteral("Prompt user before running flow"))},
                 {QStringLiteral("label"), stringProp(QStringLiteral("Prompt label"))},
                 {QStringLiteral("choices"), arrProp(QStringLiteral("Optional array of allowed string choices"))},
+                {QStringLiteral("choices_from"), stringProp(QStringLiteral("Optional generated choices instead of choices: checksumModels (all checksum models) | fileFolders (the file area's current folders, live) | empty to clear"))},
                 {QStringLiteral("min"), numProp(QStringLiteral("Optional numeric minimum"))},
                 {QStringLiteral("max"), numProp(QStringLiteral("Optional numeric maximum"))},
             }, {QStringLiteral("name")}),
@@ -1213,6 +1214,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         } else {
             const bool hasMeta = args.contains(QStringLiteral("keep")) || args.contains(QStringLiteral("ask"))
                                  || args.contains(QStringLiteral("label")) || args.contains(QStringLiteral("choices"))
+                                 || args.contains(QStringLiteral("choices_from"))
                                  || args.contains(QStringLiteral("min")) || args.contains(QStringLiteral("max"))
                                  || vars.value(varName).isObject();
             if (hasMeta) {
@@ -1229,6 +1231,14 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                     entry.insert(QStringLiteral("label"), args.value(QStringLiteral("label")).toString());
                 if (args.contains(QStringLiteral("choices")))
                     entry.insert(QStringLiteral("choices"), args.value(QStringLiteral("choices")).toArray());
+                if (args.contains(QStringLiteral("choices_from"))) {
+                    const QString from = args.value(QStringLiteral("choices_from")).toString().trimmed();
+                    entry.remove(QStringLiteral("choicesFrom"));
+                    if (!from.isEmpty()) {
+                        entry.remove(QStringLiteral("choices"));
+                        entry.insert(QStringLiteral("choicesFrom"), from);
+                    }
+                }
                 if (args.contains(QStringLiteral("min")))
                     entry.insert(QStringLiteral("min"), args.value(QStringLiteral("min")).toDouble());
                 if (args.contains(QStringLiteral("max")))
@@ -1965,7 +1975,7 @@ QString defaultSystemPrompt()
         "- Always call validate_flow_code BEFORE calling upsert_flow so FlowCode is guaranteed valid.\n\n"
         "## Velix FlowCode Syntax (1:1 synced with Visual View)\n"
         "flow <Id> \"<Display Name>\" (<PARAM1>, <PARAM2> = \"default\") {\n"
-        "    var <VAR> = \"value\" [ask] [label \"prompt\"] [choices(\"A\", \"B\")]  // scheme (global) variable shown in the sidebar; saving the flow creates or updates it; ask = prompt before each run\n"
+        "    var <VAR> = \"value\" [ask] [label \"prompt\"] [choices(\"A\", \"B\") | choices(checksum_models) | choices(file_folders)]  // scheme (global) variable shown in the sidebar; saving the flow creates or updates it; ask = prompt before each run; checksum_models = all checksum models, file_folders = the file area's current folders (live)\n"
         "    local <VAR> = \"init\"\n"
         "    send \"text\" [ending \"\"] | send hex \"AA 55\" | send cmd \"cmdId\"\n"
         "    [@\"Label\"] [VAR =] wait [after(\"kw\", pos, len) | regex(\"pat\") | contains \"s\" | expr(<js>) | bytes \"79 | 1F\"] [exists | == \"v\" | != \"v\"] timeout 2000ms [retries 2 resend] [on_timeout continue | goto \"Label\"]\n"

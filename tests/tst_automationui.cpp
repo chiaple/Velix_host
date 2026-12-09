@@ -620,7 +620,7 @@ void TestAutomationUi::flowCodeSaveAndFormat()
     // var 声明：切到图形视图再切回来还在，保存时交给 apply
     Flow declared;
     declared.id = QStringLiteral("flow2");
-    declared.variables = {{QStringLiteral("CRC_MODEL"), QStringLiteral("CRC-32"), true, QString(), {}}};
+    declared.variables = {{QStringLiteral("CRC_MODEL"), QStringLiteral("CRC-32"), true, QString(), {}, QString()}};
     FlowDialog withVars(declared, {flow}, nullptr, nullptr, {}, [&](const Flow &f) { saved = f; ++applyCount; return QStringList(); });
     withVars.findChild<QPushButton *>(QStringLiteral("flowCodeTab"))->click();
     auto *varEditor = withVars.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));

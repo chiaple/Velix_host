@@ -1,4 +1,5 @@
 #include "automation/flowcode.h"
+#include "automation/automationstore.h"
 
 #include <QJsonObject>
 #include <QObject>
@@ -99,6 +100,16 @@ public:
                     } else if (consumeIdent(QStringLiteral("choices"))) {
                         if (!expectSymbol(QStringLiteral("(")))
                             return false;
+                        if (peek().kind == Token::Kind::Ident) {
+                            // choices(checksum_models)：可选值由程序生成
+                            const Token source = next();
+                            decl.choicesFrom = choiceSourceFromCodeName(source.text);
+                            if (decl.choicesFrom.isEmpty())
+                                return fail(source.line, QObject::tr("不认识的可选值来源 %1(可写 checksum_models 全部校验模型、file_folders 文件区的文件夹)").arg(source.text));
+                            if (!expectSymbol(QStringLiteral(")")))
+                                return false;
+                            continue;
+                        }
                         while (!consumeSymbol(QStringLiteral(")"))) {
                             QString choice;
                             if (!readScalar(&choice))
@@ -119,6 +130,9 @@ public:
                     if (other.name == decl.name)
                         return fail(line, QObject::tr("变量 %1 重复声明").arg(decl.name));
                 }
+                if (decl.choicesFrom == QLatin1String("checksumModels") && !decl.value.isEmpty()
+                    && !choiceSourceValues(decl.choicesFrom).contains(decl.value))
+                    return fail(line, QObject::tr("变量 %1 的值「%2」不在可选值中").arg(decl.name, decl.value));
                 if (!decl.choices.isEmpty() && !decl.value.isEmpty() && !decl.choices.contains(decl.value))
                     return fail(line, QObject::tr("变量 %1 的值「%2」不在可选值中").arg(decl.name, decl.value));
                 flow.variables.append(decl);
