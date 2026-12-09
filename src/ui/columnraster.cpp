@@ -344,25 +344,41 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
         if (tileRowFirst > tileRowLast)
             continue;
 
+        auto writePixel = [&](QRgb *pixel, int t, int y) {
+            uint a;
+            if (y >= solidFirst[t] && y <= solidLast[t]) {
+                a = 255;
+            } else {
+                uint sum = 0;
+                for (const SubSpan &sub : tileSpans[t])
+                    if (!sub.empty)
+                        sum += sub.at(y);
+                a = (sum + kSub / 2) / kSub;
+            }
+            if (a >= 255 && opaque)
+                *pixel = solid;
+            else if (a > 0)
+                *pixel = blendAlpha(*pixel, solid, a);
+        };
+        // 陡的曲线：这一块里各列画的行互相错开，几列合起来从上到下几乎整个高度，每列自己却只占几十行。
+        // 这时按行扫大部分时间在跳过没画的列(窗口越高越慢)，改成每列只扫自己那几行
+        qsizetype painted = 0;
+        for (int t = 0; t < tileCount; ++t)
+            painted += rowFirst[t] <= rowLast[t] ? rowLast[t] - rowFirst[t] + 1 : 0;
+        if (painted * 4 < qsizetype(tileRowLast - tileRowFirst + 1) * tileCount) {
+            for (int t = 0; t < tileCount; ++t) {
+                QRgb *column = bits + tileStart + t;
+                for (int y = rowFirst[t]; y <= rowLast[t]; ++y)
+                    writePixel(column + qsizetype(y) * stride, t, y);
+            }
+            continue;
+        }
+
         for (int y = tileRowFirst; y <= tileRowLast; ++y) {
             QRgb *row = bits + qsizetype(y) * stride + tileStart;
             for (int t = 0; t < tileCount; ++t) {
-                if (y < rowFirst[t] || y > rowLast[t])
-                    continue;
-                uint a;
-                if (y >= solidFirst[t] && y <= solidLast[t]) {
-                    a = 255;
-                } else {
-                    uint sum = 0;
-                    for (const SubSpan &sub : tileSpans[t])
-                        if (!sub.empty)
-                            sum += sub.at(y);
-                    a = (sum + kSub / 2) / kSub;
-                }
-                if (a >= 255 && opaque)
-                    row[t] = solid;
-                else if (a > 0)
-                    row[t] = blendAlpha(row[t], solid, a);
+                if (y >= rowFirst[t] && y <= rowLast[t])
+                    writePixel(row + t, t, y);
             }
         }
     }
