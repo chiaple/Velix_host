@@ -4439,7 +4439,16 @@ void TestAutomation::flowNeedsDeviceCheck()
         {"id": "CallsSends", "steps": [{"type": "call", "flow": "Sends"}]},
         {"id": "CleanupWaits", "steps": [{"type": "log", "message": "a"}],
          "cleanup": [{"type": "wait", "match": "OK", "timeoutMs": 100}]},
-        {"id": "Self", "steps": [{"type": "call", "flow": "Self"}]}])json");
+        {"id": "Self", "steps": [{"type": "call", "flow": "Self"}]},
+        {"id": "EachArea", "steps": [{"type": "repeat", "forEach": {"folder": "固件"}, "steps": [{"type": "log", "message": "x"}]}]},
+        {"id": "EachDisk", "steps": [{"type": "repeat", "forEach": {"dir": "/tmp"}, "steps": [{"type": "log", "message": "x"}]}]}])json");
+    // 用不用文件区：用的话运行前先同步关联本机目录的文件夹(#14)
+    QVERIFY(flowUsesFileArea(flows, "Local"));
+    QVERIFY(flowUsesFileArea(flows, "CallsLocal"));
+    QVERIFY(flowUsesFileArea(flows, "EachArea"));
+    QVERIFY(!flowUsesFileArea(flows, "EachDisk"));
+    QVERIFY(!flowUsesFileArea(flows, "Sends"));
+    QVERIFY(!flowUsesFileArea(flows, "Self"));
     QVERIFY(!flowNeedsDevice(flows, "Local"));
     QVERIFY(!flowNeedsDevice(flows, "CallsLocal"));
     QVERIFY(flowNeedsDevice(flows, "Sends"));

@@ -563,41 +563,49 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
     return QString();
 }
 
-bool flowNeedsDevice(const QList<Flow> &flows, const QString &flowId)
+// 流程(连同调用的子流程、各分支、清理步骤)里有没有一步满足 pred
+static bool flowHasStep(const QList<Flow> &flows, const QString &flowId, const std::function<bool(const Step &)> &pred)
 {
     QSet<QString> visited;
-    std::function<bool(const QString &)> flowNeeds;
-    std::function<bool(const std::vector<Step> &)> stepsNeed = [&](const std::vector<Step> &steps) {
+    std::function<bool(const QString &)> flowHas;
+    std::function<bool(const std::vector<Step> &)> stepsHave = [&](const std::vector<Step> &steps) {
         for (const Step &step : steps) {
-            switch (step.type) {
-            case Step::Type::Send:
-            case Step::Type::Wait:
-            case Step::Type::Transfer:
-            case Step::Type::ChannelSend:
+            if (pred(step))
                 return true;
-            case Step::Type::Call:
-                if (flowNeeds(step.flow))
-                    return true;
-                break;
-            default:
-                break;
-            }
-            if (stepsNeed(step.thenSteps) || stepsNeed(step.elseSteps) || stepsNeed(step.repeatSteps))
+            if (step.type == Step::Type::Call && flowHas(step.flow))
+                return true;
+            if (stepsHave(step.thenSteps) || stepsHave(step.elseSteps) || stepsHave(step.repeatSteps))
                 return true;
         }
         return false;
     };
-    flowNeeds = [&](const QString &id) {
+    flowHas = [&](const QString &id) {
         if (visited.contains(id))
             return false;
         visited.insert(id);
         for (const Flow &flow : flows) {
             if (flow.id == id)
-                return stepsNeed(flow.steps) || stepsNeed(flow.cleanup);
+                return stepsHave(flow.steps) || stepsHave(flow.cleanup);
         }
         return false;
     };
-    return flowNeeds(flowId);
+    return flowHas(flowId);
+}
+
+bool flowNeedsDevice(const QList<Flow> &flows, const QString &flowId)
+{
+    return flowHasStep(flows, flowId, [](const Step &step) {
+        return step.type == Step::Type::Send || step.type == Step::Type::Wait || step.type == Step::Type::Transfer
+               || step.type == Step::Type::ChannelSend;
+    });
+}
+
+bool flowUsesFileArea(const QList<Flow> &flows, const QString &flowId)
+{
+    return flowHasStep(flows, flowId, [](const Step &step) {
+        return step.type == Step::Type::Transfer || step.type == Step::Type::File || step.type == Step::Type::Checksum
+               || (step.type == Step::Type::Repeat && step.forEach && !step.forEachDisk);
+    });
 }
 
 } // namespace Automation

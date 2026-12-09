@@ -1082,6 +1082,7 @@
  "关": "Off",
  "关于": "About",
  "关联本机文件夹…": "Link Local Folder…",
+ "关联本机目录：%1": "Linked local directory: %1",
  "关键字": "Keyword",
  "关键字之后": "After keyword",
  "关键字后的第 1 个字符为第 1 位，空格、冒号均计入。\n例如「INV Flash CRC    :0xb76a」：第 1~4 位是空格，第 5 位是冒号，第 6 位起是 0xb76a\n最小值为「自动」：跳过空格和一个 : 或 =，取至行尾": "The 1st character after the keyword is position 1; spaces and colons count, exactly as printed.\ne.g. in \"INV Flash CRC    :0xb76a\": positions 1–4 are spaces, 5 is the colon, 0xb76a starts at 6\nThe minimum is \"Auto\": skips spaces and one : or =, and takes the rest of the line",

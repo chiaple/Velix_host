@@ -1445,6 +1445,9 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
     if ((!offline && !activeSource()) || !m_automation->findFlow(flowId) || m_runner->isRunning())
         return;
 
+    // 关联本机目录的文件夹先按电脑上的目录同步一遍(监视器可能还没来得及刷新，或目录太多没监视)
+    if (m_filePanel && Automation::flowUsesFileArea(m_automation->flows(), flowId))
+        m_filePanel->refreshAllLinkedFolders();
     // 要传的文件先查一遍(变量已经换成刚填的值)：文件区里没有、电脑上找不到的，跑到一半才失败(可能已经擦了一半)
     const QStringList problems =
         Automation::transferProblems(m_automation->runtimeFlows(), flowId, *m_files, m_automation->variables());

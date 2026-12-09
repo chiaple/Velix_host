@@ -2,6 +2,7 @@
 
 #include "data/hexvalue.h"
 
+#include <QDir>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -330,8 +331,19 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_eachFolder->setObjectName(QStringLiteral("eachFolder"));
         m_eachFolder->setEditable(true);  // 也可以写 ${变量}
         for (const QString &folder : files ? files->folders() : QStringList()) {
-            if (!folder.isEmpty())
+            if (folder.isEmpty())
+                continue;
+            // 关联本机目录的、在线的文件夹带角标(运行前关联目录会先同步一遍)
+            if (files->isLinkedFolder(folder)) {
+                m_eachFolder->addItem(Theme::icon(QStringLiteral("link"), QStringLiteral("iconText"), 14), folder);
+                m_eachFolder->setItemData(m_eachFolder->count() - 1,
+                                          tr("关联本机目录：%1").arg(QDir::toNativeSeparators(files->folderLocalPath(folder))),
+                                          Qt::ToolTipRole);
+            } else if (files->isOnlineFolder(folder)) {
+                m_eachFolder->addItem(Theme::icon(QStringLiteral("cloud"), QStringLiteral("iconText"), 14), folder);
+            } else {
                 m_eachFolder->addItem(folder);
+            }
         }
         for (const QString &name : variableNames)
             m_eachFolder->addItem(QStringLiteral("${%1}").arg(name));

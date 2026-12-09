@@ -39,6 +39,9 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
 // 流程(连同它调用的子流程)要不要连着设备：有发送、等待回复、传输文件、通道发送步骤才要；
 // 只做计算校验、文件标签、运行程序、HTTP 这类本机操作的不用连接也能运行
 bool flowNeedsDevice(const QList<Flow> &flows, const QString &flowId);
+// 流程(连同子流程)用不用文件区：传输文件、文件标签、计算校验、遍历文件区文件夹。
+// 用的话运行前先把关联本机目录的文件夹按电脑上的目录同步一遍(#14)
+bool flowUsesFileArea(const QList<Flow> &flows, const QString &flowId);
 
 // 步骤的全部条件(组合条件用「并且」/「或者」连起来)。valueOf 给出变量现在的值时，判断变量的条件写成「变量 N(3) …」
 QString describeChecks(const Step &step, const std::function<QString(const QString &)> &valueOf = {});
