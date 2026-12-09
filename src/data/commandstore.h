@@ -13,7 +13,9 @@
 // 内容可以是文本(比如 STOP，末尾自动加换行)，也可以是十六进制字节(比如 AA 55 01，原样发出去)
 struct Command
 {
-    enum class Format { Text, Hex };
+    // Modbus：内容是一行 Modbus 命令(W06 40101 ${value} 这种，见 comm/modbuscommand.h)，
+    //   只在 Modbus 连接下有用，发送时末尾加换行、不用行尾设置
+    enum class Format { Text, Hex, Modbus };
 
     QString id;                      // 唯一编号，改名、改内容都不变。以后按钮控件绑定指令时认它
     QString name;                    // 列表里显示的名字，比如"停止"
@@ -33,6 +35,10 @@ struct Command
 
     // 真正要发出去的字节。十六进制写错了(包括还有 ${value:…} 没填)返回空，ok 置成 false
     QByteArray payload(bool *ok = nullptr) const;
+    // 填值按文字换(文本和 Modbus)；十六进制按类型编成字节
+    bool textLike() const { return format != Format::Hex; }
+    static QString formatName(Format format);           // "text" / "hex" / "modbus"，存文件用
+    static Format formatFromName(const QString &name);  // 认不出的当文本
 
     // 填值：内容里的 ${name} 换成值(调用前先复制一份，不改侧边栏里的那条)。
     //   文本：${name} 换成 text(调用方按要显示的小数位写好的)

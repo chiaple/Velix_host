@@ -566,6 +566,8 @@ qt_add_executable(appVelixHost
     src/ui/agentpanel.cpp
     src/ui/commandpanel.h
     src/ui/commandpanel.cpp
+    src/ui/modbuscommandeditor.h
+    src/ui/modbuscommandeditor.cpp
     src/ui/flowpanel.h
     src/ui/flowpanel.cpp
     src/ui/flowpanel_variables.cpp
@@ -1229,6 +1231,7 @@ add_test(NAME tst_numbertile COMMAND tst_numbertile)
 
 qt_add_executable(tst_commandpanel tests/tst_commandpanel.cpp
     src/ui/commandpanel.cpp src/ui/commandpanel.h
+    src/ui/modbuscommandeditor.cpp src/ui/modbuscommandeditor.h
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/elidedlabel.cpp src/ui/elidedlabel.h
     src/ui/lineending.cpp src/ui/lineending.h

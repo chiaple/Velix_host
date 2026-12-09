@@ -27,9 +27,11 @@
 
 #include "data/commandloop.h"
 #include "data/commandstore.h"
+#include "comm/modbuscommand.h"
 #include "data/hexvalue.h"
 #include "ui/elidedlabel.h"
 #include "ui/lineending.h"
+#include "ui/modbuscommandeditor.h"
 #include "ui/theme.h"
 #include "ui/helptext.h"
 
@@ -241,6 +243,7 @@ QWidget *CommandPanel::createRow(int index)
     const Command &command = m_store->at(index);
     const QString id = command.id;
     const bool hex = command.format == Command::Format::Hex;
+    const bool modbus = command.format == Command::Format::Modbus;
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");
@@ -259,13 +262,15 @@ QWidget *CommandPanel::createRow(int index)
 
     // 小标签：十六进制写 HEX，文本写行尾(不加行尾就不显示)
     // 标签：十六进制写 HEX，带校验的写上校验(HEX · CRC16 (Modbus))
-    QString tagText = hex ? QStringLiteral("HEX") : lineEndingText(command.lineEnding);
+    QString tagText = hex ? QStringLiteral("HEX") : modbus ? QStringLiteral("MODBUS") : lineEndingText(command.lineEnding);
     if (hex && command.checksum != Checksum::Type::None)
         tagText += QStringLiteral(" · ") + Checksum::label(command.checksum);
     auto *tag = new QLabel(tagText, row);
     tag->setProperty("role", "commandTag");
     tag->setVisible(!tag->text().isEmpty());
-    tag->setToolTip(hex ? tr("十六进制：按写的字节原样发") : tr("末尾自动加的换行符"));
+    tag->setToolTip(hex      ? tr("十六进制：按写的字节原样发")
+                    : modbus ? tr("Modbus 命令：在 Modbus 连接下按命令读写寄存器或线圈")
+                             : tr("末尾自动加的换行符"));
     tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);  // 多宽多高就是文字那么大，不被这一行撑高
 
     // 内容也是窄了末尾变「…」，后面紧跟标签
@@ -602,9 +607,19 @@ void CommandPanel::edit(const QString &id)
     auto *format = new QComboBox(&dialog);
     format->addItem(tr("文本"), int(Command::Format::Text));
     format->addItem(tr("十六进制"), int(Command::Format::Hex));
-    format->setCurrentIndex(command.format == Command::Format::Hex ? 1 : 0);
+    format->addItem(tr("Modbus"), int(Command::Format::Modbus));
+    format->setCurrentIndex(qMax(0, format->findData(int(command.format))));
+    format->setObjectName(QStringLiteral("commandFormat"));
+
+    // Modbus 格式：表单拼命令，拼出来的写进「内容」；直接改「内容」也会读回表单
+    const QList<Modbus::Point> modbusPoints = m_modbusPoints ? m_modbusPoints() : QList<Modbus::Point>();
+    auto *modbusEditor = new ModbusCommandEditor(&dialog);
+    modbusEditor->setPoints(modbusPoints);
+    if (command.format == Command::Format::Modbus)
+        modbusEditor->setCommand(command.content);
 
     auto *content = new QLineEdit(command.content, &dialog);
+    content->setObjectName(QStringLiteral("commandContent"));
     content->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     content->setMinimumWidth(320);
 
@@ -681,9 +696,37 @@ void CommandPanel::edit(const QString &id)
             edited.checksum = Checksum::Type::None;  // 文本指令不加校验，存的时候也不留
         return edited;
     };
+    QFormLayout *form = nullptr;
     auto refresh = [&] {
         const Command edited = current();
         const bool hex = edited.format == Command::Format::Hex;
+        const bool modbus = edited.format == Command::Format::Modbus;
+        if (form)
+            form->setRowVisible(modbusEditor, modbus);
+        ending->setEnabled(!hex && !modbus);
+        if (modbus) {
+            content->setPlaceholderText(tr("例如 W06 40101 ${value}、R03 40001 2"));
+            content->setToolTip(tr("Modbus 命令，可由上方表单生成。写 ${value} 的地方由滑条、旋钮、开关、数值输入、通道发送或流程填值"));
+            checksum->setEnabled(false);
+            checksumFrom->setEnabled(false);
+            checksumOrder->setEnabled(false);
+            // ${value} 按 0 检查写法
+            QString line = edited.content;
+            line.replace(QStringLiteral("${value}"), QStringLiteral("0"));
+            Modbus::CommandRequest request;
+            QString problem;
+            const bool ok = !line.isEmpty() && Modbus::parseCommand(line, modbusPoints, &request, &problem);
+            if (edited.content.isEmpty())
+                preview->setText(tr("内容为空"));
+            else if (!ok)
+                preview->setText(problem);
+            else
+                preview->setText(tr("%1\nPDU：%2\n仅在 Modbus 连接下发送有效").arg(request.what, hexText(request.pdu)));
+            preview->setProperty("error", !edited.content.isEmpty() && !ok);
+            Theme::repolish(preview);
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(ok);
+            return;
+        }
         // 可以写 ${value}：工作台的滑条绑定这条指令后，发送时换成滑条的值。
         // 十六进制要写类型 ${value:i16le}，按类型编成字节(见 HexValue)
         content->setPlaceholderText(hex ? tr("例如 AA 55 01；供滑条使用时写作 AA 55 ${value:i16le}")
@@ -692,7 +735,7 @@ void CommandPanel::edit(const QString &id)
                                      "u8 i8 u16 i16 u32 i32 f32 f64，多字节的后面加 le(低字节在前)或 be(高字节在前)；\n"
                                      "后面可以接换算，例如 ${value:i16le*10}、${value:u8+40}。流程里用 ${变量名:类型}")
                                 : tr("写 ${value} 的地方，滑条绑定这条指令后发送时换成滑条的值"));
-        ending->setEnabled(!hex);  // 十六进制按写的字节原样发，不加行尾
+        // 十六进制按写的字节原样发，不加行尾(上面已按格式设好)
         checksum->setEnabled(hex);
         checksumFrom->setEnabled(hex && edited.checksum != Checksum::Type::None);
         checksumOrder->setEnabled(hex && Checksum::size(edited.checksum) > 1);
@@ -728,16 +771,28 @@ void CommandPanel::edit(const QString &id)
     };
     connect(name, &QLineEdit::textChanged, &dialog, refresh);
     connect(content, &QLineEdit::textChanged, &dialog, refresh);
-    connect(format, &QComboBox::currentIndexChanged, &dialog, refresh);
+    connect(format, &QComboBox::currentIndexChanged, &dialog, [&] {
+        // 切到 Modbus：内容读不回表单(空的或别的格式写的)就按表单重新拼
+        if (Command::Format(format->currentData().toInt()) == Command::Format::Modbus
+            && !modbusEditor->setCommand(content->text()))
+            content->setText(modbusEditor->command());
+        refresh();
+    });
+    connect(modbusEditor, &ModbusCommandEditor::edited, &dialog, [&] { content->setText(modbusEditor->command()); });
+    connect(content, &QLineEdit::textEdited, &dialog, [&](const QString &text) {
+        if (Command::Format(format->currentData().toInt()) == Command::Format::Modbus)
+            modbusEditor->setCommand(text);
+    });
     connect(ending, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(checksum, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(checksumFrom, &QSpinBox::valueChanged, &dialog, refresh);
     connect(checksumOrder, &QComboBox::currentIndexChanged, &dialog, refresh);
     refresh();
 
-    auto *form = new QFormLayout(&dialog);
+    form = new QFormLayout(&dialog);
     form->addRow(tr("名称"), name);
     form->addRow(tr("格式"), format);
+    form->addRow(tr("Modbus"), modbusEditor);
     form->addRow(tr("内容"), content);
     form->addRow(tr("行尾"), ending);
     form->addRow(tr("校验"), checksumRow);
@@ -747,6 +802,7 @@ void CommandPanel::edit(const QString &id)
     form->addRow(buttons);
     // SetFixedSize：对话框大小始终跟着内容走。下面的提示从一行变成两行时，对话框自动变高，不会叠到按钮上
     form->setSizeConstraint(QLayout::SetFixedSize);
+    refresh();  // 表单建好后再刷一次：按格式显示 / 隐藏 Modbus 一行
 
     name->setFocus();
     if (dialog.exec() != QDialog::Accepted)

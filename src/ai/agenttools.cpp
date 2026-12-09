@@ -345,6 +345,7 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("name"), stringProp(QStringLiteral("Display name"))},
                 {QStringLiteral("content"), stringProp(QStringLiteral("Command text or hex string"))},
                 {QStringLiteral("hex"), boolProp(QStringLiteral("True for Hex format, false for Text"))},
+                {QStringLiteral("format"), stringProp(QStringLiteral("text | hex | modbus (overrides hex). modbus content is one Modbus command line, e.g. 'W06 40101 ${value}' or 'R03 40001 2'"))},
                 {QStringLiteral("line_ending"), stringProp(QStringLiteral("Text line ending"))},
                 {QStringLiteral("group"), stringProp(QStringLiteral("Group name (empty = ungrouped)"))},
                 {QStringLiteral("before_id"), stringProp(QStringLiteral("For move: place before this command ID"))},
@@ -1035,6 +1036,8 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                 cmd.content = args.value(QStringLiteral("content")).toString();
             if (args.contains(QStringLiteral("hex")))
                 cmd.format = args.value(QStringLiteral("hex")).toBool() ? Command::Format::Hex : Command::Format::Text;
+            if (args.contains(QStringLiteral("format")))
+                cmd.format = Command::formatFromName(args.value(QStringLiteral("format")).toString().trimmed().toLower());
             if (args.contains(QStringLiteral("line_ending")))
                 cmd.lineEnding = args.value(QStringLiteral("line_ending")).toString().toLatin1();
             if (args.contains(QStringLiteral("group")))

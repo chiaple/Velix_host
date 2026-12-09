@@ -31,12 +31,31 @@ QByteArray Command::payload(bool *ok) const
     }
     if (ok)
         *ok = true;
+    if (format == Format::Modbus)
+        return content.toUtf8() + '\n';  // Modbus 连接按行收命令，行尾设置不用
     return content.toUtf8() + lineEnding;
+}
+
+QString Command::formatName(Format format)
+{
+    switch (format) {
+    case Format::Hex: return QStringLiteral("hex");
+    case Format::Modbus: return QStringLiteral("modbus");
+    case Format::Text: break;
+    }
+    return QStringLiteral("text");
+}
+
+Command::Format Command::formatFromName(const QString &name)
+{
+    if (name == QLatin1String("hex")) return Format::Hex;
+    if (name == QLatin1String("modbus")) return Format::Modbus;
+    return Format::Text;
 }
 
 bool Command::fill(const QString &name, double value, const QString &text, QString *error)
 {
-    if (format == Format::Text) {
+    if (textLike()) {
         content.replace(QStringLiteral("${") + name + QLatin1Char('}'), text);
         return true;
     }
@@ -49,7 +68,7 @@ bool Command::fill(const QString &name, double value, const QString &text, QStri
 
 bool Command::hasPlaceholder(const QString &name) const
 {
-    if (format == Format::Text)
+    if (textLike())
         return content.contains(QStringLiteral("${") + name + QLatin1Char('}'));
     return HexValue::contains(content, name);
 }
@@ -257,7 +276,7 @@ QJsonArray CommandStore::toJson() const
             {"id", command.id},
             {"name", command.name},
             {"content", command.content},
-            {"format", command.format == Command::Format::Hex ? "hex" : "text"},
+            {"format", Command::formatName(command.format)},
             {"lineEnding", QString::fromLatin1(command.lineEnding)},
             {"group", command.group},
             {"intervalMs", command.intervalMs},
@@ -281,8 +300,7 @@ void CommandStore::loadJson(const QJsonArray &array)
         command.id = json.value("id").toString();
         command.name = json.value("name").toString();
         command.content = json.value("content").toString();
-        command.format = json.value("format").toString() == QLatin1String("hex") ? Command::Format::Hex
-                                                                                  : Command::Format::Text;
+        command.format = Command::formatFromName(json.value("format").toString());
         command.lineEnding = json.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
         command.group = json.value("group").toString().trimmed();
         command.intervalMs = qMax(Command::kMinIntervalMs, json.value("intervalMs").toInt(1000));

@@ -69,7 +69,7 @@ void NumberTile::sendValue(const QString &text)
     if (!command.hasPlaceholder(QStringLiteral("value"))) return;
     bool number = false;
     const double value = text.toDouble(&number);
-    if (command.format != Command::Format::Text && !number) return;
+    if (!command.textLike() && !number) return;
     bool ok = command.fill(QStringLiteral("value"), value, text);
     const QByteArray payload = ok ? command.payload(&ok) : QByteArray();
     if (ok) emit commandRequested(payload);
@@ -215,7 +215,7 @@ void NumberTile::openSettings()
         for (int i = 0; i < m_commands->count(); ++i) {
             const Command &item = m_commands->at(i);
             if (item.hasPlaceholder(QStringLiteral("value"))
-                && (item.format == Command::Format::Text || HexValue::check(item.content)))
+                && (item.textLike() || HexValue::check(item.content)))
                 command->addItem(item.name, item.id);
         }
     }

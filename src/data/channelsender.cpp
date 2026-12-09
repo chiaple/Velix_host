@@ -29,6 +29,13 @@ bool prepareCommand(const ChannelSender::Config &config, const CommandStore *com
             }
             return HexValue::check(command->content, error);
         }
+        if (command->format == Command::Format::Modbus) {
+            if (!command->hasPlaceholder(QStringLiteral("value"))) {
+                if (error) *error = QObject::tr("Modbus 指令中须包含 ${value}，例如 W06 40101 ${value}，用于填入通道值");
+                return false;
+            }
+            return true;
+        }
     }
     if (!command->content.contains(QStringLiteral("{value}"))) {
         if (error) *error = QObject::tr("发送内容必须包含 {value}，用来填入通道值");
@@ -173,6 +180,8 @@ bool ChannelSender::sendFrame(DataSource *source, qint64 frame, QString *error)
     if (!prepareCommand(m_config, m_commands, &command, error)) return false;
     if (command.format == Command::Format::Hex) {
         if (!command.fill(QStringLiteral("value"), double(value), QString(), error)) return false;
+    } else if (command.format == Command::Format::Modbus) {
+        command.fill(QStringLiteral("value"), double(value), QString::number(double(value), 'g', 8));
     } else {
         command.content.replace(QStringLiteral("{value}"), QString::number(double(value), 'g', 8));
         command.content.replace(QStringLiteral("{name}"), m_config.channelName);

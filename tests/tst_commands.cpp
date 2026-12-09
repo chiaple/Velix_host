@@ -28,6 +28,7 @@ private slots:
     void hexValueEncoding();
     void hexValueFill();
     void commandFillsValue();
+    void modbusFormat();
 };
 
 static QString addCommand(CommandStore &store, const QString &name, const QString &group = {}, int intervalMs = 1000)
@@ -374,6 +375,30 @@ void TestCommands::commandFillsValue()
     QString error;
     QVERIFY(!untyped.fill("value", 1, "1", &error));
     QVERIFY(!error.isEmpty());
+}
+
+// Modbus 指令：发一行命令加换行(不用行尾设置)，${value} 按文字换，存文件写 "modbus"
+void TestCommands::modbusFormat()
+{
+    Command command;
+    command.format = Command::Format::Modbus;
+    command.content = QStringLiteral("W06 40101 ${value}");
+    command.lineEnding = "\r\n";
+    QVERIFY(command.textLike());
+    QVERIFY(command.hasPlaceholder(QStringLiteral("value")));
+    QVERIFY(command.fill(QStringLiteral("value"), 5, QStringLiteral("5")));
+    bool ok = false;
+    QCOMPARE(command.payload(&ok), QByteArray("W06 40101 5\n"));
+    QVERIFY(ok);
+
+    CommandStore store;
+    store.add(command);
+    const QJsonArray json = store.toJson();
+    QCOMPARE(json.at(0).toObject().value("format").toString(), QStringLiteral("modbus"));
+    CommandStore loaded;
+    loaded.loadJson(json);
+    QCOMPARE(loaded.at(0).format, Command::Format::Modbus);
+    QCOMPARE(Command::formatFromName(QStringLiteral("以后的格式")), Command::Format::Text);
 }
 
 QTEST_GUILESS_MAIN(TestCommands)

@@ -227,7 +227,7 @@ void MainWindow::configureChannelSend(int channelIndex)
     auto *preset = new QComboBox(&dialog);
     for (int i = 0; i < m_commands->count(); ++i) {
         const Command &command = m_commands->at(i);
-        // 文本指令都列(内容里要有 {value})；十六进制指令要有 ${value:类型} 才能填值
+        // 文本指令都列(内容里要有 {value})；十六进制、Modbus 指令要有 ${value} / ${value:类型} 才能填值
         if (command.format == Command::Format::Text || command.hasPlaceholder(QStringLiteral("value")))
             preset->addItem(command.name, command.id);
     }

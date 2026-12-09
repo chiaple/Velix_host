@@ -7,6 +7,10 @@
 #include <QSet>
 #include <QWidget>
 
+#include <functional>
+
+#include "comm/modbus.h"
+
 class QFrame;
 class QLabel;
 class QPushButton;
@@ -33,6 +37,8 @@ public:
     // 停掉所有循环发送(断开连接时主窗口调用)
     void stopAllLoops();
     CommandLoop *loop() const { return m_loop; }
+    // Modbus 指令的表单里列哪些测点(主窗口接到 Modbus 连接的读取列表)
+    void setModbusPoints(std::function<QList<Modbus::Point>()> points) { m_modbusPoints = std::move(points); }
 
 signals:
     // shown 是命令行里显示的样子：文本指令显示文字，十六进制指令显示 "AA 55 01"
@@ -45,6 +51,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    std::function<QList<Modbus::Point>()> m_modbusPoints;
     // 列表里的一项：组标题或者一条指令。拖动时按它们的位置算放到哪
     struct Entry
     {

@@ -5,6 +5,7 @@
 #include "ui/checksumwindow.h"
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
+#include "ui/connection/modbuspanel.h"
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
 #include <QComboBox>
@@ -779,6 +780,14 @@ void MainWindow::connectSending()
             sendBytes(data, shown);
     });
     connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendManual);
+    // Modbus 指令的表单列 Modbus 连接「寄存器…」里的点
+    m_commandPanel->setModbusPoints([this] {
+        for (ConnectionPanel *panel : std::as_const(m_panels)) {
+            if (auto *modbus = qobject_cast<ModbusPanel *>(panel))
+                return modbus->points();
+        }
+        return QList<Modbus::Point>();
+    });
     // 循环发送不走 sendManual：流程运行时每次都弹窗确认没法用。没连接就把循环全停掉
     connect(m_commandPanel, &CommandPanel::loopSendRequested, this, [this](const QByteArray &data, const QString &shown) {
         if (!activeSource()) {

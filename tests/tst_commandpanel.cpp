@@ -13,6 +13,14 @@
 #include "data/commandloop.h"
 #include "data/commandstore.h"
 #include "ui/commandpanel.h"
+#include "ui/modbuscommandeditor.h"
+
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <QTimer>
 
 class TestCommandPanel : public QObject
 {
@@ -22,6 +30,8 @@ private slots:
     void dragIntoOtherGroup();
     void loopButtonFollowsState();
     void narrowPanelKeepsButtonsVisible();
+    void modbusCommandParts();
+    void modbusFormatInDialog();
 };
 
 static QString addCommand(CommandStore &store, const QString &name, const QString &group = {})
@@ -194,6 +204,86 @@ void TestCommandPanel::narrowPanelKeepsButtonsVisible()
     QVERIFY(name);
     QVERIFY(name->text().endsWith(QChar(0x2026)));
     QCOMPARE(name->toolTip(), QStringLiteral("SENSORLESS_VERY_LONG_COMMAND_NAME"));
+}
+
+// Modbus 表单：命令拆成表单的几项、再拼回去；手写的复杂命令拆不了
+void TestCommandPanel::modbusCommandParts()
+{
+    ModbusCommandEditor::Parts parts;
+    QVERIFY(ModbusCommandEditor::split(QStringLiteral("W16 @3 速度 ${value} float32 cdab"), &parts));
+    QCOMPARE(parts.op, QStringLiteral("W16"));
+    QCOMPARE(parts.slave, 3);
+    QCOMPARE(parts.target, QStringLiteral("速度"));
+    QCOMPARE(parts.value, QStringLiteral("${value}"));
+    QCOMPARE(parts.type, QStringLiteral("float32"));
+    QCOMPARE(parts.order, QStringLiteral("cdab"));
+    QCOMPARE(ModbusCommandEditor::join(parts), QStringLiteral("W16 @3 速度 ${value} float32 cdab"));
+
+    QVERIFY(ModbusCommandEditor::split(QStringLiteral("r 30001 4 hex"), &parts));
+    QCOMPARE(parts.op, QStringLiteral("R03"));
+    QCOMPARE(parts.count, 4);
+    QCOMPARE(ModbusCommandEditor::join(parts), QStringLiteral("R03 30001 4 hex"));
+
+    QVERIFY(!ModbusCommandEditor::split(QStringLiteral("RAW 03 00 00 00 01"), &parts));
+    QVERIFY(!ModbusCommandEditor::split(QStringLiteral("W 40001"), &parts));  // 写没有值
+    QVERIFY(!ModbusCommandEditor::split(QStringLiteral("W 40001 5 abc"), &parts));
+}
+
+// 指令对话框选「Modbus」：表单拼出命令写进内容，存下来是 Modbus 格式；测点从主窗口给的列表里选
+void TestCommandPanel::modbusFormatInDialog()
+{
+    CommandStore store;
+    Command command;
+    command.name = QStringLiteral("转速");
+    command.content = QStringLiteral("SPEED ${value}");
+    const QString id = store.add(command);
+    CommandPanel panel(&store);
+    Modbus::Point point;
+    point.name = QStringLiteral("转速设定");
+    point.address = 100;
+    panel.setModbusPoints([point] { return QList<Modbus::Point>{point}; });
+    panel.resize(400, 300);
+    panel.show();
+
+    QToolButton *editButton = nullptr;
+    for (QToolButton *button : panel.findChildren<QToolButton *>()) {
+        if (button->toolTip() == QStringLiteral("修改"))
+            editButton = button;
+    }
+    QVERIFY(editButton);
+    bool checked = false;
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        auto *format = dialog->findChild<QComboBox *>(QStringLiteral("commandFormat"));
+        auto *content = dialog->findChild<QLineEdit *>(QStringLiteral("commandContent"));
+        auto *editor = dialog->findChild<ModbusCommandEditor *>();
+        QVERIFY(format && content && editor);
+        QVERIFY(!editor->isVisible());
+        format->setCurrentIndex(format->findData(int(Command::Format::Modbus)));
+        QVERIFY(editor->isVisible());
+        QCOMPARE(content->text(), QStringLiteral("W 40001 ${value}"));  // 原内容读不回表单：按表单重拼
+        auto *target = editor->findChild<QComboBox *>(QStringLiteral("modbusTarget"));
+        QCOMPARE(target->count(), 1);
+        target->setCurrentIndex(0);
+        auto *op = editor->findChild<QComboBox *>(QStringLiteral("modbusOp"));
+        op->setCurrentIndex(op->findData(QStringLiteral("W06")));
+        QCOMPARE(content->text(), QStringLiteral("W06 转速设定 ${value}"));
+        // 手改内容也读回表单
+        content->setText(QString());
+        QTest::keyClicks(content, QStringLiteral("R04 30005 2"));
+        QCOMPARE(op->currentData().toString(), QStringLiteral("R04"));
+        QCOMPARE(editor->findChild<QSpinBox *>(QStringLiteral("modbusCount"))->value(), 2);
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons->button(QDialogButtonBox::Ok)->isEnabled());
+        checked = true;
+        buttons->button(QDialogButtonBox::Ok)->click();
+    });
+    editButton->click();
+    QVERIFY(checked);
+    const Command &saved = store.at(store.indexOf(id));
+    QCOMPARE(saved.format, Command::Format::Modbus);
+    QCOMPARE(saved.content, QStringLiteral("R04 30005 2"));
 }
 
 QTEST_MAIN(TestCommandPanel)
