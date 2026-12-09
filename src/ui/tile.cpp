@@ -142,6 +142,7 @@ void Tile::setTitle(const QString &title)
     m_name = title;
     refreshTitle();
     titleChanged(title);
+    emit titleTextChanged(title);
 }
 
 void Tile::refreshTitle()

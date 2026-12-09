@@ -490,6 +490,9 @@ void TestLayoutLock::dragOutFloatsAndDragBackDocks()
     // 双击占位放回原处
     canvas.floatTile(tile);
     QVERIFY(canvas.isFloating(tile));
+    // 改名后独立窗口的标题跟着变(任务栏、调度中心里显示的)
+    tile->setTitle(QStringLiteral("改名后"));
+    QCOMPARE(tile->window()->windowTitle(), QStringLiteral("改名后"));
     const QRect placeholder = tile->gridRect();
     QTest::mouseDClick(&canvas, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
     QTRY_VERIFY(!canvas.isFloating(tile));

@@ -73,6 +73,7 @@ public:
         setAttribute(Qt::WA_TranslucentBackground);  // 圆角外面透明(macOS、Linux 由窗口系统合成，不影响速度)
 #endif
         setWindowTitle(tile->title());
+        connect(tile, &Tile::titleTextChanged, this, &QWidget::setWindowTitle);  // 改名后任务栏 / 调度中心里的名称跟着变
         connect(Theme::notifier(), &Theme::Notifier::changed, this, qOverload<>(&QWidget::update));
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);

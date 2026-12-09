@@ -77,6 +77,7 @@ public:
 signals:
     void closeRequested(Tile *tile);
     void floatToggleRequested(Tile *tile);  // 右键「在独立窗口中打开」/「放回工作台」
+    void titleTextChanged(const QString &title);  // 名称变了：独立窗口的窗口标题跟着改
     void minimumGridSizeChanged();                  // 最小尺寸变了(比如波形打开了频谱)，页面会试着把控件拉大
     // 内容想要这个长宽比(宽 / 高，比如视频画面)：页面按网格调整控件大小，挡住了就改宽度；可以撤销
     void aspectRatioRequested(double ratio);
