@@ -18,6 +18,7 @@ class QLineEdit;
 class QPlainTextEdit;
 class QSpinBox;
 class CheckGroupEditor;
+class ChecksumSettingsEditor;
 class CommandStore;
 class FileStore;
 class MatchEditor;
@@ -57,7 +58,8 @@ private:
     void refresh();
     void rebuildCallArgs(const QList<QPair<QString, QString>> &initial);
     void fillSounds(const QString &select);  // 提示音下拉框：内置的、导入的，最后是「导入…」
-    QJsonObject buildJson() const;  // 按现在填的内容拼出这一步的配置
+    QJsonObject buildJson() const;
+    void buildFilePicker(const Automation::Step &step, const FileStore *files, const Automation::Variables &variables);  // 按现在填的内容拼出这一步的配置
 
     Automation::Step m_step;  // 一开始是传进来的那一步；判断步骤的分支原样留着
     const CommandStore *m_commands;
@@ -124,6 +126,15 @@ private:
     QPlainTextEdit *m_body = nullptr;
     QLineEdit *m_codeAs = nullptr;
     QPlainTextEdit *m_code = nullptr;       // 运行脚本
+    // 计算校验：输入来源(文件区 / 电脑上的路径 / 十六进制 / 文本)、路径或数据、算法、期望值、字节数存到哪
+    QComboBox *m_checksumSource = nullptr;
+    QLineEdit *m_checksumPath = nullptr;
+    QHBoxLayout *m_checksumPathRow = nullptr;
+    QLineEdit *m_checksumData = nullptr;
+    QHBoxLayout *m_checksumDataRow = nullptr;
+    ChecksumSettingsEditor *m_checksumSettings = nullptr;
+    QLineEdit *m_expect = nullptr;
+    QLineEdit *m_sizeAs = nullptr;
     QList<QPair<QString, QWidget *>> m_extensionArgs;  // 扩展步骤：每个参数一个输入(QLineEdit / QComboBox)
     QComboBox *m_sound = nullptr;          // 提示音
     QDoubleSpinBox *m_soundSeconds = nullptr;

@@ -84,6 +84,10 @@ void collectWrittenVariables(const std::vector<Step> &steps, const QString &pref
             record(step.saveAs, number);
             record(step.codeAs, number);
             break;
+        case Step::Type::Checksum:
+            record(step.saveAs, number);
+            record(step.sizeAs, number);
+            break;
         case Step::Type::If:
             collectWrittenVariables(step.thenSteps, number + QStringLiteral("."), written);
             collectWrittenVariables(step.elseSteps, number + QStringLiteral("."), written);
@@ -608,6 +612,7 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Goto, tr("跳转 —— 跳到流程里的某一步")},
         {Step::Type::Set, tr("变量赋值 —— 运行中给变量赋值，后面用 ${名字} 取")},
         {Step::Type::Transfer, tr("文件传输 —— XMODEM / YMODEM / 原样发送文件区里的文件")},
+        {Step::Type::Checksum, tr("计算校验 —— 计算文件或数据的 CRC，存入变量并可核对期望值")},
         {Step::Type::Call, tr("调用子流程 —— 执行另一个流程，支持传参与接收返回值")},
         {Step::Type::Log, tr("日志 —— 在终端写一句话")},
         {Step::Type::Sound, tr("提示音 —— 播放声音，例如在流程完成时提醒")},
@@ -656,6 +661,16 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
     case Step::Type::Transfer:
         if (m_files && m_files->count() > 0)
             step.file = m_files->at(0).id;
+        break;
+    case Step::Type::Checksum:
+        // 文件区有文件就默认算第一个，否则默认直接输入十六进制字节
+        if (m_files && m_files->count() > 0) {
+            step.file = m_files->at(0).name;
+            step.fileBy = FileStore::Match::Name;
+        } else {
+            step.checksumSource = Step::ChecksumSource::Hex;
+        }
+        step.saveAs = QStringLiteral("CRC");
         break;
     case Step::Type::Call:
         for (const Flow &flow : std::as_const(m_allFlows)) {

@@ -9,6 +9,7 @@
 #include <QJSEngine>
 #include <QJSValue>
 #include <QJSValueIterator>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QProcess>
@@ -26,6 +27,7 @@
 #include "automation/flowvalidator.h"
 #include "automation/recordfile.h"
 #include "data/commandstore.h"
+#include "data/filestore.h"
 #include "data/hexvalue.h"
 #include "data/scriptwatchdog.h"
 
@@ -371,6 +373,9 @@ QString FlowRunner::monitorText() const
     case Waiting::User:
         parts << tr("等你点「继续」，已 %1 s").arg(seconds(waited));
         break;
+    case Waiting::Checksum:
+        parts << tr("计算校验，已 %1 s").arg(seconds(waited));
+        break;
     case Waiting::External:
         parts << (m_process ? tr("等待程序运行结束") : tr("等服务器回复")) << tr("已等 %1 s%2").arg(seconds(waited), limit);
         break;
@@ -695,6 +700,9 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::Http:
         startExternal(step);
         return;
+    case Step::Type::Checksum:
+        startChecksum(step);
+        return;
     case Step::Type::Extension: {
         // 扩展系统已移除(#9)：老流程里的扩展步骤保留配置，运行到这里按失败处理
         const QString error = tr("扩展步骤 %1 已不再支持，请改用「执行脚本」或「HTTP 请求」步骤").arg(step.extensionStep);
@@ -990,6 +998,7 @@ void FlowRunner::startExternal(const Step &step)
 
 void FlowRunner::cancelExternal()
 {
+    cancelChecksum();
     if (m_process) {
         m_process->disconnect(this);
         m_process->kill();
@@ -1003,6 +1012,126 @@ void FlowRunner::cancelExternal()
         m_reply->deleteLater();
         m_reply = nullptr;
     }
+}
+
+void FlowRunner::startChecksum(const Step &step)
+{
+    const Checksum::Settings &settings = step.checksum;
+    const Checksum::CrcSpec spec = settings.effectiveSpec();
+    const QString model = settings.preset.isEmpty() ? tr("自定义 CRC") : settings.preset;
+
+    // 十六进制字节、文本：数据就在手边，当场算完
+    if (step.checksumSource == Step::ChecksumSource::Hex || step.checksumSource == Step::ChecksumSource::Text) {
+        const QString text = expand(step.checksumInput);
+        QByteArray data;
+        QString error;
+        if (step.checksumSource == Step::ChecksumSource::Text) {
+            data = text.toUtf8();
+        } else if (!Checksum::parseHexBytes(text, &data, &error)) {
+            checksumFinished(step, false, 0, 0, QString(), tr("十六进制字节「%1」无法解析：%2").arg(text, error));
+            return;
+        }
+        Checksum::Result result;
+        const bool ok = Checksum::computeData(data, spec, settings.range, &result, &error);
+        checksumFinished(step, ok, result.value, result.bytes, tr("%1 字节数据").arg(data.size()), error);
+        return;
+    }
+
+    // 文件：先找到电脑上的路径，再放到后台线程分块读
+    QString path;
+    QString what;
+    if (step.checksumSource == Step::ChecksumSource::Path) {
+        path = expand(step.checksumInput);
+        what = QFileInfo(path).fileName();
+    } else {
+        const QString key = expand(step.file);
+        QString error;
+        const int index = m_files ? m_files->find(key, step.fileBy, &error) : -1;
+        if (index < 0) {
+            checksumFinished(step, false, 0, 0, QString(),
+                             m_files ? error : tr("文件区不可用，无法查找「%1」").arg(key));
+            return;
+        }
+        const FileEntry &entry = m_files->at(index);
+        path = entry.path;
+        what = entry.name;
+        if (!entry.remote.isEmpty() && !QFileInfo::exists(path)) {
+            checksumFinished(step, false, 0, 0, QString(),
+                             tr("「%1」是在线文件，本机还没有副本，请先在文件区「保存到本机」").arg(entry.name));
+            return;
+        }
+    }
+    emit logMessage(tr("计算校验(%1)：%2").arg(model, QDir::toNativeSeparators(path)));
+    if (!m_checksumPool) {
+        m_checksumPool = new QThreadPool(this);
+        m_checksumPool->setMaxThreadCount(1);
+    }
+    m_currentStep = &step;
+    m_waiting = Waiting::Checksum;
+    m_waitClock.start();
+    m_waitLimitMs = 0;
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    m_checksumCancel = cancel;
+    const quint64 generation = ++m_checksumGeneration;
+    const Step *stepPtr = &step;
+    m_checksumPool->start([this, path, spec, range = settings.range, cancel, generation, stepPtr, what] {
+        Checksum::Result result;
+        QString error;
+        const bool ok = Checksum::computeFile(path, spec, range, &result, &error,
+                                              [cancel](qint64, qint64) { return !cancel->load(); });
+        QMetaObject::invokeMethod(this, [=] {
+            if (generation != m_checksumGeneration || m_waiting != Waiting::Checksum)
+                return;  // 已经停止或者换了一次运行
+            m_waiting = Waiting::None;
+            m_checksumCancel.reset();
+            checksumFinished(*stepPtr, ok, result.value, result.bytes, what, error);
+            advance();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void FlowRunner::cancelChecksum()
+{
+    if (m_checksumCancel)
+        m_checksumCancel->store(true);
+    m_checksumCancel.reset();
+    ++m_checksumGeneration;
+}
+
+// 算完：存变量、核对期望值，出错 / 不符按 onFail 处理。调用方负责接着 advance
+void FlowRunner::checksumFinished(const Step &step, bool ok, quint64 value, qint64 bytes, const QString &what,
+                                  const QString &error)
+{
+    const auto failed = [&](const QString &message) {
+        if (step.continueOnFail)
+            emit logMessage(tr("%1，按配置继续往下").arg(message), QStringLiteral("warning"));
+        else
+            finishFrame(Result::Failed, message);
+    };
+    if (!ok) {
+        failed(tr("计算校验失败：%1").arg(error));
+        return;
+    }
+    const Checksum::CrcSpec spec = step.checksum.effectiveSpec();
+    const QString text = Checksum::format(value, spec, step.checksum.output);
+    emit logMessage(tr("校验值：%1(%2，%3 字节参与计算)").arg(text, what).arg(bytes));
+    if (!step.saveAs.isEmpty())
+        assign(step.saveAs, text);
+    if (!step.sizeAs.isEmpty())
+        assign(step.sizeAs, QString::number(bytes));
+    if (step.expect.isEmpty())
+        return;
+    const QString expectText = expand(step.expect).trimmed();
+    quint64 expected = 0;
+    if (!Checksum::parseValue(expectText, spec, step.checksum.output, &expected)) {
+        failed(tr("期望值「%1」无法按当前输出格式解析").arg(expectText));
+        return;
+    }
+    if (expected != (value & spec.mask())) {
+        failed(tr("校验值不符：计算得 %1，期望 %2").arg(text, Checksum::format(expected, spec, step.checksum.output)));
+        return;
+    }
+    emit logMessage(tr("校验值与期望值一致"), QStringLiteral("success"));
 }
 
 void FlowRunner::externalFinished(bool ok, int code, const QString &output, const QString &error)
@@ -1186,6 +1315,8 @@ bool FlowRunner::isScoped(const QString &name) const
 FlowRunner::~FlowRunner()
 {
     cancelExternal();
+    if (m_checksumPool)
+        m_checksumPool->waitForDone();  // 后台线程算完回调会用到 this：先等它停下
 }
 
 void FlowRunner::assign(const QString &name, const QString &value)

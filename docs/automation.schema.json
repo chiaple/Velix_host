@@ -69,7 +69,8 @@
         {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
         {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"},
         {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}, {"$ref": "#/$defs/script"},
-        {"$ref": "#/$defs/break"}, {"$ref": "#/$defs/continue"}, {"$ref": "#/$defs/extension"}
+        {"$ref": "#/$defs/break"}, {"$ref": "#/$defs/continue"}, {"$ref": "#/$defs/extension"},
+        {"$ref": "#/$defs/checksum"}
       ]
     },
     "extension": {
@@ -136,6 +137,53 @@
         "timeoutMs": {"type": "integer", "minimum": 0, "default": 10000, "description": "0 = no limit"},
         "saveAs": {"$ref": "#/$defs/variableName", "description": "store the response body"},
         "codeAs": {"$ref": "#/$defs/variableName", "description": "store the HTTP status code"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
+    },
+    "checksum": {
+      "type": "object",
+      "required": ["type"],
+      "anyOf": [{"required": ["file"]}, {"required": ["path"]}, {"required": ["hex"]}, {"required": ["text"]}],
+      "description": "compute a CRC of exactly one input (file / path / hex / text); files are read in the background and cancelled when the flow stops. Fails when the input can't be read or the value differs from expect",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "checksum"},
+        "id": {"type": "string"},
+        "file": {"type": "string", "minLength": 1, "description": "file in the file area (id, name or tag), may contain ${var}"},
+        "fileBy": {"enum": ["name", "tag"], "description": "with file: look up only by name / only by tag; omitted = both"},
+        "path": {"type": "string", "minLength": 1, "description": "file path on this computer, may contain ${var}"},
+        "hex": {"type": "string", "description": "hex bytes such as \"AA 55 ${CMD}\", may contain ${var}"},
+        "text": {"type": "string", "description": "text hashed as UTF-8, may contain ${var}"},
+        "model": {"type": "string", "minLength": 1, "default": "CRC-32", "description": "standard CRC model, e.g. CRC-16/MODBUS, CRC-16/CCITT-FALSE, CRC-8, CRC-32, CRC-32/MPEG-2; not with spec"},
+        "spec": {
+          "type": "object", "additionalProperties": false, "required": ["width"],
+          "description": "custom CRC instead of model; poly / init / xorOut are hex strings",
+          "properties": {
+            "width": {"type": "integer", "minimum": 1}, "poly": {"type": "string"}, "init": {"type": "string"},
+            "xorOut": {"type": "string"}, "refIn": {"type": "boolean"}, "refOut": {"type": "boolean"}
+          }
+        },
+        "range": {
+          "type": "object", "additionalProperties": false,
+          "description": "bytes [start, end) and then drop excludeTail bytes from the end (firmware with a trailing checksum)",
+          "properties": {
+            "start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0},
+            "excludeTail": {"type": "integer", "minimum": 0}
+          }
+        },
+        "output": {
+          "type": "object", "additionalProperties": false,
+          "description": "how the value is written to saveAs and how expect is read",
+          "properties": {
+            "base": {"enum": ["hex", "dec", "bin"], "default": "hex"},
+            "order": {"enum": ["big", "little"], "default": "big", "description": "byte order of hex / bin"},
+            "prefix": {"type": "boolean", "default": false, "description": "0x before hex"},
+            "uppercase": {"type": "boolean", "default": true}
+          }
+        },
+        "expect": {"type": "string", "description": "expected value in the output format, may contain ${var}; a mismatch fails the step"},
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the checksum written per output"},
+        "sizeAs": {"$ref": "#/$defs/variableName", "description": "store the number of bytes checksummed"},
         "onFail": {"enum": ["fail", "continue"], "default": "fail"}
       }
     },

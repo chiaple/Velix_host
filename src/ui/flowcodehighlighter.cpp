@@ -34,7 +34,10 @@ const QSet<QString> &keywords()
         QStringLiteral("after"),     QStringLiteral("split"),       QStringLiteral("fixed"),
         QStringLiteral("regex"),     QStringLiteral("json"),        QStringLiteral("channel"),
         QStringLiteral("delim"),     QStringLiteral("extract"),     QStringLiteral("and"),
-        QStringLiteral("or"),
+        QStringLiteral("or"),        QStringLiteral("checksum"),    QStringLiteral("file"),
+        QStringLiteral("path"),      QStringLiteral("model"),       QStringLiteral("spec"),
+        QStringLiteral("range"),     QStringLiteral("output"),      QStringLiteral("order"),
+        QStringLiteral("prefix"),    QStringLiteral("lowercase"),   QStringLiteral("expect"),
     };
     return words;
 }
@@ -225,7 +228,7 @@ QList<FlowCodeHighlighter::Span> FlowCodeHighlighter::classify(const QString &li
                 continue;
             }
             bool assignment = after == QLatin1Char('=') && (next + 1 >= n || line.at(next + 1) != QLatin1Char('='));
-            // 双变量赋值：OUT, CODE = run ... / http ...
+            // 双变量赋值：OUT, CODE = run ... / http ...；CRC, SIZE = checksum ...
             if (!assignment && after == QLatin1Char(',')) {
                 int p = next + 1;
                 while (p < n && line.at(p).isSpace()) ++p;

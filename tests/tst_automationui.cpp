@@ -31,6 +31,7 @@ class TestAutomationUi : public QObject
 {
     Q_OBJECT
 private slots:
+    void checksumStepForm();
     void flowCodeHighlight();
     void transferByTagVariable();
     void transferLegacyOptions();
@@ -667,6 +668,70 @@ void TestAutomationUi::flowCodeHighlight()
     const auto closeSpans = FlowCodeHighlighter::classify(QStringLiteral("    \"\"\""), inTriple, &inTriple);
     QVERIFY(!inTriple);
     QVERIFY(!closeSpans.isEmpty());
+}
+
+// 计算校验：换输入来源只显示对应的项；算法、期望值、存变量拼成配置
+void TestAutomationUi::checksumStepForm()
+{
+    FileStore files;
+    FileEntry entry;
+    entry.name = QStringLiteral("固件");
+    entry.tags = {QStringLiteral("0x1234")};
+    entry.path = QStringLiteral("/tmp/firmware.bin");
+    files.add(entry);
+
+    Step step;
+    step.type = Step::Type::Checksum;
+    step.checksumSource = Step::ChecksumSource::Hex;
+    StepDialog dialog(step, {}, {}, nullptr, &files, {{QStringLiteral("CMD"), QStringLiteral("01")}});
+    auto *source = dialog.findChild<QComboBox *>(QStringLiteral("checksumSource"));
+    auto *data = dialog.findChild<QLineEdit *>(QStringLiteral("checksumData"));
+    auto *path = dialog.findChild<QLineEdit *>(QStringLiteral("checksumPath"));
+    auto *file = dialog.findChild<QComboBox *>(QStringLiteral("transferFile"));
+    auto *model = dialog.findChild<QComboBox *>(QStringLiteral("checksumModel"));
+    auto *expect = dialog.findChild<QLineEdit *>(QStringLiteral("checksumExpect"));
+    auto *saveAs = dialog.findChild<QLineEdit *>(QStringLiteral("checksumSaveAs"));
+    auto *sizeAs = dialog.findChild<QLineEdit *>(QStringLiteral("checksumSizeAs"));
+    QVERIFY(source && data && path && file && model && expect && saveAs && sizeAs);
+    dialog.show();
+    QVERIFY(data->isVisible() && !path->isVisible() && !file->isVisible());
+    QVERIFY(!okButton(&dialog)->isEnabled());  // 数据还空着
+
+    data->setText(QStringLiteral("AA 55 ${CMD}"));
+    model->setCurrentText(QStringLiteral("CRC-16/MODBUS"));
+    expect->setText(QStringLiteral("${EXPECT}"));
+    saveAs->setText(QStringLiteral("CRC"));
+    QVERIFY(okButton(&dialog)->isEnabled());
+    Step result = dialog.step();
+    QCOMPARE(result.checksumSource, Step::ChecksumSource::Hex);
+    QCOMPARE(result.checksumInput, QStringLiteral("AA 55 ${CMD}"));
+    QCOMPARE(result.checksum.preset, QStringLiteral("CRC-16/MODBUS"));
+    QCOMPARE(result.expect, QStringLiteral("${EXPECT}"));
+    QCOMPARE(result.saveAs, QStringLiteral("CRC"));
+
+    // 电脑上的文件：路径空着不能确定
+    source->setCurrentIndex(1);
+    QVERIFY(path->isVisible() && !data->isVisible());
+    QVERIFY(!okButton(&dialog)->isEnabled());
+    path->setText(QStringLiteral("${BUILD_DIR}/app.bin"));
+    sizeAs->setText(QStringLiteral("FW_SIZE"));
+    QVERIFY(okButton(&dialog)->isEnabled());
+    result = dialog.step();
+    QCOMPARE(result.checksumSource, Step::ChecksumSource::Path);
+    QCOMPARE(result.checksumInput, QStringLiteral("${BUILD_DIR}/app.bin"));
+    QCOMPARE(result.sizeAs, QStringLiteral("FW_SIZE"));
+
+    // 文件区：按标签
+    source->setCurrentIndex(0);
+    QVERIFY(file->isVisible() && !path->isVisible());
+    selectData(dialog.findChild<QComboBox *>(QStringLiteral("transferFileBy")), int(FileStore::Match::Tag));
+    selectData(file, QStringLiteral("0x1234"));
+    result = dialog.step();
+    QCOMPARE(result.checksumSource, Step::ChecksumSource::File);
+    QCOMPARE(result.file, QStringLiteral("0x1234"));
+    QCOMPARE(result.fileBy, FileStore::Match::Tag);
+    const QString text = describeStep(result, nullptr);
+    QVERIFY2(text == QStringLiteral("CRC, FW_SIZE = CRC-16/MODBUS(标签「0x1234」) · 期望 ${EXPECT}"), qPrintable(text));
 }
 
 QTEST_MAIN(TestAutomationUi)

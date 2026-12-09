@@ -637,6 +637,130 @@ private:
         return true;
     }
 
+    // (键 = 值, ...)：值可以是字符串、数字、true / false。读成 JSON 对象，交给对应的 fromJson 检查
+    bool parseKeyValues(QJsonObject *obj, const QString &what)
+    {
+        if (!expectSymbol(QStringLiteral("(")))
+            return false;
+        if (consumeSymbol(QStringLiteral(")")))
+            return true;
+        for (;;) {
+            QString key;
+            if (!readIdent(&key, what))
+                return false;
+            if (!expectSymbol(QStringLiteral("=")))
+                return false;
+            const Token &valTok = peek();
+            if (valTok.kind == Token::Kind::String) {
+                obj->insert(key, next().text);
+            } else if (valTok.kind == Token::Kind::Number) {
+                bool ok = false;
+                const QString raw = next().text;
+                const double num = raw.toDouble(&ok);
+                obj->insert(key, ok ? QJsonValue(num) : QJsonValue(raw));
+            } else if (valTok.kind == Token::Kind::Ident
+                       && (valTok.text == QLatin1String("true") || valTok.text == QLatin1String("false"))) {
+                obj->insert(key, next().text == QLatin1String("true"));
+            } else {
+                return fail(valTok.line, QObject::tr("「%1」的值格式不正确").arg(key));
+            }
+            if (consumeSymbol(QStringLiteral(","))) {
+                if (peekSymbol(QStringLiteral(")"))) { next(); break; }
+                continue;
+            }
+            if (!expectSymbol(QStringLiteral(")")))
+                return false;
+            break;
+        }
+        return true;
+    }
+
+    // checksum file [name|tag] "固件" | path "…" | hex "…" | text "…"
+    //   [model "CRC-16/MODBUS" | spec(width=16, poly="0x8005", …)] [range(start=0, end=100, excludeTail=4)]
+    //   [output hex|dec|bin] [order big|little] [prefix] [lowercase] [expect "…"] [on_fail continue]
+    // 先拼成 JSON 再交给 Step::fromJson，检查规则跟 JSON 配置完全一样
+    bool parseChecksumStep(Step *step, const QString &saveAs, const QString &sizeAs)
+    {
+        const int line = peek().line;
+        QJsonObject json{{QStringLiteral("type"), QStringLiteral("checksum")}};
+        QString source;
+        if (!readIdent(&source, QObject::tr("输入来源(file、path、hex、text)")))
+            return false;
+        if (source != QLatin1String("file") && source != QLatin1String("path") && source != QLatin1String("hex")
+            && source != QLatin1String("text"))
+            return fail(line, QObject::tr("checksum 后应写输入来源 file、path、hex 或 text"));
+        if (source == QLatin1String("file")) {
+            if (consumeIdent(QStringLiteral("name")))
+                json.insert(QStringLiteral("fileBy"), QStringLiteral("name"));
+            else if (consumeIdent(QStringLiteral("tag")))
+                json.insert(QStringLiteral("fileBy"), QStringLiteral("tag"));
+        }
+        QString input;
+        if (!readString(&input, QObject::tr("校验输入")))
+            return false;
+        json.insert(source, input);
+        QJsonObject output;
+        for (;;) {
+            if (consumeIdent(QStringLiteral("model"))) {
+                QString model;
+                if (!readString(&model, QObject::tr("校验模型")))
+                    return false;
+                json.insert(QStringLiteral("model"), model);
+            } else if (consumeIdent(QStringLiteral("spec"))) {
+                QJsonObject spec;
+                if (!parseKeyValues(&spec, QObject::tr("CRC 参数名")))
+                    return false;
+                json.insert(QStringLiteral("spec"), spec);
+            } else if (consumeIdent(QStringLiteral("range"))) {
+                QJsonObject range;
+                if (!parseKeyValues(&range, QObject::tr("字节区间参数名")))
+                    return false;
+                json.insert(QStringLiteral("range"), range);
+            } else if (consumeIdent(QStringLiteral("output"))) {
+                QString base;
+                if (!readIdent(&base, QObject::tr("输出进制(hex、dec、bin)")))
+                    return false;
+                output.insert(QStringLiteral("base"), base);
+            } else if (consumeIdent(QStringLiteral("order"))) {
+                QString order;
+                if (!readIdent(&order, QObject::tr("字节序(big、little)")))
+                    return false;
+                output.insert(QStringLiteral("order"), order);
+            } else if (consumeIdent(QStringLiteral("prefix"))) {
+                output.insert(QStringLiteral("prefix"), true);
+            } else if (consumeIdent(QStringLiteral("lowercase"))) {
+                output.insert(QStringLiteral("uppercase"), false);
+            } else if (consumeIdent(QStringLiteral("expect"))) {
+                QString expect;
+                if (!readString(&expect, QObject::tr("期望值")))
+                    return false;
+                json.insert(QStringLiteral("expect"), expect);
+            } else if (peekIdent(QStringLiteral("on_fail"))) {
+                bool continueOnFail = false;
+                if (!parseOnFail(&continueOnFail))
+                    return false;
+                json.insert(QStringLiteral("onFail"), continueOnFail ? QStringLiteral("continue") : QStringLiteral("fail"));
+            } else {
+                break;
+            }
+        }
+        if (!output.isEmpty())
+            json.insert(QStringLiteral("output"), output);
+        if (!saveAs.isEmpty())
+            json.insert(QStringLiteral("saveAs"), saveAs);
+        if (!sizeAs.isEmpty())
+            json.insert(QStringLiteral("sizeAs"), sizeAs);
+        const QString id = step->id;
+        QString error;
+        if (!Step::fromJson(json, *step, QString(), &error)) {
+            // fromJson 出错信息前面带「(checksum)：」，代码视图里已经标了行号，去掉
+            const qsizetype colon = error.indexOf(QStringLiteral("："));
+            return fail(line, colon >= 0 && error.startsWith(QLatin1Char('(')) ? error.mid(colon + 1) : error);
+        }
+        step->id = id;
+        return true;
+    }
+
     bool parseWaitStep(Step *step, const QString &saveAs)
     {
         step->type = Step::Type::Wait;
@@ -865,7 +989,7 @@ private:
 
         // 左值赋值前缀：
         //   VAR = wait ... / call ... / run ... / http ... / script ... / ext ... / calc "..." / "..."
-        //   OUT, CODE = run ... / http ...
+        //   OUT, CODE = run ... / http ...；CRC, SIZE = checksum ...
         if (peek().kind == Token::Kind::Ident
             && (peekSymbol(QStringLiteral("="), 1)
                 || (peekSymbol(QStringLiteral(","), 1) && peek(2).kind == Token::Kind::Ident && peekSymbol(QStringLiteral("="), 3)))) {
@@ -889,6 +1013,8 @@ private:
                 return parseRunStep(step, saveAs, second);
             if (consumeIdent(QStringLiteral("http")))
                 return parseHttpStep(step, saveAs, second);
+            if (consumeIdent(QStringLiteral("checksum")))
+                return parseChecksumStep(step, saveAs, second);
             if (consumeIdent(QStringLiteral("script"))) {
                 if (!second.isEmpty())
                     return fail(peek().line, QObject::tr("script 语句只能赋值给一个变量"));
@@ -919,6 +1045,8 @@ private:
             return parseRunStep(step, QString(), QString());
         if (consumeIdent(QStringLiteral("http")))
             return parseHttpStep(step, QString(), QString());
+        if (consumeIdent(QStringLiteral("checksum")))
+            return parseChecksumStep(step, QString(), QString());
         if (consumeIdent(QStringLiteral("script")))
             return parseScriptStep(step, QString());
         if (consumeIdent(QStringLiteral("ext")))

@@ -11,6 +11,7 @@
 #include "automation/check.h"
 #include "automation/condition.h"
 #include "automation/extractor.h"
+#include "comm/checksum.h"
 #include "comm/filetransfer.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
@@ -46,6 +47,7 @@ struct Step
         Script,    // 运行脚本：一段 JavaScript，读写变量(vars.名字)、看最近一行(line)、读通道(ch)，return false 算失败
         Break,     // 跳出当前所在的最内层循环
         Continue,  // 跳过当前循环体剩余步骤，直接进入下一轮判断
+        Checksum,  // 计算校验：文件区文件、电脑上的文件、十六进制字节或文本算 CRC，存进变量，可核对期望值(#12)
         Extension, // 已移除的扩展步骤(#9)：只为老流程保留配置，运行时按失败处理
     };
 
@@ -155,6 +157,16 @@ struct Step
     QString codeAs;
     // Script：代码。里面不用 ${变量}(会跟 JavaScript 的模板字符串打架)，用 vars.名字
     QString code;
+
+    // Checksum：输入来源 checksumSource(文件区的文件用上面的 file、fileBy；其余用 checksumInput：
+    // 电脑上的路径 / 十六进制字节 / 文本，都可以带 ${变量})，算法和输出写法 checksum。
+    // saveAs 存校验值，sizeAs 存参与计算的字节数，expect 不空时核对(可带 ${变量})，不符按 continueOnFail 处理
+    enum class ChecksumSource { File, Path, Hex, Text };
+    ChecksumSource checksumSource = ChecksumSource::File;
+    QString checksumInput;
+    Checksum::Settings checksum;
+    QString expect;
+    QString sizeAs;
 
     // Extension(已移除，只读写不运行)：扩展声明的步骤类型(acme.readReg)和参数(参数名, 值)。
     // 用 saveAs、continueOnFail

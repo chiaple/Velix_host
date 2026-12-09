@@ -94,6 +94,7 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Script: return QObject::tr("执行脚本");
     case Step::Type::Break: return QObject::tr("跳出循环");
     case Step::Type::Continue: return QObject::tr("继续循环");
+    case Step::Type::Checksum: return QObject::tr("计算校验");
     case Step::Type::Extension: return QObject::tr("扩展步骤(已不再支持)");
     }
     return QString();
@@ -250,7 +251,11 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
             for (const Step &step : steps) {
                 if (step.type == Step::Type::Call)
                     pending.append(step.flow);
-                if (step.type == Step::Type::Transfer && !step.file.isEmpty()) {
+                // 传输文件、计算校验(文件区的文件)：运行前确认文件找得到、本机有
+                const bool usesFile = step.type == Step::Type::Transfer
+                                      || (step.type == Step::Type::Checksum
+                                          && step.checksumSource == Step::ChecksumSource::File);
+                if (usesFile && !step.file.isEmpty()) {
                     QString target = step.file;
                     if (!resolvable.isEmpty() && hasVariable(target))
                         target = expandVariables(target, resolvable, nullptr).trimmed();
@@ -264,9 +269,10 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
                                 reason = QObject::tr("本机不存在文件「%1」").arg(files.at(found).name);
                         }
                         if (!reason.isEmpty()) {
-                            const QString what = step.id.isEmpty()
-                                                     ? QObject::tr("传「%1」").arg(target.isEmpty() ? step.file : target)
-                                                     : step.id;
+                            const QString shown = target.isEmpty() ? step.file : target;
+                            const QString what = !step.id.isEmpty() ? step.id
+                                                 : step.type == Step::Type::Checksum ? QObject::tr("校验「%1」").arg(shown)
+                                                                                     : QObject::tr("传「%1」").arg(shown);
                             const QString line = QObject::tr("%1：%2").arg(what, reason);
                             if (!problems.contains(line))
                                 problems.append(line);
@@ -497,6 +503,31 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         if (step.continueOnFail)
             text += QObject::tr(" · 失败也继续");
         return text;
+    }
+    case Step::Type::Checksum: {
+        // 「CRC = CRC-16/MODBUS(HEX AA 55 01) · 期望 ${E}」
+        QString input;
+        switch (step.checksumSource) {
+        case Step::ChecksumSource::File:
+            input = step.fileBy == FileStore::Match::Tag ? QObject::tr("标签「%1」").arg(step.file)
+                                                         : QObject::tr("「%1」").arg(step.file);
+            break;
+        case Step::ChecksumSource::Path: input = step.checksumInput; break;
+        case Step::ChecksumSource::Hex: input = QObject::tr("HEX %1").arg(step.checksumInput); break;
+        case Step::ChecksumSource::Text: input = QObject::tr("文本「%1」").arg(step.checksumInput); break;
+        }
+        const QString model = step.checksum.preset.isEmpty() ? QObject::tr("自定义 CRC") : step.checksum.preset;
+        QString text = QStringLiteral("%1(%2)").arg(model, input);
+        if (!step.expect.isEmpty())
+            text += QObject::tr(" · 期望 %1").arg(step.expect);
+        if (step.continueOnFail)
+            text += QObject::tr(" · 失败也继续");
+        QStringList names;
+        if (!step.saveAs.isEmpty())
+            names << step.saveAs;
+        if (!step.sizeAs.isEmpty())
+            names << (step.saveAs.isEmpty() ? QObject::tr("字节数 %1").arg(step.sizeAs) : step.sizeAs);
+        return names.isEmpty() ? text : QStringLiteral("%1 = %2").arg(names.join(QStringLiteral(", ")), text);
     }
     }
     return QString();

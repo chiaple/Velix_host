@@ -11,6 +11,7 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -34,10 +35,12 @@ public:
 } // namespace Automation
 
 class QTimer;
+class QThreadPool;
 class QProcess;
 class QNetworkAccessManager;
 class QNetworkReply;
 class CommandStore;
+class FileStore;
 
 namespace Automation {
 
@@ -75,6 +78,8 @@ public:
     void setSharedValue(const QString &name, const QString &value);
     // 「记录到表格」写的 CSV 不是完整路径时放在这个文件夹(主窗口设成日志文件夹里的「测试记录」)
     void setRecordFolder(const QString &folder) { m_recordFolder = folder; }
+    // 「计算校验」步骤按名字 / 标签找文件区里的文件时从这里查(只读路径，文件内容在后台线程读)
+    void setFileStore(const FileStore *files) { m_files = files; }
     // 运行中变量现在的值(界面显示、测试用)
     const Variables &variables() const { return m_vars; }
 
@@ -176,7 +181,8 @@ private:
         Result cleanupResult = Result::Failed;
         QString cleanupMessage;
     };
-    enum class Waiting { None, Line, Delay, Transfer, User, External };  // External：等程序跑完 / HTTP 回来
+    // External：等程序跑完 / HTTP 回来；Checksum：等后台线程算完文件的校验
+    enum class Waiting { None, Line, Delay, Transfer, User, External, Checksum };
 
     void enterScope(Frame &frame, const Flow &flow, const QHash<QString, QString> &args);
     bool isScoped(const QString &name) const;
@@ -261,6 +267,15 @@ private:
     // 程序跑完 / 请求回来 / 超时：结果存进变量，失败按 onFail 处理，然后接着往下
     void externalFinished(bool ok, int code, const QString &output, const QString &error);
     void cancelExternal();  // 不等了(停止、超时)：断开信号再停掉，免得结束信号再进来
+    // 计算校验：文件放到后台线程算(同时只有一个)。停止时置取消标志、换代号，之后回来的结果不认
+    const FileStore *m_files = nullptr;
+    QThreadPool *m_checksumPool = nullptr;  // 用到时才建；析构时等它结束
+    std::shared_ptr<std::atomic_bool> m_checksumCancel;
+    quint64 m_checksumGeneration = 0;
+    void startChecksum(const Step &step);
+    void checksumFinished(const Step &step, bool ok, quint64 value, qint64 bytes, const QString &what,
+                          const QString &error);
+    void cancelChecksum();
     QByteArray m_pendingBytes;
     // 按字节等：这次等待开始以后收到、还没对上的字节，和解析好的写法
     QByteArray m_byteBuffer;

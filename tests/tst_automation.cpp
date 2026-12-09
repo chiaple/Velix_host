@@ -367,6 +367,7 @@ private slots:
     void exprRejectsChannelExtract();
     void sharedValueWhileShadowedByLocal();
     void extensionStep();
+    void checksumStep();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -3800,6 +3801,13 @@ void TestAutomation::flowCodeRoundTripAllSteps()
                  {"type": "extension", "step": "acme.readReg", "args": {"address": "${CRC}", "mode": "RTU"}, "saveAs": "REG", "onFail": "continue"},
                  {"type": "goto", "target": "等 Flash CRC"}
              ]},
+            {"type": "checksum", "file": "${TARGET}", "fileBy": "tag", "model": "CRC-16/MODBUS",
+             "output": {"base": "hex", "order": "little", "prefix": true, "uppercase": false},
+             "expect": "${CRC}", "saveAs": "SUM", "sizeAs": "SIZE", "onFail": "continue"},
+            {"type": "checksum", "path": "${DIR}/fw.bin", "spec": {"width": 12, "poly": "0x80F", "init": "0x0",
+             "xorOut": "0xFFF", "refIn": true, "refOut": false}, "range": {"start": 4, "excludeTail": 2}, "sizeAs": "SIZE"},
+            {"type": "checksum", "hex": "AA 55 ${CMD}", "output": {"base": "dec"}},
+            {"type": "checksum", "text": "${SN}", "model": "CRC-8", "output": {"base": "bin"}, "saveAs": "SUM"},
             {"type": "return", "result": "success", "message": "完成"}
         ]
     })json").object();
@@ -4003,6 +4011,144 @@ void TestAutomation::sharedValueWhileShadowedByLocal()
     runner.feedLine(QStringLiteral("GO"));
     QVERIFY2(logs.contains(QStringLiteral("inner=local")), qPrintable(logs.join('\n')));
     QVERIFY2(logs.contains(QStringLiteral("outer=9")), qPrintable(logs.join('\n')));
+}
+
+// 计算校验：十六进制 / 文本 / 电脑上的文件 / 文件区文件，存变量、核对期望值、停止时取消
+void TestAutomation::checksumStep()
+{
+    QTemporaryDir dir;
+    QFile file(dir.filePath("fw.bin"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("123456789");
+    file.close();
+
+    FileStore files;
+    FileEntry entry;
+    entry.name = QStringLiteral("固件");
+    entry.tags = {QStringLiteral("0x1234")};
+    entry.path = file.fileName();
+    files.add(entry);
+
+    FlowRunner runner;
+    runner.setFileStore(&files);
+    runner.setVariables(Variables{{"DIR", dir.path()}, {"CMD", "31 32 33"}, {"SN", "123456789"},
+                                  {"GOOD", "CBF43926"}, {"BAD", "0x12345678"}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Hex", "steps": [
+            {"type": "checksum", "hex": "${CMD} 34 35 36 37 38 39", "model": "CRC-16/MODBUS", "saveAs": "BIG", "sizeAs": "N"},
+            {"type": "checksum", "hex": "${CMD} 34 35 36 37 38 39", "model": "crc16 modbus",
+             "output": {"order": "little", "prefix": true}, "saveAs": "LITTLE"},
+            {"type": "log", "message": "${BIG} ${LITTLE} ${N}"}]},
+        {"id": "Text", "steps": [
+            {"type": "checksum", "text": "${SN}", "saveAs": "CRC", "expect": "${GOOD}"},
+            {"type": "log", "message": "text ${CRC}"}]},
+        {"id": "Path", "steps": [
+            {"type": "checksum", "path": "${DIR}/fw.bin", "saveAs": "CRC", "sizeAs": "SIZE", "expect": "cbf43926"},
+            {"type": "log", "message": "path ${CRC} ${SIZE}"}]},
+        {"id": "Range", "steps": [
+            {"type": "checksum", "path": "${DIR}/fw.bin", "range": {"start": 1, "excludeTail": 2}, "sizeAs": "SIZE"},
+            {"type": "log", "message": "range ${SIZE}"}]},
+        {"id": "Area", "steps": [
+            {"type": "checksum", "file": "0x1234", "fileBy": "tag", "saveAs": "CRC"},
+            {"type": "log", "message": "area ${CRC}"}]},
+        {"id": "Mismatch", "steps": [{"type": "checksum", "path": "${DIR}/fw.bin", "expect": "${BAD}"}]},
+        {"id": "MismatchContinue", "steps": [
+            {"type": "checksum", "path": "${DIR}/fw.bin", "expect": "${BAD}", "saveAs": "CRC", "onFail": "continue"},
+            {"type": "log", "message": "continued ${CRC}"}]},
+        {"id": "Missing", "steps": [{"type": "checksum", "path": "${DIR}/none.bin"}]},
+        {"id": "NoFile", "steps": [{"type": "checksum", "file": "不存在"}]},
+        {"id": "BadHex", "steps": [{"type": "checksum", "hex": "${SN}Z"}]}])json"));
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Hex", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("4B37 0x374B 9"), qPrintable(log.join('|')));
+    QCOMPARE(runFlow(runner, "Text", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("text CBF43926"));
+    QCOMPARE(runFlow(runner, "Path", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("path CBF43926 9"), qPrintable(log.join('|')));
+    QCOMPARE(runFlow(runner, "Range", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("range 6"));
+    QCOMPARE(runFlow(runner, "Area", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("area CBF43926"));
+    log.clear();
+    QCOMPARE(runFlow(runner, "Mismatch", &log), FlowRunner::Result::Failed);
+    QVERIFY2(log.join('|').contains("12345678"), qPrintable(log.join('|')));
+    QCOMPARE(runFlow(runner, "MismatchContinue", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("continued CBF43926"));
+    QCOMPARE(runFlow(runner, "Missing", &log), FlowRunner::Result::Failed);
+    QCOMPARE(runFlow(runner, "NoFile", &log), FlowRunner::Result::Failed);
+    QCOMPARE(runFlow(runner, "BadHex", &log), FlowRunner::Result::Failed);
+    // 运行前检查：文件区里找不到的文件提前报出来；电脑上的路径、找得到的文件不报
+    const QList<Flow> checked = makeFlows(R"json([{"id": "Pre", "steps": [
+        {"type": "checksum", "file": "不存在"}, {"type": "checksum", "file": "0x1234", "fileBy": "tag"},
+        {"type": "checksum", "path": "/none/x.bin"}]}])json");
+    const QStringList problems = transferProblems(checked, "Pre", files, {});
+    QCOMPARE(problems.size(), 1);
+    QVERIFY2(problems.first().startsWith(QStringLiteral("校验「不存在」")), qPrintable(problems.first()));
+
+    // 大文件算到一半停止：按取消结束，之后回来的结果不认，接着能再跑
+    QFile big(dir.filePath("big.bin"));
+    QVERIFY(big.open(QIODevice::WriteOnly));
+    big.resize(qint64(256) << 20);
+    big.close();
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Big", "steps": [{"type": "checksum", "path": "${DIR}/big.bin", "saveAs": "CRC"}]},
+        {"id": "Small", "steps": [{"type": "checksum", "path": "${DIR}/fw.bin", "saveAs": "CRC"},
+                                  {"type": "log", "message": "small ${CRC}"}]}])json"));
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Big"));
+    QVERIFY(runner.monitorText().contains(QStringLiteral("计算校验")));
+    runner.stop();
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Cancelled);
+    log.clear();
+    QCOMPARE(runFlow(runner, "Small", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("small CBF43926"));
+
+    // 写错的配置
+    Step step;
+    QString error;
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AA"}, {"text", "a"}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AZ"}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AA"}, {"model", "CRC-99"}}, step, "x", &error));
+    QVERIFY(error.contains("CRC-99"));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AA"}, {"model", "CRC-8"},
+                                        {"spec", QJsonObject{{"width", 8}}}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AA"}, {"spec", QJsonObject{{"width", 8}, {"poly", "0x1FF"}}}},
+                            step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AA"}, {"range", QJsonObject{{"start", -1}}}},
+                            step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AA"}, {"output", QJsonObject{{"base", "oct"}}}},
+                            step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AA"}, {"sizeAs", "1X"}}, step, "x", &error));
+    // 带变量的十六进制运行时才检查；不写 model 是 CRC-32
+    QVERIFY2(Step::fromJson(QJsonObject{{"type", "checksum"}, {"hex", "AA ${X}"}}, step, "x", &error), qPrintable(error));
+    QCOMPARE(step.checksum.preset, QStringLiteral("CRC-32"));
+    QCOMPARE(step.toJson().value("model").toString(), QStringLiteral("CRC-32"));
+
+    // 代码视图：issue 里的写法和出错行号
+    Flow flow;
+    int line = 0;
+    QVERIFY2(FlowCode::parse(QStringLiteral("flow F {\n"
+                                            "    CRC = checksum hex \"AA 55 ${CMD}\" model \"CRC-16/MODBUS\" order little\n"
+                                            "    FW_CRC, FW_SIZE = checksum path \"${FW_PATH}\" expect \"${EXPECT_CRC}\" on_fail continue\n"
+                                            "    _, N = checksum file tag \"${TARGET}\" output dec\n"
+                                            "}\n"),
+                             &flow, &error, &line),
+             qPrintable(error));
+    QCOMPARE(int(flow.steps.size()), 3);
+    QCOMPARE(flow.steps[0].saveAs, QStringLiteral("CRC"));
+    QVERIFY(!flow.steps[0].checksum.output.bigEndian);
+    QCOMPARE(flow.steps[1].sizeAs, QStringLiteral("FW_SIZE"));
+    QVERIFY(flow.steps[1].continueOnFail);
+    QCOMPARE(flow.steps[2].fileBy, FileStore::Match::Tag);
+    QVERIFY(flow.steps[2].saveAs.isEmpty());
+    QVERIFY(stepVariableNames(flow).contains(QStringLiteral("FW_SIZE")));
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    log \"a\"\n    checksum hex \"AA\" model \"CRC-99\"\n}\n"), &flow,
+                             &error, &line));
+    QCOMPARE(line, 3);
+    QVERIFY2(error.contains("CRC-99") && !error.contains("(checksum)"), qPrintable(error));
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    checksum url \"a\"\n}\n"), &flow, &error, &line));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

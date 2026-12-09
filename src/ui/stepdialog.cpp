@@ -32,6 +32,7 @@
 #include "ui/loglevel.h"
 #include "ui/lineending.h"
 #include "ui/checkgroupeditor.h"
+#include "ui/checksumsettingseditor.h"
 #include "ui/matcheditor.h"
 #include "ui/soundplayer.h"
 #include "ui/theme.h"
@@ -739,59 +740,77 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         });
         break;
     }
+    case Step::Type::Checksum: {
+        m_checksumSource = new QComboBox(this);
+        m_checksumSource->setObjectName(QStringLiteral("checksumSource"));
+        m_checksumSource->addItem(tr("文件区中的文件"));
+        m_checksumSource->addItem(tr("电脑上的文件"));
+        m_checksumSource->addItem(tr("十六进制字节"));
+        m_checksumSource->addItem(tr("文本 (UTF-8)"));
+        m_checksumSource->setCurrentIndex(int(step.checksumSource));
+        buildFilePicker(step, files, variables);
+        const bool fromPath = step.checksumSource == Step::ChecksumSource::Path;
+        m_checksumPath = new QLineEdit(fromPath ? step.checksumInput : QString(), this);
+        m_checksumPath->setObjectName(QStringLiteral("checksumPath"));
+        m_checksumPath->setPlaceholderText(tr("例如 ${BUILD_DIR}/app.bin"));
+        m_checksumPathRow = withVariableButton(m_checksumPath, allVariables, this);
+        auto *browse = new QToolButton(this);
+        browse->setText(tr("选择…"));
+        connect(browse, &QToolButton::clicked, this, [this] {
+            const QString path = QFileDialog::getOpenFileName(this, tr("选择文件"), m_checksumPath->text());
+            if (!path.isEmpty())
+                m_checksumPath->setText(path);
+        });
+        m_checksumPathRow->addWidget(browse);
+        const bool fromData = step.checksumSource == Step::ChecksumSource::Hex || step.checksumSource == Step::ChecksumSource::Text;
+        m_checksumData = new QLineEdit(fromData ? step.checksumInput : QString(), this);
+        m_checksumData->setObjectName(QStringLiteral("checksumData"));
+        m_checksumData->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_checksumDataRow = withVariableButton(m_checksumData, allVariables, this);
+        m_checksumSettings = new ChecksumSettingsEditor(ChecksumSettingsEditor::Layout::Compact, this);
+        m_checksumSettings->setSettings(step.checksum);
+        m_checksumSettings->setOutputNote(tr("校验值按此格式存入变量，期望值也按此格式读取"));
+        m_expect = new QLineEdit(step.expect, this);
+        m_expect->setObjectName(QStringLiteral("checksumExpect"));
+        m_expect->setPlaceholderText(tr("可选；例如 ${EXPECT_CRC}，不一致时按失败处理"));
+        m_saveAs = new QLineEdit(step.saveAs, this);
+        m_saveAs->setPlaceholderText(tr("可选；例如 FW_CRC"));
+        m_saveAs->setObjectName(QStringLiteral("checksumSaveAs"));
+        m_sizeAs = new QLineEdit(step.sizeAs, this);
+        m_sizeAs->setObjectName(QStringLiteral("checksumSizeAs"));
+        m_sizeAs->setPlaceholderText(tr("可选；参与计算的字节数，例如 FW_SIZE"));
+        m_onFail = new QComboBox(this);
+        m_onFail->addItem(tr("流程失败"));
+        m_onFail->addItem(tr("记录并继续"));
+        m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
+        auto *note = new QLabel(tr("文件在后台计算，不影响收发和界面；停止流程时立即取消。"
+                                   "找不到文件、读取失败或与期望值不一致时按「失败处理」执行"),
+                                this);
+        note->setProperty("role", "commandContent");
+        note->setWordWrap(true);
+        HelpText::attach(note);
+        m_form->addRow(tr("输入来源"), m_checksumSource);
+        m_form->addRow(tr("查找方式"), m_fileBy);
+        m_form->addRow(tr("匹配值"), m_file);
+        m_form->addRow(tr("路径"), m_checksumPathRow);
+        m_form->addRow(tr("数据"), m_checksumDataRow);
+        m_form->addRow(m_checksumSettings);
+        m_form->addRow(tr("期望值"), withVariableButton(m_expect, allVariables, this));
+        m_form->addRow(tr("校验值保存到"), m_saveAs);
+        m_form->addRow(tr("字节数保存到"), m_sizeAs);
+        m_form->addRow(tr("失败处理"), m_onFail);
+        m_form->addRow(note);
+        connect(m_checksumSource, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        connect(m_file, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        for (QLineEdit *edit : {m_checksumPath, m_checksumData, m_expect, m_saveAs, m_sizeAs})
+            connect(edit, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_checksumSettings, &ChecksumSettingsEditor::changed, this, &StepDialog::refresh);
+        break;
+    }
     case Step::Type::Transfer: {
         // 先选按什么找(文件名 / 标签)，再选拿什么去找：文件区里的文件名或标签，或者某个变量的值。
         // 变量本身不是文件，是拿它的值(比如 CRC 7583)去文件区里找；改一下变量就换了要传的固件
-        m_fileBy = new QComboBox(this);
-        m_fileBy->setObjectName(QStringLiteral("transferFileBy"));
-        m_fileBy->addItem(tr("文件名"), int(FileStore::Match::Name));
-        m_fileBy->addItem(tr("标签"), int(FileStore::Match::Tag));
-        // 老流程没写按什么找的：写的正好是某个标签(又不是文件名)就算按标签
-        // (写的是变量就看变量现在的值)
-        FileStore::Match by = step.fileBy;
-        if (by == FileStore::Match::Any) {
-            QStringList missing;
-            const QString key = Automation::expandVariables(step.file, variables, &missing);
-            const bool isTag = files && files->allTags().contains(key);
-            bool isName = false;
-            for (int i = 0; files && i < files->count(); ++i)
-                isName = isName || files->at(i).name == key || files->at(i).id == key;
-            by = isTag && !isName ? FileStore::Match::Tag : FileStore::Match::Name;
-        }
-        m_fileBy->setCurrentIndex(by == FileStore::Match::Tag ? 1 : 0);
-        m_fileBy->setToolTip(tr("固件按 CRC 设置标签时选择「标签」，再选择存放 CRC 的变量：修改变量即可切换要传输的固件"));
-        m_file = new QComboBox(this);
-        m_file->setObjectName(QStringLiteral("transferFile"));
-        // 按什么找换了：重新列出能选的(文件名 / 标签，后面跟着变量)，能留着的选择留着
-        const Automation::Variables stepVariables = variables;
-        auto fill = [this, files, stepVariables](const QString &selected) {
-            const QSignalBlocker block(m_file);
-            m_file->clear();
-            const bool byTag = m_fileBy->currentData().toInt() == int(FileStore::Match::Tag);
-            if (byTag) {
-                for (const QString &tag : files ? files->allTags() : QStringList())
-                    m_file->addItem(tag, tag);
-            } else {
-                for (int i = 0; files && i < files->count(); ++i)
-                    m_file->addItem(files->at(i).name, files->at(i).name);
-            }
-            for (auto it = stepVariables.cbegin(); it != stepVariables.cend(); ++it)
-                m_file->addItem(tr("变量 %1(当前值：%2)").arg(it.key(), it.value()), QStringLiteral("${%1}").arg(it.key()));
-            int index = m_file->findData(selected);
-            // 老流程按编号写的文件：换成它的名字
-            for (int i = 0; index < 0 && files && i < files->count(); ++i)
-                if (files->at(i).id == selected) index = m_file->findData(files->at(i).name);
-            if (index < 0 && !selected.isEmpty()) {  // 文件区里现在没有(别的电脑上的)：原样列出来，不悄悄换掉
-                m_file->addItem(tr("%1(文件区中不存在)").arg(selected), selected);
-                index = m_file->count() - 1;
-            }
-            m_file->setCurrentIndex(qMax(0, index));
-        };
-        fill(step.file);
-        connect(m_fileBy, &QComboBox::currentIndexChanged, this, [this, fill] {
-            fill(m_file->currentData().toString());
-            refresh();
-        });
+        buildFilePicker(step, files, variables);
         // 传输方式、等接收方多久在这一步里设(跟要烧的设备、前面做了什么有关，不归文件管)。
         // 老流程这一步没设的：先填上老版本在那个文件上设的，保存后就记在这一步里
         m_transfer = new TransferOptionsEditor(this);
@@ -838,6 +857,61 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     setMinimumWidth(460);
 
     refresh();
+}
+
+// 文件区文件的选择(传输、计算校验)：先选按什么找(文件名 / 标签)，再选拿什么去找
+void StepDialog::buildFilePicker(const Step &step, const FileStore *files, const Automation::Variables &variables)
+{
+    m_fileBy = new QComboBox(this);
+    m_fileBy->setObjectName(QStringLiteral("transferFileBy"));
+    m_fileBy->addItem(tr("文件名"), int(FileStore::Match::Name));
+    m_fileBy->addItem(tr("标签"), int(FileStore::Match::Tag));
+    // 老流程没写按什么找的：写的正好是某个标签(又不是文件名)就算按标签
+    // (写的是变量就看变量现在的值)
+    FileStore::Match by = step.fileBy;
+    if (by == FileStore::Match::Any) {
+        QStringList missing;
+        const QString key = Automation::expandVariables(step.file, variables, &missing);
+        const bool isTag = files && files->allTags().contains(key);
+        bool isName = false;
+        for (int i = 0; files && i < files->count(); ++i)
+            isName = isName || files->at(i).name == key || files->at(i).id == key;
+        by = isTag && !isName ? FileStore::Match::Tag : FileStore::Match::Name;
+    }
+    m_fileBy->setCurrentIndex(by == FileStore::Match::Tag ? 1 : 0);
+    m_fileBy->setToolTip(tr("固件按 CRC 设置标签时选择「标签」，再选择存放 CRC 的变量：修改变量即可切换要传输的固件"));
+    m_file = new QComboBox(this);
+    m_file->setObjectName(QStringLiteral("transferFile"));
+    // 按什么找换了：重新列出能选的(文件名 / 标签，后面跟着变量)，能留着的选择留着
+    const Automation::Variables stepVariables = variables;
+    auto fill = [this, files, stepVariables](const QString &selected) {
+        const QSignalBlocker block(m_file);
+        m_file->clear();
+        const bool byTag = m_fileBy->currentData().toInt() == int(FileStore::Match::Tag);
+        if (byTag) {
+            for (const QString &tag : files ? files->allTags() : QStringList())
+                m_file->addItem(tag, tag);
+        } else {
+            for (int i = 0; files && i < files->count(); ++i)
+                m_file->addItem(files->at(i).name, files->at(i).name);
+        }
+        for (auto it = stepVariables.cbegin(); it != stepVariables.cend(); ++it)
+            m_file->addItem(tr("变量 %1(当前值：%2)").arg(it.key(), it.value()), QStringLiteral("${%1}").arg(it.key()));
+        int index = m_file->findData(selected);
+        // 老流程按编号写的文件：换成它的名字
+        for (int i = 0; index < 0 && files && i < files->count(); ++i)
+            if (files->at(i).id == selected) index = m_file->findData(files->at(i).name);
+        if (index < 0 && !selected.isEmpty()) {  // 文件区里现在没有(别的电脑上的)：原样列出来，不悄悄换掉
+            m_file->addItem(tr("%1(文件区中不存在)").arg(selected), selected);
+            index = m_file->count() - 1;
+        }
+        m_file->setCurrentIndex(qMax(0, index));
+    };
+    fill(step.file);
+    connect(m_fileBy, &QComboBox::currentIndexChanged, this, [this, fill] {
+        fill(m_file->currentData().toString());
+        refresh();
+    });
 }
 
 QJsonObject StepDialog::buildJson() const
@@ -1073,6 +1147,33 @@ QJsonObject StepDialog::buildJson() const
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
     }
+    case Step::Type::Checksum: {
+        for (const char *key : {"file", "fileBy", "path", "hex", "text", "model", "spec", "range", "output", "expect",
+                                "saveAs", "sizeAs"})
+            json.remove(QLatin1String(key));
+        switch (m_checksumSource->currentIndex()) {
+        case 0:
+            json.insert("file", m_file->currentData().toString());
+            json.insert("fileBy", FileStore::matchKey(FileStore::Match(m_fileBy->currentData().toInt())));
+            break;
+        case 1: json.insert("path", m_checksumPath->text().trimmed()); break;
+        case 2: json.insert("hex", m_checksumData->text()); break;
+        default: json.insert("text", m_checksumData->text()); break;
+        }
+        // 算法、区间、输出：跟校验计算器存的写法一样
+        const QJsonObject settings = m_checksumSettings->settings().toJson();
+        for (const char *key : {"model", "spec", "range", "output"}) {
+            if (settings.contains(QLatin1String(key)))
+                json.insert(QLatin1String(key), settings.value(QLatin1String(key)));
+        }
+        for (const auto &[key, edit] : {std::pair{"expect", m_expect}, std::pair{"saveAs", m_saveAs},
+                                        std::pair{"sizeAs", m_sizeAs}}) {
+            if (!edit->text().trimmed().isEmpty())
+                json.insert(QLatin1String(key), edit->text().trimmed());
+        }
+        json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
+        break;
+    }
     case Step::Type::Transfer:
         json.insert("file", m_file->currentData().toString());
         // 按什么找总是写明(name / tag)
@@ -1154,6 +1255,22 @@ void StepDialog::refresh()
     }
     if (m_step.type == Step::Type::Call && m_flow->count() == 0)
         error = tr("暂无可调用的其他流程，请先新建");
+    if (m_step.type == Step::Type::Checksum) {
+        const int source = m_checksumSource->currentIndex();
+        m_form->setRowVisible(m_fileBy, source == 0);
+        m_form->setRowVisible(m_file, source == 0);
+        m_form->setRowVisible(m_checksumPathRow, source == 1);
+        m_form->setRowVisible(m_checksumDataRow, source >= 2);
+        m_checksumData->setPlaceholderText(source == 2 ? tr("例如 AA 55 ${CMD} ${DATA}") : tr("例如 ${SN}"));
+        if (source == 0 && m_file->count() == 0)
+            error = tr("文件区暂无文件，请先在「文件」标签中添加");
+        else if (source == 1 && m_checksumPath->text().trimmed().isEmpty())
+            error = tr("请填写文件路径");
+        else if (source >= 2 && m_checksumData->text().isEmpty())
+            error = tr("请输入要计算校验的数据");
+        else if (m_checksumSettings->hasError())
+            error = tr("校验参数有误，请检查标红的项");
+    }
     if (m_step.type == Step::Type::Transfer) {
         if (m_file->count() == 0)
             error = tr("文件区暂无文件，请先在「文件」标签中添加");

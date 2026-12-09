@@ -400,6 +400,65 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
             break;
         }
 
+        case Step::Type::Checksum: {
+            QString line = prefix;
+            if (!step.saveAs.isEmpty() && !step.sizeAs.isEmpty())
+                line += QStringLiteral("%1, %2 = ").arg(step.saveAs, step.sizeAs);
+            else if (!step.saveAs.isEmpty())
+                line += QStringLiteral("%1 = ").arg(step.saveAs);
+            else if (!step.sizeAs.isEmpty())
+                line += QStringLiteral("_, %1 = ").arg(step.sizeAs);
+            line += QStringLiteral("checksum ");
+            switch (step.checksumSource) {
+            case Step::ChecksumSource::File:
+                line += QStringLiteral("file ");
+                if (step.fileBy != FileStore::Match::Any)
+                    line += FileStore::matchKey(step.fileBy) + QLatin1Char(' ');
+                line += quote(step.file);
+                break;
+            case Step::ChecksumSource::Path: line += QStringLiteral("path ") + quote(step.checksumInput); break;
+            case Step::ChecksumSource::Hex: line += QStringLiteral("hex ") + quote(step.checksumInput); break;
+            case Step::ChecksumSource::Text: line += QStringLiteral("text ") + quote(step.checksumInput); break;
+            }
+            const Checksum::Settings &cs = step.checksum;
+            if (!cs.preset.isEmpty()) {
+                line += QStringLiteral(" model ") + quote(cs.preset);
+            } else {
+                const auto hex = [](quint64 v) { return QStringLiteral("\"0x%1\"").arg(QString::number(v, 16).toUpper()); };
+                line += QStringLiteral(" spec(width=%1, poly=%2, init=%3, xorOut=%4, refIn=%5, refOut=%6)")
+                            .arg(cs.spec.width)
+                            .arg(hex(cs.spec.poly), hex(cs.spec.init), hex(cs.spec.xorOut),
+                                 cs.spec.refIn ? QStringLiteral("true") : QStringLiteral("false"),
+                                 cs.spec.refOut ? QStringLiteral("true") : QStringLiteral("false"));
+            }
+            if (!cs.range.isWhole()) {
+                QStringList parts;
+                if (cs.range.start != 0)
+                    parts << QStringLiteral("start=%1").arg(cs.range.start);
+                if (cs.range.end >= 0)
+                    parts << QStringLiteral("end=%1").arg(cs.range.end);
+                if (cs.range.excludeTail != 0)
+                    parts << QStringLiteral("excludeTail=%1").arg(cs.range.excludeTail);
+                line += QStringLiteral(" range(%1)").arg(parts.join(QStringLiteral(", ")));
+            }
+            if (cs.output.base == Checksum::OutputFormat::Base::Dec)
+                line += QStringLiteral(" output dec");
+            else if (cs.output.base == Checksum::OutputFormat::Base::Bin)
+                line += QStringLiteral(" output bin");
+            if (!cs.output.bigEndian)
+                line += QStringLiteral(" order little");
+            if (cs.output.prefix)
+                line += QStringLiteral(" prefix");
+            if (!cs.output.uppercase)
+                line += QStringLiteral(" lowercase");
+            if (!step.expect.isEmpty())
+                line += QStringLiteral(" expect ") + quote(step.expect);
+            if (step.continueOnFail)
+                line += QStringLiteral(" on_fail continue");
+            lines.append(line);
+            break;
+        }
+
         case Step::Type::Extension: {
             QString line = prefix;
             if (!step.saveAs.isEmpty())

@@ -1981,6 +1981,8 @@ QString defaultSystemPrompt()
         "    record \"result.csv\" { \"SN\" = \"${SN}\", \"Result\" = \"PASS\" } [no_time] [on_fail continue]\n"
         "    [OUT, CODE =] run \"python3\" [\"check.py\", \"${SN}\"] timeout 5000ms [on_fail continue]\n"
         "    [RESP, STATUS =] http POST \"http://host/api\" [headers { \"X-Key\": \"1\" }] [body \"{...}\"] timeout 3000ms\n"
+        "    [CRC, SIZE =] checksum file [tag | name] \"固件\" | path \"${FW_PATH}\" | hex \"AA 55 ${CMD}\" | text \"${SN}\" [model \"CRC-16/MODBUS\" | spec(width=16, poly=\"0x1021\", init=\"0xFFFF\", xorOut=\"0x0\", refIn=false, refOut=false)] [range(start=0, end=1024, excludeTail=4)] [output hex|dec|bin] [order little] [prefix] [lowercase] [expect \"${EXPECT_CRC}\"] [on_fail continue]\n"
+        "    // checksum: model defaults to CRC-32; CRC holds the value written per output/order (default uppercase hex, big-endian, no 0x), SIZE the byte count; a mismatch with expect fails the step\n"
         "    [RES =] script [on_fail continue] \"\"\"\n<JavaScript: vars.NAME, line, ch(\"channel\"), log(...); return false = fail>\n    \"\"\"\n"
         "    channel_send start|stop|once [profile \"p1\"]\n"
         "    @StepName log \"...\"   then   goto \"StepName\"\n"

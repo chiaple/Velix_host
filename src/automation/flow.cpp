@@ -10,6 +10,7 @@
 #include "data/hexvalue.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace Automation {
@@ -35,6 +36,7 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Script, "script"},
     {Step::Type::Break, "break"},
     {Step::Type::Continue, "continue"},
+    {Step::Type::Checksum, "checksum"},
     {Step::Type::Extension, "extension"},
 };
 
@@ -71,6 +73,12 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
             names.append(name);
         if (!step.codeAs.isEmpty() && !names.contains(step.codeAs))
             names.append(step.codeAs);  // 运行程序的退出码、HTTP 的状态码
+        if (step.type == Step::Type::Checksum) {
+            for (const QString &n : {step.saveAs, step.sizeAs}) {
+                if (!n.isEmpty() && !names.contains(n))
+                    names.append(n);
+            }
+        }
         if (step.type == Step::Type::Extension && !step.saveAs.isEmpty() && !names.contains(step.saveAs))
             names.append(step.saveAs);
         if (step.type == Step::Type::Script) {
@@ -469,6 +477,78 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.continueOnFail = onFail == QLatin1String("continue");
         break;
     }
+    case Type::Checksum: {
+        // 输入来源：file(文件区) / path / hex / text，只能写一个
+        static const char *const sourceKeys[] = {"file", "path", "hex", "text"};
+        int sources = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (json.contains(QLatin1String(sourceKeys[i]))) {
+                ++sources;
+                step.checksumSource = Step::ChecksumSource(i);
+            }
+        }
+        if (sources != 1)
+            return fail(QObject::tr("须写且只写一个输入来源：file(文件区中的文件)、path(电脑上的路径)、hex(十六进制字节)或 text(文本)"));
+        const QString input = json.value(QLatin1String(sourceKeys[int(step.checksumSource)])).toString();
+        if (step.checksumSource == Step::ChecksumSource::File) {
+            step.file = input.trimmed();
+            if (step.file.isEmpty())
+                return fail(QObject::tr("文件 file 不能为空"));
+            if (!FileStore::matchFromKey(json.value("fileBy").toString(), &step.fileBy))
+                return fail(QObject::tr("fileBy 只能是 name(按名字找)或 tag(按标签找)，不写就两种都找"));
+        } else {
+            step.checksumInput = step.checksumSource == Step::ChecksumSource::Path ? input.trimmed() : input;
+            if (step.checksumSource == Step::ChecksumSource::Path && step.checksumInput.isEmpty())
+                return fail(QObject::tr("路径 path 不能为空"));
+            if (step.checksumSource == Step::ChecksumSource::Hex && !hasVariable(input)) {
+                QByteArray bytes;
+                if (!Checksum::parseHexBytes(input, &bytes, &detail))
+                    return fail(QObject::tr("十六进制字节 hex：%1").arg(detail));
+            }
+        }
+        // 算法：model(预设名，不写是 CRC-32)或 spec(自定义参数)
+        if (json.contains("spec")) {
+            if (json.contains("model"))
+                return fail(QObject::tr("model 和 spec 只能写一个"));
+            step.checksum.preset.clear();
+            if (!Checksum::specFromJson(json.value("spec").toObject(), &step.checksum.spec, &detail))
+                return fail(detail);
+        } else {
+            const QString model = json.value("model").toString(QStringLiteral("CRC-32")).trimmed();
+            if (!Checksum::findPreset(model, &step.checksum.spec))
+                return fail(QObject::tr("不认识的校验模型 model「%1」").arg(model));
+            step.checksum.preset = Checksum::presetName(step.checksum.spec);
+            if (step.checksum.preset.isEmpty())
+                step.checksum.preset = model;
+        }
+        const QJsonObject range = json.value("range").toObject();
+        for (const char *key : {"start", "end", "excludeTail"}) {
+            const QJsonValue v = range.value(QLatin1String(key));
+            if (!v.isUndefined() && (!v.isDouble() || v.toDouble() < 0 || v.toDouble() != std::floor(v.toDouble())))
+                return fail(QObject::tr("range.%1 应为不小于 0 的整数").arg(QLatin1String(key)));
+        }
+        step.checksum.range = Checksum::ByteRange::fromJson(range);
+        const QJsonObject output = json.value("output").toObject();
+        const QString base = output.value("base").toString(QStringLiteral("hex"));
+        if (base != QLatin1String("hex") && base != QLatin1String("dec") && base != QLatin1String("bin"))
+            return fail(QObject::tr("output.base 只能是 hex、dec 或 bin"));
+        const QString order = output.value("order").toString(QStringLiteral("big"));
+        if (order != QLatin1String("big") && order != QLatin1String("little"))
+            return fail(QObject::tr("output.order 只能是 big(高字节在前)或 little(低字节在前)"));
+        step.checksum.output = Checksum::OutputFormat::fromJson(output);
+        step.expect = json.value("expect").toString().trimmed();
+        step.saveAs = json.value("saveAs").toString().trimmed();
+        step.sizeAs = json.value("sizeAs").toString().trimmed();
+        for (const QString &name : {step.saveAs, step.sizeAs}) {
+            if (!name.isEmpty() && !isValidVariableName(name))
+                return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(name));
+        }
+        const QString onFail = json.value("onFail").toString(QStringLiteral("fail"));
+        if (onFail != QLatin1String("fail") && onFail != QLatin1String("continue"))
+            return fail(QObject::tr("onFail 只能是 fail 或 continue"));
+        step.continueOnFail = onFail == QLatin1String("continue");
+        break;
+    }
     }
 
     out = std::move(step);
@@ -656,6 +736,30 @@ QJsonObject Step::toJson() const
             json.insert("args", object);
         if (!saveAs.isEmpty())
             json.insert("saveAs", saveAs);
+        if (continueOnFail)
+            json.insert("onFail", "continue");
+        break;
+    }
+    case Type::Checksum: {
+        static const char *const sourceKeys[] = {"file", "path", "hex", "text"};
+        const bool fromFile = checksumSource == ChecksumSource::File;
+        json.insert(QLatin1String(sourceKeys[int(checksumSource)]), fromFile ? file : checksumInput);
+        if (fromFile && fileBy != FileStore::Match::Any)
+            json.insert("fileBy", FileStore::matchKey(fileBy));
+        if (!checksum.preset.isEmpty())
+            json.insert("model", checksum.preset);
+        else
+            json.insert("spec", Checksum::specToJson(checksum.spec));
+        if (!checksum.range.isWhole())
+            json.insert("range", checksum.range.toJson());
+        if (checksum.output != Checksum::OutputFormat{})
+            json.insert("output", checksum.output.toJson());
+        if (!expect.isEmpty())
+            json.insert("expect", expect);
+        if (!saveAs.isEmpty())
+            json.insert("saveAs", saveAs);
+        if (!sizeAs.isEmpty())
+            json.insert("sizeAs", sizeAs);
         if (continueOnFail)
             json.insert("onFail", "continue");
         break;
