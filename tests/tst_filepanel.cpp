@@ -47,6 +47,7 @@ private slots:
     void movesFileViaDrop();
     void displaysTagsInListAndGrid();
     void removesFolderWithNestedFilesAndCaches();
+    void linksLocalDirectory();
 };
 
 namespace {
@@ -729,6 +730,85 @@ void TestFilePanel::removesFolderWithNestedFilesAndCaches()
     QCOMPARE(store.at(0).id, QStringLiteral("keep"));
     QVERIFY(QFileInfo::exists(localPath));    // 电脑原文件不动
     QVERIFY(!QFileInfo::exists(cachePath));   // 无引用的在线缓存副本已清理
+}
+
+// 关联本机目录(#14)：扫描子目录、跳过临时文件；增量同步保留标签和显示名；改名带着关联；断开只移除文件区条目
+void TestFilePanel::linksLocalDirectory()
+{
+    QTemporaryDir dir;
+    auto write = [&](const QString &rel) {
+        QVERIFY(QDir().mkpath(QFileInfo(dir.filePath(rel)).absolutePath()));
+        QFile f(dir.filePath(rel));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    };
+    write(QStringLiteral("a.bin"));
+    write(QStringLiteral("sub/b.hex"));
+    write(QStringLiteral("sub/deep/c.bin"));
+    write(QStringLiteral(".DS_Store"));
+    write(QStringLiteral("Thumbs.db"));
+    write(QStringLiteral("d.part"));
+    write(QStringLiteral("e.tmp"));
+
+    FileStore store;
+    const QString root = store.addFolder(QStringLiteral("固件"));
+    store.setFolderLocalPath(root, dir.path());
+    QVERIFY(store.isLinkedFolder(root));
+    QVERIFY(!store.syncLinkedFolder(QStringLiteral("没有")).error.isEmpty());
+
+    FileStore::LocalSyncResult r = store.syncLinkedFolder(root);
+    QVERIFY(r.error.isEmpty());
+    QCOMPARE(r.added, 3);
+    QVERIFY(store.folders().contains(QStringLiteral("固件/sub")));
+    QVERIFY(store.folders().contains(QStringLiteral("固件/sub/deep")));
+    QCOMPARE(store.linkedRoot(QStringLiteral("固件/sub/deep")), root);
+    const int b = store.find(QStringLiteral("b.hex"));
+    QVERIFY(b >= 0);
+    QCOMPARE(store.at(b).folder, QStringLiteral("固件/sub"));
+
+    // 打标签、改显示名后再同步：保留
+    FileEntry entry = store.at(b);
+    entry.name = QStringLiteral("主控固件");
+    entry.tags = {QStringLiteral("CRC:1234")};
+    store.update(b, entry);
+    r = store.syncLinkedFolder(QStringLiteral("固件/sub"));
+    QCOMPARE(r.added, 0);
+    QCOMPARE(r.removed, 0);
+    QCOMPARE(store.at(store.indexOf(entry.id)).tags, QStringList{QStringLiteral("CRC:1234")});
+    QCOMPARE(store.at(store.indexOf(entry.id)).name, QStringLiteral("主控固件"));
+
+    // 删文件、删子目录、加文件
+    QVERIFY(QFile::remove(dir.filePath(QStringLiteral("a.bin"))));
+    QVERIFY(QDir(dir.filePath(QStringLiteral("sub/deep"))).removeRecursively());
+    write(QStringLiteral("sub/new.bin"));
+    r = store.syncLinkedFolder(root);
+    QCOMPARE(r.added, 1);
+    QCOMPARE(r.removed, 2);
+    QVERIFY(!store.folders().contains(QStringLiteral("固件/sub/deep")));
+    QCOMPARE(store.count(), 2);
+
+    // 存取、改名带着关联
+    FileStore copy;
+    copy.loadJson(store.toJson());
+    QCOMPARE(copy.folderLocalPath(root), QDir::cleanPath(dir.path()));
+    QVERIFY(copy.renameFolder(root, QStringLiteral("主控")));
+    QCOMPARE(copy.folderLocalPath(QStringLiteral("主控")), QDir::cleanPath(dir.path()));
+    QVERIFY(copy.isLinkedFolder(QStringLiteral("主控/sub")));
+
+    // 目录不在了：报错，不动条目
+    QTemporaryDir gone;
+    const QString gonePath = gone.path();
+    gone.remove();
+    copy.setFolderLocalPath(QStringLiteral("主控"), gonePath);
+    r = copy.syncLinkedFolder(QStringLiteral("主控"));
+    QVERIFY(!r.error.isEmpty());
+    QCOMPARE(copy.count(), 2);
+
+    // 断开：条目和文件夹都移除，磁盘文件不动
+    store.unlinkFolder(root);
+    QCOMPARE(store.count(), 0);
+    QVERIFY(!store.folders().contains(root));
+    QVERIFY(QFile::exists(dir.filePath(QStringLiteral("sub/b.hex"))));
 }
 
 int main(int argc, char **argv)

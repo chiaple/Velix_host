@@ -105,6 +105,27 @@ public:
     // 在线文件夹(自己或上面某一层关联着在线位置)。在线文件只放在在线文件夹里，本机区只放本机文件
     bool isOnlineFolder(const QString &folder) const;
     void setFolderRemote(const QString &folder, const QString &remote);
+    // 关联本机目录(#14)：文件区的文件夹镜像电脑上的一个真实目录(只记本机路径，不随方案导出)。
+    // 子目录扫描时建成子文件夹并各自记下目录；改名、挪动跟着走。没关联返回空
+    QString folderLocalPath(const QString &folder) const { return m_folderLocal.value(folder); }
+    // 自己或上面某一层关联着本机目录
+    bool isLinkedFolder(const QString &folder) const;
+    // 关联本机目录的最上层文件夹(就是用户「关联」的那个)；不是关联目录返回空
+    QString linkedRoot(const QString &folder) const;
+    void setFolderLocalPath(const QString &folder, const QString &dir);
+    // 按真实目录同步关联文件夹(连同子目录)：新文件加进来，磁盘上没了的移除，新子目录建子文件夹，
+    // 已有条目的标签、收藏、显示名保留。跳过隐藏和临时文件(.DS_Store、Thumbs.db、*.part、*.tmp)
+    struct LocalSyncResult
+    {
+        int added = 0;
+        int removed = 0;
+        QString error;  // 目录不在了等
+    };
+    LocalSyncResult syncLinkedFolder(const QString &folder);
+    // 断开关联：文件夹(连同子文件夹)和里面的条目从文件区移除，电脑上的文件不动
+    void unlinkFolder(const QString &folder);
+    static bool isIgnoredLocalFile(const QString &fileName);
+
     // 收藏 / 取消收藏(找不到这个编号不动)。只发 favoriteChanged，不发 changed：
     // 文件多时(在线文件夹几千个)整个文件区列表重建会卡一下，收藏只要改那一个星标
     void setFavorite(const QString &fileId, bool favorite);
@@ -177,6 +198,7 @@ private:
     // 文件放进一个新名字的文件夹时也记进来(连同上面几层)，不然把最后一个文件拖走，文件夹就跟着没了
     QStringList m_folders;
     QHash<QString, QString> m_folderRemote;  // 文件夹 → 关联的在线文件夹
+    QHash<QString, QString> m_folderLocal;   // 文件夹 → 关联的本机目录(#14)
     void rememberFolder(const QString &folder);
     void rebaseFolderRemote(const QString &from, const QString &to);
 };

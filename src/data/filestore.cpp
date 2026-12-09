@@ -1,15 +1,15 @@
 #include "data/filestore.h"
 
-#include <QSet>
-
 #include <QDateTime>
 #include <QDirIterator>
 #include <QHash>
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSet>
 #include <QUuid>
 
 #include <algorithm>
@@ -326,6 +326,7 @@ void FileStore::removeFolder(const QString &path)
             file.folder = file.folder == path ? parent : rebase(file.folder, path, parent);
     }
     m_folderRemote.remove(path);  // 关联的是这个文件夹本身；里面的子文件夹挪上去，关联跟着走
+    m_folderLocal.remove(path);
     rebaseFolderRemote(path, parent);
     emit changed();
 }
@@ -440,13 +441,176 @@ void FileStore::setFolderRemote(const QString &folder, const QString &remote)
 
 void FileStore::rebaseFolderRemote(const QString &from, const QString &to)
 {
-    QHash<QString, QString> next;
-    for (auto it = m_folderRemote.cbegin(); it != m_folderRemote.cend(); ++it) {
-        const QString key = inside(it.key(), from) ? rebase(it.key(), from, to) : it.key();
-        if (!key.isEmpty())
-            next.insert(key, it.value());
+    // 在线文件夹、关联本机目录的映射都跟着文件夹路径走
+    for (QHash<QString, QString> *map : {&m_folderRemote, &m_folderLocal}) {
+        QHash<QString, QString> next;
+        for (auto it = map->cbegin(); it != map->cend(); ++it) {
+            const QString key = inside(it.key(), from) ? rebase(it.key(), from, to) : it.key();
+            if (!key.isEmpty())
+                next.insert(key, it.value());
+        }
+        *map = next;
     }
-    m_folderRemote = next;
+}
+
+bool FileStore::isLinkedFolder(const QString &folder) const
+{
+    return !linkedRoot(folder).isEmpty();
+}
+
+QString FileStore::linkedRoot(const QString &folder) const
+{
+    QString root;
+    for (QString f = folder; !f.isEmpty(); f = folderParent(f))
+        if (m_folderLocal.contains(f))
+            root = f;
+    return root;
+}
+
+void FileStore::setFolderLocalPath(const QString &folder, const QString &dir)
+{
+    if (folder.isEmpty() || m_folderLocal.value(folder) == dir)
+        return;
+    if (dir.isEmpty())
+        m_folderLocal.remove(folder);
+    else
+        m_folderLocal.insert(folder, QDir::cleanPath(dir));
+    emit changed();
+}
+
+bool FileStore::isIgnoredLocalFile(const QString &fileName)
+{
+    static const QStringList names{QStringLiteral("Thumbs.db"), QStringLiteral("desktop.ini")};
+    static const QStringList suffixes{QStringLiteral(".part"), QStringLiteral(".tmp"), QStringLiteral(".crdownload"),
+                                      QStringLiteral(".swp")};
+    if (fileName.startsWith(QLatin1Char('.')) || fileName.startsWith(QLatin1String("~$")))
+        return true;
+    if (names.contains(fileName, Qt::CaseInsensitive))
+        return true;
+    for (const QString &suffix : suffixes)
+        if (fileName.endsWith(suffix, Qt::CaseInsensitive))
+            return true;
+    return false;
+}
+
+FileStore::LocalSyncResult FileStore::syncLinkedFolder(const QString &folder)
+{
+    LocalSyncResult result;
+    const QString root = linkedRoot(folder);
+    if (root.isEmpty()) {
+        result.error = tr("「%1」不是关联本机目录的文件夹").arg(folder);
+        return result;
+    }
+    const QString rootDir = m_folderLocal.value(root);
+    if (!QFileInfo(rootDir).isDir()) {
+        result.error = tr("电脑上找不到目录「%1」").arg(QDir::toNativeSeparators(rootDir));
+        return result;
+    }
+    // 从关联的最上层整个扫一遍(本机目录很快)：目录 → 文件区文件夹
+    QHash<QString, QString> dirToFolder{{QDir::cleanPath(rootDir), root}};
+    QHash<QString, QString> wantedFiles;  // 本机路径 → 文件区文件夹
+    QStringList order{QDir::cleanPath(rootDir)};
+    bool changedAny = false;
+    for (int i = 0; i < order.size() && wantedFiles.size() < 50000; ++i) {
+        const QString dir = order.at(i);
+        const QString area = dirToFolder.value(dir);
+        QDir d(dir);
+        const QFileInfoList entries = d.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden,
+                                                      QDir::Name | QDir::IgnoreCase);
+        for (const QFileInfo &info : entries) {
+            if (isIgnoredLocalFile(info.fileName()))
+                continue;
+            if (info.isDir() && !info.isSymLink()) {
+                QString sub = area + QLatin1Char('/') + info.fileName();
+                if (!m_folders.contains(sub)) {
+                    rememberFolder(sub);
+                    changedAny = true;
+                }
+                if (m_folderLocal.value(sub) != QDir::cleanPath(info.filePath())) {
+                    m_folderLocal.insert(sub, QDir::cleanPath(info.filePath()));
+                    changedAny = true;
+                }
+                dirToFolder.insert(QDir::cleanPath(info.filePath()), sub);
+                order.append(QDir::cleanPath(info.filePath()));
+            } else if (info.isFile()) {
+                wantedFiles.insert(QDir::cleanPath(info.filePath()), area);
+            }
+        }
+    }
+    // 已有条目：还在的留着(文件夹跟着磁盘走)，没了的移除
+    const QString rootPrefix = root + QLatin1Char('/');
+    QSet<QString> have;
+    for (int i = int(m_files.size()) - 1; i >= 0; --i) {
+        FileEntry &file = m_files[i];
+        if (file.folder != root && !file.folder.startsWith(rootPrefix))
+            continue;
+        if (!file.remote.isEmpty())
+            continue;
+        const QString path = QDir::cleanPath(file.path);
+        const auto it = wantedFiles.constFind(path);
+        if (it == wantedFiles.cend()) {
+            m_files.removeAt(i);
+            ++result.removed;
+            changedAny = true;
+            continue;
+        }
+        have.insert(path);
+        if (file.folder != it.value()) {
+            file.folder = it.value();
+            changedAny = true;
+        }
+    }
+    QStringList newPaths;
+    for (auto it = wantedFiles.cbegin(); it != wantedFiles.cend(); ++it)
+        if (!have.contains(it.key()))
+            newPaths.append(it.key());
+    std::sort(newPaths.begin(), newPaths.end(),
+              [](const QString &a, const QString &b) { return naturalCompare(a, b) < 0; });
+    for (const QString &path : std::as_const(newPaths)) {
+        FileEntry file;
+        file.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        file.name = QFileInfo(path).fileName();
+        file.path = path;
+        file.folder = wantedFiles.value(path);
+        m_files.append(file);
+        ++result.added;
+        changedAny = true;
+    }
+    // 磁盘上没了的子目录：文件夹去掉(里面的条目上面已经移除)
+    QStringList gone;
+    QSet<QString> present;
+    for (const QString &f : std::as_const(dirToFolder))
+        present.insert(f);
+    for (const QString &f : std::as_const(m_folders)) {
+        if (f.startsWith(rootPrefix) && !present.contains(f))
+            gone.append(f);
+    }
+    for (const QString &f : std::as_const(gone)) {
+        m_folders.removeAll(f);
+        m_folderLocal.remove(f);
+        changedAny = true;
+    }
+    if (changedAny)
+        emit changed();
+    return result;
+}
+
+void FileStore::unlinkFolder(const QString &folder)
+{
+    if (folder.isEmpty() || !m_folders.contains(folder))
+        return;
+    const QString prefix = folder + QLatin1Char('/');
+    for (int i = int(m_files.size()) - 1; i >= 0; --i) {
+        if (m_files.at(i).folder == folder || m_files.at(i).folder.startsWith(prefix))
+            m_files.removeAt(i);
+    }
+    for (int i = int(m_folders.size()) - 1; i >= 0; --i) {
+        if (m_folders.at(i) == folder || m_folders.at(i).startsWith(prefix)) {
+            m_folderLocal.remove(m_folders.at(i));
+            m_folders.removeAt(i);
+        }
+    }
+    emit changed();
 }
 
 int FileStore::naturalCompare(const QString &a, const QString &b)
@@ -599,6 +763,7 @@ void FileStore::clear()
     m_files.clear();
     m_folders.clear();
     m_folderRemote.clear();
+    m_folderLocal.clear();
     emit changed();
 }
 
@@ -616,6 +781,8 @@ QJsonArray FileStore::toJson() const
         QJsonObject json{{"type", "folder"}, {"name", folder}};
         if (m_folderRemote.contains(folder))
             json.insert("remote", m_folderRemote.value(folder));  // 在线文件夹
+        if (m_folderLocal.contains(folder))
+            json.insert("local", m_folderLocal.value(folder));  // 关联本机目录
         array.append(json);
     }
     for (const FileEntry &file : m_files) {
@@ -644,6 +811,7 @@ void FileStore::loadJson(const QJsonArray &array)
     m_files.clear();
     m_folders.clear();
     m_folderRemote.clear();
+    m_folderLocal.clear();
     for (const QJsonValue &value : array) {
         const QJsonObject json = value.toObject();
         if (json.value("type").toString() == QLatin1String("folder")) {
@@ -651,6 +819,8 @@ void FileStore::loadJson(const QJsonArray &array)
             rememberFolder(name);
             if (!name.isEmpty() && !json.value("remote").toString().isEmpty())
                 m_folderRemote.insert(name, json.value("remote").toString());
+            if (!name.isEmpty() && !json.value("local").toString().isEmpty())
+                m_folderLocal.insert(name, json.value("local").toString());
             continue;
         }
         FileEntry file;
