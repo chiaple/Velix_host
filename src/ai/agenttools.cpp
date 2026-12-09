@@ -1113,6 +1113,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         }
         if (!replaced)
             flows.append(parsed.toJson());
+        Automation::AutomationStore::mergeDeclarations(cfg, parsed.variables);
         cfg.insert(QStringLiteral("flows"), flows);
         QStringList errors;
         if (!host.automation->load(cfg, host.commands, &errors))
@@ -1964,6 +1965,7 @@ QString defaultSystemPrompt()
         "- Always call validate_flow_code BEFORE calling upsert_flow so FlowCode is guaranteed valid.\n\n"
         "## Velix FlowCode Syntax (1:1 synced with Visual View)\n"
         "flow <Id> \"<Display Name>\" (<PARAM1>, <PARAM2> = \"default\") {\n"
+        "    var <VAR> = \"value\" [ask] [label \"prompt\"] [choices(\"A\", \"B\")]  // scheme (global) variable shown in the sidebar; saving the flow creates or updates it; ask = prompt before each run\n"
         "    local <VAR> = \"init\"\n"
         "    send \"text\" [ending \"\"] | send hex \"AA 55\" | send cmd \"cmdId\"\n"
         "    [@\"Label\"] [VAR =] wait [after(\"kw\", pos, len) | regex(\"pat\") | contains \"s\" | expr(<js>) | bytes \"79 | 1F\"] [exists | == \"v\" | != \"v\"] timeout 2000ms [retries 2 resend] [on_timeout continue | goto \"Label\"]\n"

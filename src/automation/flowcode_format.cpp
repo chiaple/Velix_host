@@ -543,15 +543,29 @@ QString format(const Flow &flow)
     head += QStringLiteral(" {");
 
     QStringList lines{head};
+    for (const VariableDecl &decl : flow.variables) {
+        QString line = QStringLiteral("    var %1 = %2").arg(decl.name, quote(decl.value));
+        if (decl.ask)
+            line += QStringLiteral(" ask");
+        if (!decl.label.isEmpty())
+            line += QStringLiteral(" label %1").arg(quote(decl.label));
+        if (!decl.choices.isEmpty()) {
+            QStringList quoted;
+            for (const QString &choice : decl.choices)
+                quoted.append(quote(choice));
+            line += QStringLiteral(" choices(%1)").arg(quoted.join(QStringLiteral(", ")));
+        }
+        lines.append(line);
+    }
     for (const auto &[lName, init] : flow.locals) {
         lines.append(init.isEmpty() ? QStringLiteral("    local %1").arg(lName)
                                     : QStringLiteral("    local %1 = %2").arg(lName, quote(init)));
     }
-    if (!flow.locals.isEmpty() && !flow.steps.empty())
+    if ((!flow.locals.isEmpty() || !flow.variables.isEmpty()) && !flow.steps.empty())
         lines.append(QString());
     formatSteps(flow.steps, 1, lines);
     if (!flow.cleanup.empty()) {
-        if (!flow.steps.empty() || !flow.locals.isEmpty())
+        if (!flow.steps.empty() || !flow.locals.isEmpty() || !flow.variables.isEmpty())
             lines.append(QString());
         lines.append(QStringLiteral("    cleanup {"));
         formatSteps(flow.cleanup, 2, lines);

@@ -42,6 +42,7 @@ const QSet<QString> &keywords()
         QStringLiteral("dir"),       QStringLiteral("filter"),      QStringLiteral("recursive"),
         QStringLiteral("add"),       QStringLiteral("remove"),      QStringLiteral("remove_prefix"),
         QStringLiteral("on_conflict"), QStringLiteral("skip"),      QStringLiteral("move"),
+        QStringLiteral("ask"),       QStringLiteral("label"),       QStringLiteral("choices"),
     };
     return words;
 }

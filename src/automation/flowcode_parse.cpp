@@ -78,7 +78,52 @@ public:
         if (!expectSymbol(QStringLiteral("{")))
             return false;
 
-        while (peek().kind == Token::Kind::Ident && peek().text == QLatin1String("local")) {
+        while (peek().kind == Token::Kind::Ident
+               && (peek().text == QLatin1String("local") || peek().text == QLatin1String("var"))) {
+            if (peek().text == QLatin1String("var")) {
+                // var NAME = "值" [ask] [label "说明"] [choices("A", "B")]：方案变量
+                const int line = next().line;
+                VariableDecl decl;
+                if (!readIdent(&decl.name, QObject::tr("变量名")))
+                    return false;
+                if (consumeSymbol(QStringLiteral("="))) {
+                    if (!readScalar(&decl.value))
+                        return false;
+                }
+                while (true) {
+                    if (consumeIdent(QStringLiteral("ask"))) {
+                        decl.ask = true;
+                    } else if (consumeIdent(QStringLiteral("label"))) {
+                        if (!readScalar(&decl.label))
+                            return false;
+                    } else if (consumeIdent(QStringLiteral("choices"))) {
+                        if (!expectSymbol(QStringLiteral("(")))
+                            return false;
+                        while (!consumeSymbol(QStringLiteral(")"))) {
+                            QString choice;
+                            if (!readScalar(&choice))
+                                return false;
+                            if (!choice.isEmpty() && !decl.choices.contains(choice))
+                                decl.choices.append(choice);
+                            if (!consumeSymbol(QStringLiteral(","))) {
+                                if (!expectSymbol(QStringLiteral(")")))
+                                    return false;
+                                break;
+                            }
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                for (const VariableDecl &other : std::as_const(flow.variables)) {
+                    if (other.name == decl.name)
+                        return fail(line, QObject::tr("变量 %1 重复声明").arg(decl.name));
+                }
+                if (!decl.choices.isEmpty() && !decl.value.isEmpty() && !decl.choices.contains(decl.value))
+                    return fail(line, QObject::tr("变量 %1 的值「%2」不在可选值中").arg(decl.name, decl.value));
+                flow.variables.append(decl);
+                continue;
+            }
             next();
             QString lName;
             if (!readIdent(&lName, QObject::tr("局部变量名")))
@@ -122,6 +167,11 @@ public:
         Flow validated;
         if (!Flow::fromJson(flow.toJson(), validated, &validationError))
             return fail(1, validationError);
+        for (const VariableDecl &decl : std::as_const(flow.variables)) {
+            if (flow.paramNames().contains(decl.name) || flow.localNames().contains(decl.name))
+                return fail(1, QObject::tr("变量 %1 已是参数或局部变量，不能再用 var 声明").arg(decl.name));
+        }
+        validated.variables = flow.variables;
         *out = std::move(validated);
         return true;
     }

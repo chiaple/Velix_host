@@ -370,6 +370,7 @@ private slots:
     void checksumStep();
     void forEachFolder();
     void fileTagStep();
+    void varDeclarations();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -4334,6 +4335,62 @@ void TestAutomation::fileTagStep()
     QVERIFY(flow.steps[0].tagConflict == Step::TagConflict::Move && flow.steps[0].continueOnFail);
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file tag \"a\"\n}\n"), &flow, &error, &line));
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file delete \"a\"\n}\n"), &flow, &error, &line));
+}
+
+// 代码视图里的 var：声明方案变量，保存时写进 "variables"，打开时按方案变量填回来
+void TestAutomation::varDeclarations()
+{
+    Flow flow;
+    QString error;
+    int line = 0;
+    QVERIFY2(FlowCode::parse(QStringLiteral(R"(flow FolderCrcTag "文件夹校验" {
+    var CRC_FOLDER = "固件/主控" ask label "目标文件夹" choices("固件/主控", "固件/驱动")
+    var CRC_MODEL = "CRC-32" ask
+    local N = "0"
+    foreach F in folder "${CRC_FOLDER}" {
+        CRC = checksum file "${F}" model "${CRC_MODEL}"
+    }
+}
+)"), &flow, &error, &line), qPrintable(error));
+    QCOMPARE(flow.variables.size(), 2);
+    QCOMPARE(flow.variables[0].name, QStringLiteral("CRC_FOLDER"));
+    QCOMPARE(flow.variables[0].label, QStringLiteral("目标文件夹"));
+    QCOMPARE(flow.variables[0].choices, (QStringList{"固件/主控", "固件/驱动"}));
+    QVERIFY(flow.variables[1].ask && flow.variables[1].choices.isEmpty());
+    QVERIFY(!flow.toJson().contains("variables"));  // 不存进流程本身
+
+    // 排版再读回来一样
+    const QString code = FlowCode::format(flow);
+    QVERIFY2(code.contains(QStringLiteral("var CRC_FOLDER = \"固件/主控\" ask label \"目标文件夹\" choices(\"固件/主控\", \"固件/驱动\")")),
+             qPrintable(code));
+    Flow again;
+    QVERIFY2(FlowCode::parse(code, &again, &error, &line), qPrintable(error));
+    QCOMPARE(again.variables.size(), 2);
+    QCOMPARE(again.variables[1].value, QStringLiteral("CRC-32"));
+
+    // 写进配置：没定义过的新建，已有的改值、保留其他设置(static)
+    AutomationStore store;
+    QJsonObject config{{"variables", QJsonObject{{"CRC_MODEL", QJsonObject{{"value", "CRC-8"}, {"static", true}}}}},
+                       {"flows", QJsonArray{flow.toJson()}}};
+    QStringList errors;
+    QVERIFY(!store.load(config, nullptr, &errors));  // 还没定义 CRC_FOLDER
+    AutomationStore::mergeDeclarations(config, flow.variables);
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.variables().value("CRC_FOLDER"), QStringLiteral("固件/主控"));
+    QCOMPARE(store.variables().value("CRC_MODEL"), QStringLiteral("CRC-32"));
+    QVERIFY(store.variableInput("CRC_FOLDER").ask);
+    QCOMPARE(store.variableInput("CRC_FOLDER").choices.size(), 2);
+    QVERIFY(store.toJson().value("variables").toObject().value("CRC_MODEL").toObject().value("static").toBool());
+    // 打开代码视图时填回来：只列流程用到的方案变量
+    const QList<VariableDecl> decls = store.declarationsFor(*store.findFlow("FolderCrcTag"));
+    QCOMPARE(decls.size(), 2);
+    QCOMPARE(decls[0].label, QStringLiteral("目标文件夹"));
+
+    // 写错的
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    var A = \"1\"\n    var A = \"2\"\n}\n"), &flow, &error, &line));
+    QCOMPARE(line, 3);
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    var A = \"C\" choices(\"A\", \"B\")\n}\n"), &flow, &error, &line));
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F (A) {\n    var A = \"1\"\n}\n"), &flow, &error, &line));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

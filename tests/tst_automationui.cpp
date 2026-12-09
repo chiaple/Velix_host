@@ -616,6 +616,22 @@ void TestAutomationUi::flowCodeSaveAndFormat()
     freshSave->click();
     QCOMPARE(applyCount, 2);
     QCOMPARE(saved.id, QStringLiteral("FolderCrcTag"));
+
+    // var 声明：切到图形视图再切回来还在，保存时交给 apply
+    Flow declared;
+    declared.id = QStringLiteral("flow2");
+    declared.variables = {{QStringLiteral("CRC_MODEL"), QStringLiteral("CRC-32"), true, QString(), {}}};
+    FlowDialog withVars(declared, {flow}, nullptr, nullptr, {}, [&](const Flow &f) { saved = f; ++applyCount; return QStringList(); });
+    withVars.findChild<QPushButton *>(QStringLiteral("flowCodeTab"))->click();
+    auto *varEditor = withVars.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
+    QVERIFY2(varEditor->toPlainText().contains(QStringLiteral("var CRC_MODEL = \"CRC-32\" ask")), qPrintable(varEditor->toPlainText()));
+    varEditor->setPlainText(QStringLiteral("flow flow2 {\n    var CRC_MODEL = \"CRC-8\"\n    var DIR = \"固件\" ask\n    log \"${DIR}\"\n}\n"));
+    withVars.findChild<QPushButton *>(QStringLiteral("flowVisualTab"))->click();
+    withVars.findChild<QPushButton *>(QStringLiteral("flowCodeTab"))->click();
+    QVERIFY2(varEditor->toPlainText().contains(QStringLiteral("var DIR = \"固件\" ask")), qPrintable(varEditor->toPlainText()));
+    withVars.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+    QCOMPARE(saved.variables.size(), 2);
+    QCOMPARE(saved.variables[0].value, QStringLiteral("CRC-8"));
 }
 
 // 代码视图高亮：substring 开头那个字符属于哪一类(不上色返回 -1)

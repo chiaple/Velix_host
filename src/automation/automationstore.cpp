@@ -594,6 +594,38 @@ QJsonObject AutomationStore::toJson() const
     return json;
 }
 
+QList<VariableDecl> AutomationStore::declarationsFor(const Flow &flow) const
+{
+    QStringList refs;
+    expandVariables(flow.toJson(), {}, &refs);
+    QList<VariableDecl> decls;
+    for (const QString &name : std::as_const(refs)) {
+        if (!m_variables.contains(name) || flow.paramNames().contains(name) || flow.localNames().contains(name))
+            continue;
+        const VariableInput input = variableInput(name);
+        decls.append({name, m_variables.value(name), input.ask, input.label, input.choices});
+    }
+    return decls;
+}
+
+void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls)
+{
+    if (decls.isEmpty())
+        return;
+    QJsonObject variables = config.value("variables").toObject();
+    for (const VariableDecl &decl : decls) {
+        const QJsonValue old = variables.value(decl.name);
+        QJsonObject object = old.isObject() ? old.toObject() : QJsonObject();
+        object.insert("value", decl.value);
+        if (decl.ask) object.insert("ask", true); else object.remove("ask");
+        if (!decl.label.isEmpty()) object.insert("label", decl.label); else object.remove("label");
+        if (!decl.choices.isEmpty()) object.insert("choices", QJsonArray::fromStringList(decl.choices));
+        else object.remove("choices");
+        variables.insert(decl.name, object);
+    }
+    config.insert("variables", variables);
+}
+
 QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore *commands)
 {
     QStringList errors;

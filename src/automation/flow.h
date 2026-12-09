@@ -202,6 +202,17 @@ struct Step
 };
 
 // 一个流程：编号、名字、可选的参数/局部变量、一串步骤
+// 代码视图里的方案变量声明：var NAME = "值" [ask] [label "说明"] [choices("A", "B")]
+// 保存时写进方案的「变量」(侧边栏「自动化」里显示)，不存进流程本身；打开代码视图时按方案变量填回来
+struct VariableDecl
+{
+    QString name;
+    QString value;
+    bool ask = false;
+    QString label;
+    QStringList choices;
+};
+
 struct Flow
 {
     QString id;
@@ -214,6 +225,8 @@ struct Flow
     // 收尾：流程失败、超时或被停止时，结束前执行这些步骤(比如给电机发 STOP)。成功结束时不执行。
     // 收尾里的 goto 只能跳到收尾里的步骤；收尾本身失败只记日志，流程仍按原来的结果结束
     std::vector<Step> cleanup;
+    // 代码视图里声明的方案变量(不进 toJson)
+    QList<VariableDecl> variables;
 
     QStringList paramNames() const;
     QStringList localNames() const;

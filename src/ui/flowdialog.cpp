@@ -502,6 +502,8 @@ void FlowDialog::formatCode()
 Automation::Variables FlowDialog::effectiveVariables() const
 {
     Automation::Variables vars = m_variables;
+    for (const Automation::VariableDecl &decl : m_flow.variables)
+        vars.insert(decl.name, decl.value);
     for (const auto &[pName, def] : m_flow.params)
         vars.insert(pName, def.isEmpty() ? tr("参数") : def);
     for (const auto &[lName, init] : m_flow.locals)
