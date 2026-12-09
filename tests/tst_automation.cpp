@@ -368,6 +368,8 @@ private slots:
     void sharedValueWhileShadowedByLocal();
     void extensionStep();
     void checksumStep();
+    void forEachFolder();
+    void fileTagStep();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -3801,6 +3803,13 @@ void TestAutomation::flowCodeRoundTripAllSteps()
                  {"type": "extension", "step": "acme.readReg", "args": {"address": "${CRC}", "mode": "RTU"}, "saveAs": "REG", "onFail": "continue"},
                  {"type": "goto", "target": "等 Flash CRC"}
              ]},
+            {"type": "repeat", "forEach": {"folder": "固件/主控", "filter": "*.bin;*.hex", "recursive": true}, "steps": [
+                 {"type": "file", "file": "${F}", "remove": ["旧"], "removePrefix": "CRC:", "add": ["CRC:${F_SIZE}", "已校验"],
+                  "onConflict": "move", "onFail": "continue"}
+             ]},
+            {"type": "repeat", "forEach": {"dir": "${DIR}", "as": "G"}, "steps": [
+                 {"type": "file", "file": "${G_PATH}", "add": ["x"], "onConflict": "skip"}
+             ]},
             {"type": "checksum", "file": "${TARGET}", "fileBy": "tag", "model": "CRC-16/MODBUS",
              "output": {"base": "hex", "order": "little", "prefix": true, "uppercase": false},
              "expect": "${CRC}", "saveAs": "SUM", "sizeAs": "SIZE", "onFail": "continue"},
@@ -4149,6 +4158,166 @@ void TestAutomation::checksumStep()
     QCOMPARE(line, 3);
     QVERIFY2(error.contains("CRC-99") && !error.contains("(checksum)"), qPrintable(error));
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    checksum url \"a\"\n}\n"), &flow, &error, &line));
+}
+
+// 遍历文件夹(#13)：文件区的文件夹 / 电脑上的文件夹，筛选、子文件夹、每次的变量、空文件夹
+void TestAutomation::forEachFolder()
+{
+    QTemporaryDir dir;
+    QDir(dir.path()).mkpath("sub");
+    const QStringList names{"a10.bin", "a2.bin", "note.txt", "sub/c.HEX"};
+    for (const QString &name : names) {
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(name.toUtf8());
+    }
+    FileStore files;
+    auto addEntry = [&](const QString &name, const QString &folder) {
+        FileEntry entry;
+        entry.name = name;
+        entry.folder = folder;
+        entry.path = dir.filePath(name);
+        return files.add(entry);
+    };
+    const QString idA10 = addEntry("a10.bin", "固件");
+    addEntry("a2.bin", "固件");
+    addEntry("note.txt", "固件");
+    addEntry("sub/c.HEX", "固件/子");
+    addEntry("other.bin", "其他");
+
+    FlowRunner runner;
+    runner.setFileStore(&files);
+    runner.setVariables(Variables{{"DIR", dir.path()}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Area", "steps": [{"type": "repeat", "forEach": {"folder": "固件", "filter": "*.bin"}, "steps": [
+            {"type": "log", "message": "item ${F_INDEX} ${F_NAME} ${F_SIZE} ${F}"}]}]},
+        {"id": "AreaDeep", "steps": [{"type": "repeat", "forEach": {"folder": "固件", "filter": "*.bin *.hex", "recursive": true},
+            "steps": [{"type": "log", "message": "deep ${F_NAME}"}]}]},
+        {"id": "Disk", "steps": [{"type": "repeat", "forEach": {"dir": "${DIR}", "filter": "*.hex;*.bin", "recursive": true, "as": "G"},
+            "steps": [{"type": "log", "message": "disk ${G_INDEX} ${G_NAME}"}]}]},
+        {"id": "Break", "steps": [{"type": "repeat", "forEach": {"dir": "${DIR}"}, "steps": [
+            {"type": "log", "message": "b ${F_NAME}"}, {"type": "break"}]}]},
+        {"id": "Empty", "steps": [{"type": "repeat", "forEach": {"folder": "固件", "filter": "*.elf"}, "steps": [
+            {"type": "log", "message": "never"}]}, {"type": "log", "message": "after"}]},
+        {"id": "NoFolder", "steps": [{"type": "repeat", "forEach": {"folder": "不存在"}, "steps": []}]},
+        {"id": "NoDir", "steps": [{"type": "repeat", "forEach": {"dir": "${DIR}/none"}, "steps": []}]}])json"));
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Area", &log), FlowRunner::Result::Success);
+    // 自然排序：a2 在 a10 前面
+    QVERIFY2(log.contains("item 1 a2.bin 6 " + files.at(1).id), qPrintable(log.join('|')));
+    QVERIFY2(log.contains("item 2 a10.bin 7 " + idA10), qPrintable(log.join('|')));
+    QVERIFY(!log.join('|').contains("note.txt"));
+    log.clear();
+    QCOMPARE(runFlow(runner, "AreaDeep", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("deep sub/c.HEX") && !log.join('|').contains("other"), qPrintable(log.join('|')));
+    log.clear();
+    QCOMPARE(runFlow(runner, "Disk", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("disk 1 a2.bin") && log.contains("disk 3 c.HEX"), qPrintable(log.join('|')));
+    log.clear();
+    QCOMPARE(runFlow(runner, "Break", &log), FlowRunner::Result::Success);
+    QCOMPARE(log.filter(QRegularExpression("^b ")).size(), 1);
+    log.clear();
+    QCOMPARE(runFlow(runner, "Empty", &log), FlowRunner::Result::Success);
+    QVERIFY(!log.contains("never") && log.contains("after"));
+    QCOMPARE(runFlow(runner, "NoFolder", &log), FlowRunner::Result::Failed);
+    QCOMPARE(runFlow(runner, "NoDir", &log), FlowRunner::Result::Failed);
+
+    // JSON：和次数 / 条件不能同时写；文件夹二选一
+    Step step;
+    QString error;
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "repeat"}, {"times", 2}, {"forEach", QJsonObject{{"dir", "x"}}},
+                                        {"steps", QJsonArray()}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "repeat"}, {"forEach", QJsonObject{}}, {"steps", QJsonArray()}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "repeat"}, {"forEach", QJsonObject{{"dir", "x"}, {"folder", "y"}}},
+                                        {"steps", QJsonArray()}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "repeat"}, {"forEach", QJsonObject{{"dir", "x"}, {"as", "1G"}}},
+                                        {"steps", QJsonArray()}}, step, "x", &error));
+
+    // 代码视图
+    Flow flow;
+    int line = 0;
+    QVERIFY2(FlowCode::parse(QStringLiteral("flow F {\n"
+                                            "    foreach F in folder \"固件\" filter \"*.bin\" recursive {\n"
+                                            "        log \"${F_NAME}\"\n"
+                                            "    }\n"
+                                            "    foreach FILE in dir \"${DIR}\" {\n    }\n"
+                                            "}\n"),
+                             &flow, &error, &line),
+             qPrintable(error));
+    QCOMPARE(int(flow.steps.size()), 2);
+    QVERIFY(flow.steps[0].forEach && !flow.steps[0].forEachDisk && flow.steps[0].forEachRecursive);
+    QCOMPARE(flow.steps[0].forEachFilter, QStringLiteral("*.bin"));
+    QVERIFY(flow.steps[1].forEachDisk);
+    QCOMPARE(flow.steps[1].forEachAs, QStringLiteral("FILE"));
+    QVERIFY(stepVariableNames(flow).contains(QStringLiteral("FILE_PATH")));
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    foreach F in disk \"x\" {\n    }\n}\n"), &flow, &error, &line));
+    QCOMPARE(line, 2);
+}
+
+// 文件标签步骤(#13)：添加、移除、按前缀移除、标签已在别的文件上时失败 / 跳过 / 转移
+void TestAutomation::fileTagStep()
+{
+    QTemporaryDir dir;
+    FileStore files;
+    auto addEntry = [&](const QString &name, const QStringList &tags) {
+        FileEntry entry;
+        entry.name = name;
+        entry.tags = tags;
+        entry.path = dir.filePath(name);
+        return files.add(entry);
+    };
+    addEntry("a.bin", {"CRC:1111", "旧", "keep"});
+    addEntry("b.bin", {"V2"});
+    auto tagsOf = [&](int i) { return files.at(i).tags; };
+
+    FlowRunner runner;
+    runner.setFileStore(&files);
+    runner.setVariables(Variables{{"CRC", "ABCD"}, {"PATH_B", dir.filePath("b.bin")}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Tag", "steps": [{"type": "file", "file": "a.bin", "remove": "旧", "removePrefix": "CRC:",
+                                 "add": ["CRC:${CRC}", "已校验"]}]},
+        {"id": "ByPath", "steps": [{"type": "file", "file": "${PATH_B}", "add": "B"}]},
+        {"id": "Conflict", "steps": [{"type": "file", "file": "b.bin", "add": "keep"}]},
+        {"id": "Skip", "steps": [{"type": "file", "file": "b.bin", "add": ["keep", "x"], "onConflict": "skip"}]},
+        {"id": "Move", "steps": [{"type": "file", "file": "b.bin", "add": "keep", "onConflict": "move"}]},
+        {"id": "Missing", "steps": [{"type": "file", "file": "none", "add": "x"}]},
+        {"id": "MissingContinue", "steps": [{"type": "file", "file": "none", "add": "x", "onFail": "continue"},
+                                            {"type": "log", "message": "接着走"}]}])json"));
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Tag", &log), FlowRunner::Result::Success);
+    QCOMPARE(tagsOf(0), (QStringList{"keep", "CRC:ABCD", "已校验"}));
+    QCOMPARE(runFlow(runner, "ByPath", &log), FlowRunner::Result::Success);
+    QVERIFY(tagsOf(1).contains("B"));
+    QCOMPARE(runFlow(runner, "Conflict", &log), FlowRunner::Result::Failed);
+    QVERIFY(!tagsOf(1).contains("keep"));
+    QCOMPARE(runFlow(runner, "Skip", &log), FlowRunner::Result::Success);
+    QVERIFY(!tagsOf(1).contains("keep") && tagsOf(1).contains("x"));
+    QCOMPARE(runFlow(runner, "Move", &log), FlowRunner::Result::Success);
+    QVERIFY(tagsOf(1).contains("keep") && !tagsOf(0).contains("keep"));
+    QCOMPARE(runFlow(runner, "Missing", &log), FlowRunner::Result::Failed);
+    QCOMPARE(runFlow(runner, "MissingContinue", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("接着走"));
+
+    Step step;
+    QString error;
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "file"}, {"file", "a"}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "file"}, {"add", "x"}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "file"}, {"file", "a"}, {"add", "x"}, {"action", "delete"}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "file"}, {"file", "a"}, {"add", "x"}, {"onConflict", "ask"}}, step, "x", &error));
+
+    Flow flow;
+    int line = 0;
+    QVERIFY2(FlowCode::parse(QStringLiteral("flow F {\n"
+                                            "    file tag \"${F}\" remove \"旧\" remove_prefix \"CRC:\" add \"CRC:${CRC}\" add \"已校验\" on_conflict move on_fail continue\n"
+                                            "}\n"),
+                             &flow, &error, &line),
+             qPrintable(error));
+    QCOMPARE(flow.steps[0].tagsAdd, (QStringList{"CRC:${CRC}", "已校验"}));
+    QCOMPARE(flow.steps[0].tagsRemove, QStringList{"旧"});
+    QCOMPARE(flow.steps[0].tagRemovePrefix, QStringLiteral("CRC:"));
+    QVERIFY(flow.steps[0].tagConflict == Step::TagConflict::Move && flow.steps[0].continueOnFail);
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file tag \"a\"\n}\n"), &flow, &error, &line));
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file delete \"a\"\n}\n"), &flow, &error, &line));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

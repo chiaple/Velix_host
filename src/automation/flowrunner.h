@@ -79,7 +79,10 @@ public:
     // 「记录到表格」写的 CSV 不是完整路径时放在这个文件夹(主窗口设成日志文件夹里的「测试记录」)
     void setRecordFolder(const QString &folder) { m_recordFolder = folder; }
     // 「计算校验」步骤按名字 / 标签找文件区里的文件时从这里查(只读路径，文件内容在后台线程读)
-    void setFileStore(const FileStore *files) { m_files = files; }
+    // 「文件操作」步骤改文件区里文件的标签、循环遍历文件区的文件夹也从这里查
+    void setFileStore(FileStore *files) { m_files = files; }
+    // 遍历文件夹一次最多取多少个文件(选错成整个硬盘也不至于卡住)
+    static constexpr int kMaxForEachFiles = 10000;
     // 运行中变量现在的值(界面显示、测试用)
     const Variables &variables() const { return m_vars; }
 
@@ -154,12 +157,21 @@ signals:
 
 private:
     // 正在执行的一串步骤：流程的 steps，或者 if 的某个分支
+    // 遍历文件夹时的一个文件
+    struct FolderItem
+    {
+        QString key;   // 文件区的文件编号；电脑上的文件是完整路径
+        QString name;
+        QString path;
+        qint64 size = -1;  // 本机没有时 -1
+    };
     struct Block
     {
         const std::vector<Step> *steps = nullptr;
         size_t index = 0;  // 下一步执行第几个
         const Step *repeat = nullptr;  // 这一串是某个 repeat 的循环体：走完了要判断再来一遍还是结束
         int iteration = 1;             // repeat：现在是第几遍
+        std::shared_ptr<const QList<FolderItem>> items = {};  // 遍历文件夹：开始循环时列出的文件
     };
     // 调用栈的一层：一个流程。if 分支在同一层里再压一个 Block
     struct SavedVar
@@ -268,7 +280,12 @@ private:
     void externalFinished(bool ok, int code, const QString &output, const QString &error);
     void cancelExternal();  // 不等了(停止、超时)：断开信号再停掉，免得结束信号再进来
     // 计算校验：文件放到后台线程算(同时只有一个)。停止时置取消标志、换代号，之后回来的结果不认
-    const FileStore *m_files = nullptr;
+    FileStore *m_files = nullptr;
+    // 遍历文件夹：列出匹配的文件；出错返回 false
+    bool listFolder(const Step &step, QList<FolderItem> *items, QString *error) const;
+    void assignFolderItem(const Step &step, const FolderItem &item, int index);
+    // 文件操作(标签)：成功返回 true，失败 error 写原因
+    bool runFileStep(const Step &step, QString *error);
     QThreadPool *m_checksumPool = nullptr;  // 用到时才建；析构时等它结束
     std::shared_ptr<std::atomic_bool> m_checksumCancel;
     quint64 m_checksumGeneration = 0;

@@ -36,6 +36,7 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Script, "script"},
     {Step::Type::Break, "break"},
     {Step::Type::Continue, "continue"},
+    {Step::Type::File, "file"},
     {Step::Type::Checksum, "checksum"},
     {Step::Type::Extension, "extension"},
 };
@@ -73,6 +74,12 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
             names.append(name);
         if (!step.codeAs.isEmpty() && !names.contains(step.codeAs))
             names.append(step.codeAs);  // 运行程序的退出码、HTTP 的状态码
+        if (step.type == Step::Type::Repeat && step.forEach) {
+            for (const QString &n : step.forEachVariables()) {
+                if (!names.contains(n))
+                    names.append(n);
+            }
+        }
         if (step.type == Step::Type::Checksum) {
             for (const QString &n : {step.saveAs, step.sizeAs}) {
                 if (!n.isEmpty() && !names.contains(n))
@@ -279,6 +286,27 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                             .arg(QStringLiteral("\"") + logLevels().join(QStringLiteral("\"、\"")) + QStringLiteral("\"")));
         break;
     case Type::Repeat: {
+        if (json.contains("forEach")) {
+            // 遍历文件夹：{"folder": "固件"} 或 {"dir": "${BUILD_DIR}"}，可加 filter、recursive、as
+            if (json.contains("times") || json.contains("until") || json.contains("while"))
+                return fail(QObject::tr("forEach 不能与 times、until、while 同时使用"));
+            const QJsonObject each = json.value("forEach").toObject();
+            if (each.contains("folder") == each.contains("dir"))
+                return fail(QObject::tr("forEach 须写且只写 folder(文件区的文件夹)或 dir(电脑上的文件夹)其中一个"));
+            step.forEach = true;
+            step.forEachDisk = each.contains("dir");
+            step.forEachFolder = each.value(step.forEachDisk ? "dir" : "folder").toString().trimmed();
+            if (step.forEachDisk && step.forEachFolder.isEmpty())
+                return fail(QObject::tr("forEach.dir 不能为空"));
+            step.forEachFilter = each.value("filter").toString().trimmed();
+            step.forEachRecursive = each.value("recursive").toBool(false);
+            step.forEachAs = each.value("as").toString(QStringLiteral("F")).trimmed();
+            if (!isValidVariableName(step.forEachAs))
+                return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.forEachAs));
+            if (!stepsFromJson(json.value("steps").toArray(), step.repeatSteps, where + QObject::tr(" → 循环 "), error))
+                return false;
+            break;
+        }
         step.times = json.value("times").toInt(0);
         if (step.times < 0 || step.times > Step::kMaxRepeat)
             return fail(QObject::tr("times 要在 0 ~ %1 之间(0 表示不限次数，要配 until 或 while)").arg(Step::kMaxRepeat));
@@ -477,6 +505,50 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.continueOnFail = onFail == QLatin1String("continue");
         break;
     }
+    case Type::File: {
+        step.file = json.value("file").toString().trimmed();
+        if (step.file.isEmpty())
+            return fail(QObject::tr("缺少要处理的文件 file(文件区中文件的名称、标签，或循环变量 ${F})"));
+        step.fileAction = json.value("action").toString(QStringLiteral("tag"));
+        if (step.fileAction != QLatin1String("tag"))
+            return fail(QObject::tr("action 目前只支持 tag(标签操作)"));
+        const auto strings = [&](const char *key, QStringList *out) {
+            const QJsonValue v = json.value(QLatin1String(key));
+            if (v.isString()) {
+                if (!v.toString().trimmed().isEmpty())
+                    out->append(v.toString().trimmed());
+                return true;
+            }
+            if (!v.isUndefined() && !v.isArray())
+                return false;
+            for (const QJsonValue &item : v.toArray()) {
+                if (!item.isString())
+                    return false;
+                if (!item.toString().trimmed().isEmpty())
+                    out->append(item.toString().trimmed());
+            }
+            return true;
+        };
+        if (!strings("add", &step.tagsAdd) || !strings("remove", &step.tagsRemove))
+            return fail(QObject::tr("add、remove 应为标签文字或标签列表"));
+        step.tagRemovePrefix = json.value("removePrefix").toString().trimmed();
+        if (step.tagsAdd.isEmpty() && step.tagsRemove.isEmpty() && step.tagRemovePrefix.isEmpty())
+            return fail(QObject::tr("至少要写一项：add(添加标签)、remove(移除标签)或 removePrefix(移除此前缀开头的标签)"));
+        const QString conflict = json.value("onConflict").toString(QStringLiteral("fail"));
+        if (conflict == QLatin1String("fail"))
+            step.tagConflict = Step::TagConflict::Fail;
+        else if (conflict == QLatin1String("skip"))
+            step.tagConflict = Step::TagConflict::Skip;
+        else if (conflict == QLatin1String("move"))
+            step.tagConflict = Step::TagConflict::Move;
+        else
+            return fail(QObject::tr("onConflict 只能是 fail(报错)、skip(跳过该标签)或 move(从原文件转移到此文件)"));
+        const QString onFail = json.value("onFail").toString(QStringLiteral("fail"));
+        if (onFail != QLatin1String("fail") && onFail != QLatin1String("continue"))
+            return fail(QObject::tr("onFail 只能是 fail 或 continue"));
+        step.continueOnFail = onFail == QLatin1String("continue");
+        break;
+    }
     case Type::Checksum: {
         // 输入来源：file(文件区) / path / hex / text，只能写一个
         static const char *const sourceKeys[] = {"file", "path", "hex", "text"};
@@ -553,6 +625,15 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
 
     out = std::move(step);
     return true;
+}
+
+QStringList Step::forEachVariables() const
+{
+    return {forEachAs,
+            forEachAs + QStringLiteral("_NAME"),
+            forEachAs + QStringLiteral("_PATH"),
+            forEachAs + QStringLiteral("_SIZE"),
+            forEachAs + QStringLiteral("_INDEX")};
 }
 
 std::vector<Check> Step::checks() const
@@ -653,6 +734,18 @@ QJsonObject Step::toJson() const
             json.insert("level", level);
         break;
     case Type::Repeat:
+        if (forEach) {
+            QJsonObject each{{forEachDisk ? "dir" : "folder", forEachFolder}};
+            if (!forEachFilter.isEmpty())
+                each.insert("filter", forEachFilter);
+            if (forEachRecursive)
+                each.insert("recursive", true);
+            if (forEachAs != QLatin1String("F"))
+                each.insert("as", forEachAs);
+            json.insert("forEach", each);
+            json.insert("steps", stepsToJson(repeatSteps));
+            break;
+        }
         if (times > 0)
             json.insert("times", times);
         if (hasUntil || whileMode) {
@@ -736,6 +829,21 @@ QJsonObject Step::toJson() const
             json.insert("args", object);
         if (!saveAs.isEmpty())
             json.insert("saveAs", saveAs);
+        if (continueOnFail)
+            json.insert("onFail", "continue");
+        break;
+    }
+    case Type::File: {
+        json.insert("file", file);
+        json.insert("action", fileAction);
+        if (!tagsAdd.isEmpty())
+            json.insert("add", QJsonArray::fromStringList(tagsAdd));
+        if (!tagsRemove.isEmpty())
+            json.insert("remove", QJsonArray::fromStringList(tagsRemove));
+        if (!tagRemovePrefix.isEmpty())
+            json.insert("removePrefix", tagRemovePrefix);
+        if (tagConflict != TagConflict::Fail)
+            json.insert("onConflict", tagConflict == TagConflict::Skip ? "skip" : "move");
         if (continueOnFail)
             json.insert("onFail", "continue");
         break;

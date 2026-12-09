@@ -93,6 +93,10 @@ void collectWrittenVariables(const std::vector<Step> &steps, const QString &pref
             collectWrittenVariables(step.elseSteps, number + QStringLiteral("."), written);
             break;
         case Step::Type::Repeat:
+            if (step.forEach) {
+                for (const QString &name : step.forEachVariables())
+                    record(name, number);
+            }
             collectWrittenVariables(step.repeatSteps, number + QStringLiteral("."), written);
             break;
         default:
@@ -613,6 +617,7 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Set, tr("变量赋值 —— 运行中给变量赋值，后面用 ${名字} 取")},
         {Step::Type::Transfer, tr("文件传输 —— XMODEM / YMODEM / 原样发送文件区里的文件")},
         {Step::Type::Checksum, tr("计算校验 —— 计算文件或数据的 CRC，存入变量并可核对期望值")},
+        {Step::Type::File, tr("文件操作 —— 为文件区中的文件添加、移除标签")},
         {Step::Type::Call, tr("调用子流程 —— 执行另一个流程，支持传参与接收返回值")},
         {Step::Type::Log, tr("日志 —— 在终端写一句话")},
         {Step::Type::Sound, tr("提示音 —— 播放声音，例如在流程完成时提醒")},
@@ -661,6 +666,12 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
     case Step::Type::Transfer:
         if (m_files && m_files->count() > 0)
             step.file = m_files->at(0).id;
+        break;
+    case Step::Type::File:
+        // 最常见的用法：在「遍历文件夹」循环里，把旧的校验码标签换成刚算出的
+        step.file = QStringLiteral("${F}");
+        step.tagRemovePrefix = QStringLiteral("CRC:");
+        step.tagsAdd = {QStringLiteral("CRC:${CRC}")};
         break;
     case Step::Type::Checksum:
         // 文件区有文件就默认算第一个，否则默认直接输入十六进制字节

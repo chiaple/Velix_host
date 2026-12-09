@@ -1982,6 +1982,8 @@ QString defaultSystemPrompt()
         "    [OUT, CODE =] run \"python3\" [\"check.py\", \"${SN}\"] timeout 5000ms [on_fail continue]\n"
         "    [RESP, STATUS =] http POST \"http://host/api\" [headers { \"X-Key\": \"1\" }] [body \"{...}\"] timeout 3000ms\n"
         "    [CRC, SIZE =] checksum file [tag | name] \"固件\" | path \"${FW_PATH}\" | hex \"AA 55 ${CMD}\" | text \"${SN}\" [model \"CRC-16/MODBUS\" | spec(width=16, poly=\"0x1021\", init=\"0xFFFF\", xorOut=\"0x0\", refIn=false, refOut=false)] [range(start=0, end=1024, excludeTail=4)] [output hex|dec|bin] [order little] [prefix] [lowercase] [expect \"${EXPECT_CRC}\"] [on_fail continue]\n"
+        "    foreach F in folder \"固件/主控\" | dir \"${FW_DIR}\" [filter \"*.bin;*.hex\"] [recursive] { ... }  // one pass per file (natural name order): F = file-area id (dir: path), F_NAME, F_PATH, F_SIZE, F_INDEX; folder = file-area folder, dir = folder on this computer\n"
+        "    file tag \"${F}\" [remove \"旧标签\"] [remove_prefix \"CRC:\"] [add \"CRC:${CRC}\"] [on_conflict fail|skip|move] [on_fail continue]  // change a file-area file's tags: removes first, then adds; on_conflict = another file already has the tag\n"
         "    // checksum: model defaults to CRC-32; CRC holds the value written per output/order (default uppercase hex, big-endian, no 0x), SIZE the byte count; a mismatch with expect fails the step\n"
         "    [RES =] script [on_fail continue] \"\"\"\n<JavaScript: vars.NAME, line, ch(\"channel\"), log(...); return false = fail>\n    \"\"\"\n"
         "    channel_send start|stop|once [profile \"p1\"]\n"

@@ -32,6 +32,7 @@ class TestAutomationUi : public QObject
     Q_OBJECT
 private slots:
     void checksumStepForm();
+    void forEachAndFileTagForm();
     void flowCodeHighlight();
     void transferByTagVariable();
     void transferLegacyOptions();
@@ -732,6 +733,75 @@ void TestAutomationUi::checksumStepForm()
     QCOMPARE(result.fileBy, FileStore::Match::Tag);
     const QString text = describeStep(result, nullptr);
     QVERIFY2(text == QStringLiteral("CRC, FW_SIZE = CRC-16/MODBUS(标签「0x1234」) · 期望 ${EXPECT}"), qPrintable(text));
+}
+
+// 遍历文件夹(循环第 4 种方式)和文件标签步骤的表单(#13)
+void TestAutomationUi::forEachAndFileTagForm()
+{
+    FileStore files;
+    FileEntry entry;
+    entry.name = QStringLiteral("a.bin");
+    entry.folder = QStringLiteral("固件/主控");
+    entry.path = QStringLiteral("/tmp/a.bin");
+    files.add(entry);
+
+    Step repeat;
+    repeat.type = Step::Type::Repeat;
+    repeat.times = 3;
+    StepDialog dialog(repeat, {}, {}, nullptr, &files, {});
+    auto *mode = dialog.findChild<QComboBox *>(QStringLiteral("repeatMode"));
+    auto *source = dialog.findChild<QComboBox *>(QStringLiteral("eachSource"));
+    auto *folder = dialog.findChild<QComboBox *>(QStringLiteral("eachFolder"));
+    auto *dir = dialog.findChild<QLineEdit *>(QStringLiteral("eachDir"));
+    auto *filter = dialog.findChild<QLineEdit *>(QStringLiteral("eachFilter"));
+    QVERIFY(mode && source && folder && dir && filter);
+    dialog.show();
+    QVERIFY(!folder->isVisible());
+    mode->setCurrentIndex(3);
+    QVERIFY(folder->isVisible() && !dir->isVisible());
+    QVERIFY(folder->findText(QStringLiteral("固件/主控")) >= 0);
+    folder->setCurrentText(QStringLiteral("固件/主控"));
+    filter->setText(QStringLiteral("*.bin"));
+    QVERIFY(okButton(&dialog)->isEnabled());
+    Step result = dialog.step();
+    QVERIFY(result.forEach && !result.forEachDisk);
+    QCOMPARE(result.forEachFolder, QStringLiteral("固件/主控"));
+    QCOMPARE(result.forEachFilter, QStringLiteral("*.bin"));
+    QCOMPARE(result.forEachAs, QStringLiteral("F"));
+    // 电脑上的文件夹：路径空着不能确定
+    source->setCurrentIndex(1);
+    QVERIFY(dir->isVisible() && !folder->isVisible());
+    QVERIFY(!okButton(&dialog)->isEnabled());
+    dir->setText(QStringLiteral("${FW_DIR}"));
+    QVERIFY(okButton(&dialog)->isEnabled());
+    result = dialog.step();
+    QVERIFY(result.forEachDisk);
+    QCOMPARE(result.forEachFolder, QStringLiteral("${FW_DIR}"));
+
+    Step tag;
+    tag.type = Step::Type::File;
+    StepDialog tagDialog(tag, {}, {}, nullptr, &files, {{QStringLiteral("F"), QString()}});
+    auto *target = tagDialog.findChild<QComboBox *>(QStringLiteral("fileTarget"));
+    auto *add = tagDialog.findChild<QLineEdit *>(QStringLiteral("tagsAdd"));
+    auto *remove = tagDialog.findChild<QLineEdit *>(QStringLiteral("tagsRemove"));
+    auto *prefix = tagDialog.findChild<QLineEdit *>(QStringLiteral("tagPrefix"));
+    auto *conflict = tagDialog.findChild<QComboBox *>(QStringLiteral("tagConflict"));
+    QVERIFY(target && add && remove && prefix && conflict);
+    tagDialog.show();
+    QVERIFY(!okButton(&tagDialog)->isEnabled());  // 文件、标签都空着
+    target->setCurrentText(QStringLiteral("${F}"));
+    QVERIFY(!okButton(&tagDialog)->isEnabled());
+    add->setText(QStringLiteral("CRC:${CRC}，已校验"));
+    prefix->setText(QStringLiteral("CRC:"));
+    conflict->setCurrentIndex(2);
+    QVERIFY(okButton(&tagDialog)->isEnabled());
+    result = tagDialog.step();
+    QCOMPARE(result.file, QStringLiteral("${F}"));
+    QCOMPARE(result.tagsAdd, (QStringList{QStringLiteral("CRC:${CRC}"), QStringLiteral("已校验")}));
+    QCOMPARE(result.tagRemovePrefix, QStringLiteral("CRC:"));
+    QVERIFY(result.tagConflict == Step::TagConflict::Move);
+    const QString text = describeStep(result, nullptr);
+    QVERIFY2(text.contains(QStringLiteral("CRC:${CRC}")) && text.contains(QStringLiteral("转移")), qPrintable(text));
 }
 
 QTEST_MAIN(TestAutomationUi)

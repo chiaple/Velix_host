@@ -47,6 +47,7 @@ struct Step
         Script,    // 运行脚本：一段 JavaScript，读写变量(vars.名字)、看最近一行(line)、读通道(ch)，return false 算失败
         Break,     // 跳出当前所在的最内层循环
         Continue,  // 跳过当前循环体剩余步骤，直接进入下一轮判断
+        File,      // 文件操作：给文件区里的文件加 / 去标签(#13)
         Checksum,  // 计算校验：文件区文件、电脑上的文件、十六进制字节或文本算 CRC，存进变量，可核对期望值(#12)
         Extension, // 已移除的扩展步骤(#9)：只为老流程保留配置，运行时按失败处理
     };
@@ -108,6 +109,18 @@ struct Step
     bool hasUntil = false;
     bool whileMode = false;
     std::vector<Step> repeatSteps;
+    // Repeat 的「遍历文件夹」(#13)：forEach 为 true 时不看 times / until / while，文件夹里每个匹配的文件执行一遍。
+    // forEachDisk：false 是文件区的文件夹(「主控/Flash」，空 = 未分类)，true 是电脑上的文件夹；都可以带 ${变量}。
+    // forEachFilter：文件名通配符，多个用 ; 或空格隔开(*.bin;*.hex)，空 = 全部。
+    // 每一遍给变量赋值(forEachAs 默认 F)：F 文件编号(文件区)或完整路径(电脑上)、F_NAME 名称、F_PATH 本机路径、
+    // F_SIZE 字节数、F_INDEX 第几个(从 1 数)
+    bool forEach = false;
+    bool forEachDisk = false;
+    QString forEachFolder;
+    QString forEachFilter;
+    bool forEachRecursive = false;
+    QString forEachAs = QStringLiteral("F");
+    QStringList forEachVariables() const;  // 遍历时赋值的变量名
 
     // Set：赋的值，可以带 ${别的变量}；Return：可选返回值（供调用方 saveAs 接收）
     QString value;
@@ -157,6 +170,16 @@ struct Step
     QString codeAs;
     // Script：代码。里面不用 ${变量}(会跟 JavaScript 的模板字符串打架)，用 vars.名字
     QString code;
+
+    // File(#13)：对文件区里的文件 file(编号、名称、标签或本机路径，可带 ${变量})做 fileAction。现在只有 "tag"：
+    // 先去掉 tagsRemove 里的和以 tagRemovePrefix 开头的标签，再加上 tagsAdd 里的(都可带 ${变量})。
+    // 要加的标签已经在别的文件上时按 tagConflict：报错 / 跳过这个标签 / 从那个文件挪过来
+    enum class TagConflict { Fail, Skip, Move };
+    QString fileAction = QStringLiteral("tag");
+    QStringList tagsAdd;
+    QStringList tagsRemove;
+    QString tagRemovePrefix;
+    TagConflict tagConflict = TagConflict::Fail;
 
     // Checksum：输入来源 checksumSource(文件区的文件用上面的 file、fileBy；其余用 checksumInput：
     // 电脑上的路径 / 十六进制字节 / 文本，都可以带 ${变量})，算法和输出写法 checksum。

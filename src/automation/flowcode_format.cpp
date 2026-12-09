@@ -234,7 +234,15 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
 
         case Step::Type::Repeat: {
             QString head = prefix;
-            if (step.whileMode) {
+            if (step.forEach) {
+                head += QStringLiteral("foreach %1 in %2 %3")
+                            .arg(step.forEachAs, step.forEachDisk ? QStringLiteral("dir") : QStringLiteral("folder"),
+                                 quote(step.forEachFolder));
+                if (!step.forEachFilter.isEmpty())
+                    head += QStringLiteral(" filter ") + quote(step.forEachFilter);
+                if (step.forEachRecursive)
+                    head += QStringLiteral(" recursive");
+            } else if (step.whileMode) {
                 head += QStringLiteral("while ");
                 if (!step.expression.isEmpty()) {
                     head += QStringLiteral("expr(%1)").arg(step.expression);
@@ -394,6 +402,24 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
                 line += QStringLiteral(" body %1").arg(quote(step.body));
             if (step.timeoutMs != 10000)
                 line += QStringLiteral(" timeout %1").arg(formatDuration(step.timeoutMs));
+            if (step.continueOnFail)
+                line += QStringLiteral(" on_fail continue");
+            lines.append(line);
+            break;
+        }
+
+        case Step::Type::File: {
+            QString line = QStringLiteral("%1file %2 %3").arg(prefix, step.fileAction, quote(step.file));
+            for (const QString &tag : step.tagsRemove)
+                line += QStringLiteral(" remove ") + quote(tag);
+            if (!step.tagRemovePrefix.isEmpty())
+                line += QStringLiteral(" remove_prefix ") + quote(step.tagRemovePrefix);
+            for (const QString &tag : step.tagsAdd)
+                line += QStringLiteral(" add ") + quote(tag);
+            if (step.tagConflict == Step::TagConflict::Skip)
+                line += QStringLiteral(" on_conflict skip");
+            else if (step.tagConflict == Step::TagConflict::Move)
+                line += QStringLiteral(" on_conflict move");
             if (step.continueOnFail)
                 line += QStringLiteral(" on_fail continue");
             lines.append(line);

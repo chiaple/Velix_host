@@ -94,7 +94,22 @@ private:
     QComboBox *m_checkSource = nullptr;  // 判断、循环条件：那一行 / 变量 / 表达式
     QComboBox *m_checkVariable = nullptr;
     QSpinBox *m_times = nullptr;         // 循环
-    QComboBox *m_repeatMode = nullptr;   // 循环模式：固定次数 / until / while
+    QComboBox *m_repeatMode = nullptr;   // 循环模式：固定次数 / until / while / 遍历文件夹
+    // 循环遍历文件夹：文件区的文件夹 / 电脑上的文件夹、过滤、子文件夹、变量名
+    QComboBox *m_eachSource = nullptr;
+    QComboBox *m_eachFolder = nullptr;
+    QLineEdit *m_eachDir = nullptr;
+    QHBoxLayout *m_eachDirRow = nullptr;
+    QLineEdit *m_eachFilter = nullptr;
+    QCheckBox *m_eachRecursive = nullptr;
+    QLineEdit *m_eachAs = nullptr;
+    QLabel *m_eachNote = nullptr;
+    // 文件操作(标签)
+    QComboBox *m_fileTarget = nullptr;
+    QLineEdit *m_tagsAdd = nullptr;
+    QLineEdit *m_tagsRemove = nullptr;
+    QLineEdit *m_tagPrefix = nullptr;
+    QComboBox *m_tagConflict = nullptr;
     QComboBox *m_setName = nullptr;      // 设变量
     QLineEdit *m_setValue = nullptr;
     QHBoxLayout *m_setValueRow = nullptr;

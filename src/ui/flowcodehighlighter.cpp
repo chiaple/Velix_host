@@ -38,6 +38,10 @@ const QSet<QString> &keywords()
         QStringLiteral("path"),      QStringLiteral("model"),       QStringLiteral("spec"),
         QStringLiteral("range"),     QStringLiteral("output"),      QStringLiteral("order"),
         QStringLiteral("prefix"),    QStringLiteral("lowercase"),   QStringLiteral("expect"),
+        QStringLiteral("foreach"),   QStringLiteral("in"),          QStringLiteral("folder"),
+        QStringLiteral("dir"),       QStringLiteral("filter"),      QStringLiteral("recursive"),
+        QStringLiteral("add"),       QStringLiteral("remove"),      QStringLiteral("remove_prefix"),
+        QStringLiteral("on_conflict"), QStringLiteral("skip"),      QStringLiteral("move"),
     };
     return words;
 }

@@ -95,6 +95,7 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Break: return QObject::tr("跳出循环");
     case Step::Type::Continue: return QObject::tr("继续循环");
     case Step::Type::Checksum: return QObject::tr("计算校验");
+    case Step::Type::File: return QObject::tr("文件操作");
     case Step::Type::Extension: return QObject::tr("扩展步骤(已不再支持)");
     }
     return QString();
@@ -379,6 +380,18 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         return step.message;
     case Step::Type::Repeat: {
         QStringList parts;
+        if (step.forEach) {
+            // 「遍历文件区文件夹「固件」(含子文件夹) · *.bin · 变量 F」
+            const QString folder = step.forEachDisk || !step.forEachFolder.isEmpty() ? step.forEachFolder : QObject::tr("未分类");
+            parts.append(step.forEachDisk ? QObject::tr("遍历电脑上的文件夹「%1」").arg(folder)
+                                          : QObject::tr("遍历文件区文件夹「%1」").arg(folder));
+            if (step.forEachRecursive)
+                parts.last() += QObject::tr("(含子文件夹)");
+            if (!step.forEachFilter.isEmpty())
+                parts.append(step.forEachFilter);
+            parts.append(QObject::tr("变量 %1").arg(step.forEachAs));
+            return parts.join(QStringLiteral(" · "));
+        }
         if (step.whileMode) {
             const QString cond = !step.expression.isEmpty()
                                      ? QObject::tr("表达式 %1").arg(step.expression)
@@ -503,6 +516,23 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         if (step.continueOnFail)
             text += QObject::tr(" · 失败也继续");
         return text;
+    }
+    case Step::Type::File: {
+        // 「「${F}」 · 移除 CRC: 开头的 · 添加 CRC:${CRC} · 冲突时转移」
+        QStringList parts{QObject::tr("「%1」").arg(step.file)};
+        if (!step.tagsRemove.isEmpty())
+            parts.append(QObject::tr("移除标签 %1").arg(step.tagsRemove.join(QStringLiteral("、"))));
+        if (!step.tagRemovePrefix.isEmpty())
+            parts.append(QObject::tr("移除 %1 开头的标签").arg(step.tagRemovePrefix));
+        if (!step.tagsAdd.isEmpty())
+            parts.append(QObject::tr("添加标签 %1").arg(step.tagsAdd.join(QStringLiteral("、"))));
+        if (step.tagConflict == Step::TagConflict::Skip)
+            parts.append(QObject::tr("冲突时跳过"));
+        else if (step.tagConflict == Step::TagConflict::Move)
+            parts.append(QObject::tr("冲突时转移"));
+        if (step.continueOnFail)
+            parts.append(QObject::tr("失败也继续"));
+        return parts.join(QStringLiteral(" · "));
     }
     case Step::Type::Checksum: {
         // 「CRC = CRC-16/MODBUS(HEX AA 55 01) · 期望 ${E}」

@@ -4,6 +4,8 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QDir>
+#include <QDirIterator>
+#include <QRegularExpression>
 #include <QDateTime>
 
 #include <QJSEngine>
@@ -423,7 +425,17 @@ void FlowRunner::advance()
                 if (block.repeat) {  // 是循环体：看要不要再来一遍
                     const Step &repeat = *block.repeat;
                     bool done = false;
-                    if (repeat.whileMode) {
+                    if (repeat.forEach) {
+                        if (block.iteration < block.items->size()) {
+                            const FolderItem &item = block.items->at(block.iteration);
+                            ++block.iteration;
+                            block.index = 0;
+                            assignFolderItem(repeat, item, block.iteration);
+                            emit logMessage(tr("第 %1/%2 个文件：%3").arg(block.iteration).arg(block.items->size()).arg(item.name));
+                            continue;
+                        }
+                        done = true;
+                    } else if (repeat.whileMode) {
                         if (repeat.times > 0 && block.iteration >= repeat.times) {
                             done = true;
                         } else {
@@ -611,6 +623,28 @@ void FlowRunner::execute(const Step &step)
         emit logMessage(expand(step.message), step.level);
         return;
     case Step::Type::Repeat:
+        if (step.forEach) {
+            QList<FolderItem> items;
+            QString error;
+            if (!listFolder(step, &items, &error)) {
+                finishFrame(Result::Failed, error);
+                return;
+            }
+            const QString folder = expand(step.forEachFolder);
+            const QString shown = step.forEachDisk ? QDir::toNativeSeparators(folder)
+                                                   : (folder.isEmpty() ? tr("未分类") : folder);
+            if (items.isEmpty()) {
+                emit logMessage(tr("文件夹「%1」中没有匹配的文件，跳过循环").arg(shown), QStringLiteral("warning"));
+                return;
+            }
+            emit logMessage(tr("开始遍历文件夹「%1」(共 %2 个文件)").arg(shown).arg(items.size()));
+            emit logMessage(tr("第 1/%1 个文件：%2").arg(items.size()).arg(items.first().name));
+            assignFolderItem(step, items.first(), 1);
+            Block block{&step.repeatSteps, 0, &step, 1};
+            block.items = std::make_shared<const QList<FolderItem>>(std::move(items));
+            m_stack.last().blocks.append(block);
+            return;
+        }
         if (step.whileMode) {
             bool matched = false;
             QString exprError;
@@ -703,6 +737,16 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::Checksum:
         startChecksum(step);
         return;
+    case Step::Type::File: {
+        QString error;
+        if (!runFileStep(step, &error)) {
+            if (step.continueOnFail)
+                emit logMessage(tr("%1，按配置继续往下").arg(error), QStringLiteral("warning"));
+            else
+                finishFrame(Result::Failed, error);
+        }
+        return;
+    }
     case Step::Type::Extension: {
         // 扩展系统已移除(#9)：老流程里的扩展步骤保留配置，运行到这里按失败处理
         const QString error = tr("扩展步骤 %1 已不再支持，请改用「执行脚本」或「HTTP 请求」步骤").arg(step.extensionStep);
@@ -1088,6 +1132,149 @@ void FlowRunner::startChecksum(const Step &step)
             advance();
         }, Qt::QueuedConnection);
     });
+}
+
+bool FlowRunner::listFolder(const Step &step, QList<FolderItem> *items, QString *error) const
+{
+    // 文件名通配符：*.bin;*.hex，不分大小写
+    QList<QRegularExpression> filters;
+    for (const QString &pattern : expand(step.forEachFilter).split(QRegularExpression(QStringLiteral("[;,\\s]+")), Qt::SkipEmptyParts))
+        filters.append(QRegularExpression(QRegularExpression::wildcardToRegularExpression(pattern),
+                                          QRegularExpression::CaseInsensitiveOption));
+    const auto accepted = [&filters](const QString &fileName) {
+        return filters.isEmpty() || std::any_of(filters.cbegin(), filters.cend(), [&](const QRegularExpression &re) {
+                   return re.match(fileName).hasMatch();
+               });
+    };
+    const QString folder = expand(step.forEachFolder).trimmed();
+
+    if (step.forEachDisk) {
+        const QFileInfo info(folder);
+        if (!info.isDir()) {
+            *error = tr("电脑上找不到文件夹「%1」").arg(QDir::toNativeSeparators(folder));
+            return false;
+        }
+        QDirIterator it(folder, QDir::Files | QDir::Readable,
+                        step.forEachRecursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
+        while (it.hasNext() && items->size() < kMaxForEachFiles) {
+            const QFileInfo file(it.next());
+            if (accepted(file.fileName()))
+                items->append({file.absoluteFilePath(), file.fileName(), file.absoluteFilePath(), file.size()});
+        }
+    } else {
+        if (!m_files) {
+            *error = tr("文件区不可用，无法遍历文件夹「%1」").arg(folder);
+            return false;
+        }
+        const QString normalized = folder.endsWith(QLatin1Char('/')) ? folder.chopped(1) : folder;
+        if (!normalized.isEmpty() && !m_files->folders().contains(normalized)) {
+            *error = tr("文件区中没有文件夹「%1」").arg(normalized);
+            return false;
+        }
+        for (int i = 0; i < m_files->count() && items->size() < kMaxForEachFiles; ++i) {
+            const FileEntry &entry = m_files->at(i);
+            const bool inside = entry.folder == normalized
+                                || (step.forEachRecursive && !normalized.isEmpty()
+                                    && entry.folder.startsWith(normalized + QLatin1Char('/')));
+            if (!inside || !accepted(entry.fileName().isEmpty() ? entry.name : entry.fileName()))
+                continue;
+            const QFileInfo file(entry.path);
+            items->append({entry.id, entry.name, entry.path, file.exists() ? file.size() : -1});
+        }
+    }
+    // 按名称自然顺序(第2段在第10段前面)，同名按路径
+    std::sort(items->begin(), items->end(), [](const FolderItem &a, const FolderItem &b) {
+        const int byName = FileStore::naturalCompare(a.name, b.name);
+        return byName != 0 ? byName < 0 : FileStore::naturalCompare(a.path, b.path) < 0;
+    });
+    return true;
+}
+
+void FlowRunner::assignFolderItem(const Step &step, const FolderItem &item, int index)
+{
+    const QStringList names = step.forEachVariables();
+    assign(names.at(0), item.key);
+    assign(names.at(1), item.name);
+    assign(names.at(2), item.path);
+    assign(names.at(3), item.size >= 0 ? QString::number(item.size) : QString());
+    assign(names.at(4), QString::number(index));
+}
+
+bool FlowRunner::runFileStep(const Step &step, QString *error)
+{
+    const QString key = expand(step.file).trimmed();
+    if (!m_files) {
+        *error = tr("文件区不可用，无法处理「%1」").arg(key);
+        return false;
+    }
+    QString findError;
+    int index = m_files->find(key, FileStore::Match::Any, &findError);
+    if (index < 0) {
+        // 也认本机路径(遍历电脑上文件夹时 ${F} 是路径)：文件区里登记了这个路径就算它
+        const QString wanted = QFileInfo(key).absoluteFilePath();
+        for (int i = 0; i < m_files->count() && index < 0; ++i) {
+            if (!m_files->at(i).path.isEmpty() && QFileInfo(m_files->at(i).path).absoluteFilePath() == wanted)
+                index = i;
+        }
+    }
+    if (index < 0) {
+        *error = QFileInfo(key).isAbsolute() ? tr("「%1」不在文件区中，请先将其添加到文件区").arg(QDir::toNativeSeparators(key))
+                                             : tr("文件操作失败：%1").arg(findError);
+        return false;
+    }
+    FileEntry entry = m_files->at(index);
+    const QStringList before = entry.tags;
+    QStringList tags;
+    QStringList removeList;
+    for (const QString &tag : step.tagsRemove)
+        removeList.append(expand(tag).trimmed());
+    const QString prefix = expand(step.tagRemovePrefix).trimmed();
+    for (const QString &tag : std::as_const(entry.tags)) {
+        if (removeList.contains(tag))
+            continue;
+        if (!prefix.isEmpty() && tag.startsWith(prefix, Qt::CaseInsensitive))
+            continue;
+        tags.append(tag);
+    }
+    // 先把要加的标签都查一遍冲突，报错时文件区一点不改
+    QStringList adding;
+    QList<int> owners;
+    for (const QString &raw : step.tagsAdd) {
+        const QString tag = expand(raw).trimmed();
+        if (tag.isEmpty() || tags.contains(tag) || adding.contains(tag))
+            continue;
+        const int owner = m_files->tagOwner(tag, entry.id);
+        if (owner >= 0) {
+            if (step.tagConflict == Step::TagConflict::Fail) {
+                *error = tr("标签「%1」已在文件「%2」上(同一标签只能标在一个文件上)").arg(tag, m_files->at(owner).name);
+                return false;
+            }
+            if (step.tagConflict == Step::TagConflict::Skip) {
+                emit logMessage(tr("标签「%1」已在文件「%2」上，跳过").arg(tag, m_files->at(owner).name),
+                                QStringLiteral("warning"));
+                continue;
+            }
+        }
+        adding.append(tag);
+        owners.append(owner);
+    }
+    for (int i = 0; i < adding.size(); ++i) {
+        if (owners.at(i) < 0)
+            continue;
+        FileEntry other = m_files->at(owners.at(i));
+        other.tags.removeAll(adding.at(i));
+        m_files->update(owners.at(i), other);
+        emit logMessage(tr("标签「%1」从文件「%2」转移过来").arg(adding.at(i), other.name));
+    }
+    tags.append(adding);
+    if (tags == before) {
+        emit logMessage(tr("文件「%1」的标签无需改动(%2)").arg(entry.name, tags.join(QStringLiteral(", "))));
+        return true;
+    }
+    entry.tags = tags;
+    m_files->update(index, entry);
+    emit logMessage(tr("文件「%1」的标签：%2").arg(entry.name, tags.isEmpty() ? tr("(无)") : tags.join(QStringLiteral(", "))));
+    return true;
 }
 
 void FlowRunner::cancelChecksum()

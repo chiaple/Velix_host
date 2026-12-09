@@ -161,7 +161,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_profiles(new Automation::ProfileStore(m_automation, m_files, m_commands, this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
-    m_runner->setFileStore(m_files);        // 「计算校验」步骤按名字 / 标签找文件区里的文件
+    m_runner->setFileStore(m_files);        // 计算校验、文件操作、遍历文件夹都要查文件区
     // 自动化的「通道数值」条件、算式里的 ch() 按通道名读数据中心：frame 负数取最新的有效值(往回最多找 10000 帧)。
     // 名字找不到再按地址(Modbus 40001)、设备给的名字找：侧边栏改了名，写地址的流程照样能用
     const Automation::ChannelReader readChannel = [this](const QString &name, qint64 frame) -> std::optional<double> {

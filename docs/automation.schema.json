@@ -70,7 +70,7 @@
         {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"},
         {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}, {"$ref": "#/$defs/script"},
         {"$ref": "#/$defs/break"}, {"$ref": "#/$defs/continue"}, {"$ref": "#/$defs/extension"},
-        {"$ref": "#/$defs/checksum"}
+        {"$ref": "#/$defs/checksum"}, {"$ref": "#/$defs/file"}
       ]
     },
     "extension": {
@@ -184,6 +184,24 @@
         "expect": {"type": "string", "description": "expected value in the output format, may contain ${var}; a mismatch fails the step"},
         "saveAs": {"$ref": "#/$defs/variableName", "description": "store the checksum written per output"},
         "sizeAs": {"$ref": "#/$defs/variableName", "description": "store the number of bytes checksummed"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": ["type", "file"],
+      "anyOf": [{"required": ["add"]}, {"required": ["remove"]}, {"required": ["removePrefix"]}],
+      "description": "change a file-area file's tags: removes first (remove, then removePrefix), then adds",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "file"},
+        "id": {"type": "string"},
+        "action": {"enum": ["tag"], "default": "tag"},
+        "file": {"type": "string", "minLength": 1, "description": "file in the file area (id, name or tag; a local path of a file-area file also works), may contain ${var}"},
+        "add": {"type": ["string", "array"], "items": {"type": "string", "minLength": 1}, "description": "tags to add, may contain ${var}"},
+        "remove": {"type": ["string", "array"], "items": {"type": "string", "minLength": 1}, "description": "tags to remove, may contain ${var}"},
+        "removePrefix": {"type": "string", "minLength": 1, "description": "remove every tag starting with this text (e.g. an old \"CRC:\" value)"},
+        "onConflict": {"enum": ["fail", "skip", "move"], "default": "fail", "description": "when another file already has a tag to add: fail the step, skip that tag, or move the tag to this file"},
         "onFail": {"enum": ["fail", "continue"], "default": "fail"}
       }
     },
@@ -308,7 +326,7 @@
     "repeat": {
       "type": "object",
       "required": ["type", "steps"],
-      "anyOf": [{"required": ["times"]}, {"required": ["until"]}, {"required": ["while"]}],
+      "anyOf": [{"required": ["times"]}, {"required": ["until"]}, {"required": ["while"]}, {"required": ["forEach"]}],
       "additionalProperties": false,
       "properties": {
         "type": {"const": "repeat"},
@@ -340,6 +358,19 @@
             "and": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "all checks hold"},
             "or": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "any check holds"},
             "condition": {"$ref": "#/$defs/condition"}
+          }
+        },
+        "forEach": {
+          "type": "object",
+          "anyOf": [{"required": ["folder"]}, {"required": ["dir"]}],
+          "additionalProperties": false,
+          "description": "run the body once per file of a folder (natural name order); not with times / until / while. Each pass sets F (file-area id, or the path for dir), F_NAME, F_PATH, F_SIZE and F_INDEX (from 1); an empty folder skips the body with a warning",
+          "properties": {
+            "folder": {"type": "string", "description": "file-area folder such as \"主控/Flash\" (empty = uncategorized), may contain ${var}"},
+            "dir": {"type": "string", "minLength": 1, "description": "folder on this computer, may contain ${var}"},
+            "filter": {"type": "string", "description": "wildcards separated by ; , or spaces, case-insensitive, e.g. \"*.bin;*.hex\""},
+            "recursive": {"type": "boolean", "default": false, "description": "include subfolders"},
+            "as": {"$ref": "#/$defs/variableName", "default": "F", "description": "variable name prefix"}
           }
         },
         "steps": {"$ref": "#/$defs/steps"}

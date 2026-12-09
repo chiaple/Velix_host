@@ -1111,6 +1111,78 @@ private:
             return parseBlock(step->repeatSteps);
         }
 
+        // foreach F in folder "固件" [filter "*.bin"] [recursive] { ... } / foreach F in dir "${BUILD_DIR}" ...
+        if (consumeIdent(QStringLiteral("foreach"))) {
+            step->type = Step::Type::Repeat;
+            step->forEach = true;
+            if (!readIdent(&step->forEachAs, QObject::tr("循环变量名")))
+                return false;
+            if (!consumeIdent(QStringLiteral("in")))
+                return fail(peek().line, QObject::tr("foreach 的变量名后应写 in"));
+            if (consumeIdent(QStringLiteral("dir")))
+                step->forEachDisk = true;
+            else if (!consumeIdent(QStringLiteral("folder")))
+                return fail(peek().line, QObject::tr("in 后应写 folder(文件区的文件夹)或 dir(电脑上的文件夹)"));
+            if (!readString(&step->forEachFolder, QObject::tr("文件夹")))
+                return false;
+            for (;;) {
+                if (consumeIdent(QStringLiteral("filter"))) {
+                    if (!readString(&step->forEachFilter, QObject::tr("文件名过滤")))
+                        return false;
+                } else if (consumeIdent(QStringLiteral("recursive"))) {
+                    step->forEachRecursive = true;
+                } else {
+                    break;
+                }
+            }
+            if (!expectSymbol(QStringLiteral("{")))
+                return false;
+            return parseBlock(step->repeatSteps);
+        }
+
+        // file tag "${F}" [remove "旧"] [remove_prefix "CRC:"] [add "CRC:${CRC}"] [on_conflict fail|skip|move] [on_fail continue]
+        if (consumeIdent(QStringLiteral("file"))) {
+            step->type = Step::Type::File;
+            if (!readIdent(&step->fileAction, QObject::tr("文件操作(tag)")))
+                return false;
+            if (step->fileAction != QLatin1String("tag"))
+                return fail(peek().line, QObject::tr("文件操作目前只支持 tag"));
+            if (!readString(&step->file, QObject::tr("文件")))
+                return false;
+            for (;;) {
+                QString text;
+                if (consumeIdent(QStringLiteral("add"))) {
+                    if (!readString(&text, QObject::tr("要添加的标签")))
+                        return false;
+                    step->tagsAdd.append(text);
+                } else if (consumeIdent(QStringLiteral("remove"))) {
+                    if (!readString(&text, QObject::tr("要移除的标签")))
+                        return false;
+                    step->tagsRemove.append(text);
+                } else if (consumeIdent(QStringLiteral("remove_prefix"))) {
+                    if (!readString(&step->tagRemovePrefix, QObject::tr("要移除的标签前缀")))
+                        return false;
+                } else if (consumeIdent(QStringLiteral("on_conflict"))) {
+                    if (consumeIdent(QStringLiteral("fail")))
+                        step->tagConflict = Step::TagConflict::Fail;
+                    else if (consumeIdent(QStringLiteral("skip")))
+                        step->tagConflict = Step::TagConflict::Skip;
+                    else if (consumeIdent(QStringLiteral("move")))
+                        step->tagConflict = Step::TagConflict::Move;
+                    else
+                        return fail(peek().line, QObject::tr("on_conflict 后只能写 fail、skip 或 move"));
+                } else if (peekIdent(QStringLiteral("on_fail"))) {
+                    if (!parseOnFail(&step->continueOnFail))
+                        return false;
+                } else {
+                    break;
+                }
+            }
+            if (step->tagsAdd.isEmpty() && step->tagsRemove.isEmpty() && step->tagRemovePrefix.isEmpty())
+                return fail(peek().line, QObject::tr("file tag 至少要写 add、remove 或 remove_prefix 中的一项"));
+            return true;
+        }
+
         if (consumeIdent(QStringLiteral("repeat"))) {
             step->type = Step::Type::Repeat;
             if (peek().kind == Token::Kind::Number) {

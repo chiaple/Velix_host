@@ -13,6 +13,7 @@
 #include <QMessageBox>
 #include <QFontDatabase>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QToolButton>
 #include <QPlainTextEdit>
 #include <QFormLayout>
@@ -317,7 +318,47 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_repeatMode->addItem(tr("仅按固定次数"));
         m_repeatMode->addItem(tr("满足条件时结束循环（until）"));
         m_repeatMode->addItem(tr("当条件满足时循环（while）"));
-        m_repeatMode->setCurrentIndex(step.whileMode ? 2 : step.hasUntil ? 1 : 0);
+        m_repeatMode->addItem(tr("遍历文件夹中的文件"));
+        m_repeatMode->setCurrentIndex(step.forEach ? 3 : step.whileMode ? 2 : step.hasUntil ? 1 : 0);
+        // 遍历文件夹
+        m_eachSource = new QComboBox(this);
+        m_eachSource->setObjectName(QStringLiteral("eachSource"));
+        m_eachSource->addItem(tr("文件区的文件夹"));
+        m_eachSource->addItem(tr("电脑上的文件夹"));
+        m_eachSource->setCurrentIndex(step.forEachDisk ? 1 : 0);
+        m_eachFolder = new QComboBox(this);
+        m_eachFolder->setObjectName(QStringLiteral("eachFolder"));
+        m_eachFolder->setEditable(true);  // 也可以写 ${变量}
+        for (const QString &folder : files ? files->folders() : QStringList()) {
+            if (!folder.isEmpty())
+                m_eachFolder->addItem(folder);
+        }
+        for (const QString &name : variableNames)
+            m_eachFolder->addItem(QStringLiteral("${%1}").arg(name));
+        m_eachFolder->setCurrentText(step.forEachDisk ? QString() : step.forEachFolder);
+        m_eachFolder->lineEdit()->setPlaceholderText(tr("留空表示「未分类」"));
+        m_eachDir = new QLineEdit(step.forEachDisk ? step.forEachFolder : QString(), this);
+        m_eachDir->setObjectName(QStringLiteral("eachDir"));
+        m_eachDir->setPlaceholderText(tr("例如 ${BUILD_DIR}/output"));
+        m_eachDirRow = withVariableButton(m_eachDir, allVariables, this);
+        auto *browseDir = new QToolButton(this);
+        browseDir->setText(tr("选择…"));
+        connect(browseDir, &QToolButton::clicked, this, [this] {
+            const QString dir = QFileDialog::getExistingDirectory(this, tr("选择文件夹"), m_eachDir->text());
+            if (!dir.isEmpty())
+                m_eachDir->setText(dir);
+        });
+        m_eachDirRow->addWidget(browseDir);
+        m_eachFilter = new QLineEdit(step.forEachFilter, this);
+        m_eachFilter->setObjectName(QStringLiteral("eachFilter"));
+        m_eachFilter->setPlaceholderText(tr("例如 *.bin;*.hex，留空表示全部文件"));
+        m_eachRecursive = new QCheckBox(tr("包含子文件夹"), this);
+        m_eachRecursive->setChecked(step.forEachRecursive);
+        m_eachAs = new QLineEdit(step.forEachAs, this);
+        m_eachAs->setObjectName(QStringLiteral("eachAs"));
+        m_eachNote = new QLabel(this);
+        m_eachNote->setProperty("role", "note");
+        m_eachNote->setWordWrap(true);
         m_match = new MatchEditor(this);
         m_match->setVariables(allVariables);
         m_match->setValue(step.extract, step.condition);
@@ -330,6 +371,18 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         HelpText::attach(note);
         m_form->addRow(tr("循环方式"), m_repeatMode);
         m_form->addRow(tr("最大次数"), m_times);
+        m_form->addRow(tr("文件夹来源"), m_eachSource);
+        m_form->addRow(tr("文件夹"), m_eachFolder);
+        m_form->addRow(tr("文件夹路径"), m_eachDirRow);
+        m_form->addRow(tr("文件名过滤"), m_eachFilter);
+        m_form->addRow(QString(), m_eachRecursive);
+        m_form->addRow(tr("当前文件变量"), m_eachAs);
+        m_form->addRow(m_eachNote);
+        connect(m_eachSource, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        connect(m_eachFolder, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
+        for (QLineEdit *edit : {m_eachDir, m_eachFilter, m_eachAs})
+            connect(edit, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_eachRecursive, &QCheckBox::toggled, this, &StepDialog::refresh);
         addCheckSource();
         m_form->addRow(m_match);
         addMoreChecks(true);
@@ -740,6 +793,55 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         });
         break;
     }
+    case Step::Type::File: {
+        // 要处理的文件：循环变量(${F})、文件区里的文件名，也可以手写标签或 ${变量}
+        m_fileTarget = new QComboBox(this);
+        m_fileTarget->setObjectName(QStringLiteral("fileTarget"));
+        m_fileTarget->setEditable(true);
+        for (const QString &name : variableNames)
+            m_fileTarget->addItem(QStringLiteral("${%1}").arg(name));
+        for (int i = 0; files && i < files->count(); ++i)
+            m_fileTarget->addItem(files->at(i).name);
+        m_fileTarget->setCurrentText(step.file);
+        const auto tagEdit = [this](const QStringList &tags, const QString &name, const QString &placeholder) {
+            auto *edit = new QLineEdit(tags.join(QStringLiteral(", ")), this);
+            edit->setObjectName(name);
+            edit->setPlaceholderText(placeholder);
+            connect(edit, &QLineEdit::textChanged, this, &StepDialog::refresh);
+            return edit;
+        };
+        m_tagsAdd = tagEdit(step.tagsAdd, QStringLiteral("tagsAdd"), tr("例如 CRC:${CRC}；多个用逗号分隔"));
+        m_tagsRemove = tagEdit(step.tagsRemove, QStringLiteral("tagsRemove"), tr("可选；多个用逗号分隔"));
+        m_tagPrefix = new QLineEdit(step.tagRemovePrefix, this);
+        m_tagPrefix->setObjectName(QStringLiteral("tagPrefix"));
+        m_tagPrefix->setPlaceholderText(tr("可选；例如 CRC:，先移除旧的校验码标签再添加新的"));
+        m_tagConflict = new QComboBox(this);
+        m_tagConflict->setObjectName(QStringLiteral("tagConflict"));
+        m_tagConflict->addItem(tr("按失败处理"));
+        m_tagConflict->addItem(tr("跳过该标签"));
+        m_tagConflict->addItem(tr("从原文件转移到此文件"));
+        m_tagConflict->setCurrentIndex(int(step.tagConflict));
+        m_tagConflict->setToolTip(tr("同一标签只能标在一个文件上；要添加的标签已在其他文件上时的处理方式"));
+        m_onFail = new QComboBox(this);
+        m_onFail->addItem(tr("流程失败"));
+        m_onFail->addItem(tr("记录并继续"));
+        m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
+        auto *note = new QLabel(tr("先移除标签，再添加标签。文件可写文件区中文件的名称、标签，或「遍历文件夹」循环中的 ${F}"), this);
+        note->setProperty("role", "commandContent");
+        note->setWordWrap(true);
+        HelpText::attach(note);
+        m_form->addRow(tr("文件"), m_fileTarget);
+        m_form->addRow(tr("移除标签"), m_tagsRemove);
+        m_form->addRow(tr("移除前缀"), m_tagPrefix);
+        m_form->addRow(tr("添加标签"), m_tagsAdd);
+        m_form->addRow(tr("标签冲突时"), m_tagConflict);
+        m_form->addRow(tr("失败处理"), m_onFail);
+        m_form->addRow(note);
+        connect(m_fileTarget, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
+        connect(m_tagPrefix, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_tagConflict, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        break;
+    }
     case Step::Type::Checksum: {
         m_checksumSource = new QComboBox(this);
         m_checksumSource->setObjectName(QStringLiteral("checksumSource"));
@@ -1000,10 +1102,23 @@ QJsonObject StepDialog::buildJson() const
         break;
     }
     case Step::Type::Repeat: {
-        json.insert("times", m_times->value());
+        json.remove("times");
         json.remove("until");
         json.remove("while");
+        json.remove("forEach");
         const int mode = m_repeatMode->currentIndex();
+        if (mode == 3) {
+            const bool disk = m_eachSource->currentIndex() == 1;
+            QJsonObject each{{disk ? "dir" : "folder", disk ? m_eachDir->text().trimmed() : m_eachFolder->currentText().trimmed()}};
+            if (!m_eachFilter->text().trimmed().isEmpty())
+                each.insert("filter", m_eachFilter->text().trimmed());
+            if (m_eachRecursive->isChecked())
+                each.insert("recursive", true);
+            each.insert("as", m_eachAs->text().trimmed());
+            json.insert("forEach", each);
+            break;
+        }
+        json.insert("times", m_times->value());
         if (mode == 1 || mode == 2) {
             QJsonObject cond;
             if (m_checkSource->currentIndex() == 2) {
@@ -1147,6 +1262,30 @@ QJsonObject StepDialog::buildJson() const
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
     }
+    case Step::Type::File: {
+        const auto tags = [](const QLineEdit *edit) {
+            QJsonArray list;
+            for (const QString &tag : edit->text().split(QRegularExpression(QStringLiteral("[,，、]")), Qt::SkipEmptyParts)) {
+                if (!tag.trimmed().isEmpty())
+                    list.append(tag.trimmed());
+            }
+            return list;
+        };
+        json.insert("file", m_fileTarget->currentText().trimmed());
+        json.insert("action", "tag");
+        for (const char *key : {"add", "remove", "removePrefix"})
+            json.remove(QLatin1String(key));
+        if (const QJsonArray add = tags(m_tagsAdd); !add.isEmpty())
+            json.insert("add", add);
+        if (const QJsonArray remove = tags(m_tagsRemove); !remove.isEmpty())
+            json.insert("remove", remove);
+        if (!m_tagPrefix->text().trimmed().isEmpty())
+            json.insert("removePrefix", m_tagPrefix->text().trimmed());
+        static const char *const conflicts[] = {"fail", "skip", "move"};
+        json.insert("onConflict", QLatin1String(conflicts[m_tagConflict->currentIndex()]));
+        json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
+        break;
+    }
     case Step::Type::Checksum: {
         for (const char *key : {"file", "fileBy", "path", "hex", "text", "model", "spec", "range", "output", "expect",
                                 "saveAs", "sizeAs"})
@@ -1255,6 +1394,13 @@ void StepDialog::refresh()
     }
     if (m_step.type == Step::Type::Call && m_flow->count() == 0)
         error = tr("暂无可调用的其他流程，请先新建");
+    if (m_step.type == Step::Type::File && error.isEmpty()) {
+        if (m_fileTarget->currentText().trimmed().isEmpty())
+            error = tr("请选择或填写要处理的文件");
+        else if (m_tagsAdd->text().trimmed().isEmpty() && m_tagsRemove->text().trimmed().isEmpty()
+                 && m_tagPrefix->text().trimmed().isEmpty())
+            error = tr("请至少填写一项：添加标签、移除标签或移除前缀");
+    }
     if (m_step.type == Step::Type::Checksum) {
         const int source = m_checksumSource->currentIndex();
         m_form->setRowVisible(m_fileBy, source == 0);
@@ -1278,7 +1424,26 @@ void StepDialog::refresh()
     if (m_onTimeout)
         m_form->setRowVisible(m_gotoTarget, m_onTimeout->currentIndex() == 2);
     const bool checkExpr = m_checkSource && m_checkSource->currentIndex() == 2;
-    const bool checkingRepeat = !m_repeatMode || m_repeatMode->currentIndex() != 0;
+    const int repeatMode = m_repeatMode ? m_repeatMode->currentIndex() : -1;
+    const bool checkingRepeat = !m_repeatMode || repeatMode == 1 || repeatMode == 2;
+    if (m_eachSource) {
+        const bool each = repeatMode == 3;
+        const bool disk = m_eachSource->currentIndex() == 1;
+        m_form->setRowVisible(m_times, !each);
+        m_form->setRowVisible(m_eachSource, each);
+        m_form->setRowVisible(m_eachFolder, each && !disk);
+        m_form->setRowVisible(m_eachDirRow, each && disk);
+        m_form->setRowVisible(m_eachFilter, each);
+        m_form->setRowVisible(m_eachRecursive, each);
+        m_form->setRowVisible(m_eachAs, each);
+        m_form->setRowVisible(m_eachNote, each);
+        const QString as = m_eachAs->text().trimmed();
+        m_eachNote->setText(tr("每个文件执行一遍循环体，当前文件存入变量：${%1} 文件(文件区为文件编号，电脑上为完整路径)、"
+                               "${%1_NAME} 名称、${%1_PATH} 本机路径、${%1_SIZE} 字节数、${%1_INDEX} 序号")
+                                .arg(as.isEmpty() ? QStringLiteral("F") : as));
+        if (each && disk && m_eachDir->text().trimmed().isEmpty())
+            error = tr("请填写或选择电脑上的文件夹");
+    }
     if (m_checkSource) {
         m_form->setRowVisible(m_checkSource, checkingRepeat);
         m_form->setRowVisible(m_checkVariable, checkingRepeat && m_checkSource->currentIndex() == 1);
@@ -1287,7 +1452,7 @@ void StepDialog::refresh()
         m_form->setRowVisible(m_match, checkingRepeat && !checkExpr);
         if (m_more)
             m_form->setRowVisible(m_more, checkingRepeat && !checkExpr);
-        if (m_repeatMode && m_repeatMode->currentIndex() == 0 && m_times->value() == 0)
+        if (repeatMode == 0 && m_times->value() == 0)
             error = tr("选择「不限次数」时须设置循环条件（until 或 while），否则无法终止");
         if (checkingRepeat && checkExpr && m_expr->text().trimmed().isEmpty() && error.isEmpty())
             error = tr("请输入条件表达式");
