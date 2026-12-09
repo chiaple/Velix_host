@@ -110,6 +110,8 @@ void MainWindow::connectChannels()
             m_workspace, &Workspace::fillWaveformMenu, Qt::DirectConnection);
     connect(findChild<ChannelPanel *>(), &ChannelPanel::channelSendRequested,
             this, &MainWindow::configureChannelSend);
+    findChild<ChannelPanel *>()->setCanWriteValue([this](int channel) { return canWriteModbusChannel(channel); });
+    connect(findChild<ChannelPanel *>(), &ChannelPanel::writeValueRequested, this, &MainWindow::writeModbusChannel);
     for (ChannelSender *sender : m_channelSenders) wireChannelSender(sender);
     // 流程往在线文件夹上传了文件：文件区重新读那个文件夹(#13)
     connect(m_runner, &Automation::FlowRunner::onlineFolderChanged, m_filePanel, &FilePanel::rereadAfterChange);

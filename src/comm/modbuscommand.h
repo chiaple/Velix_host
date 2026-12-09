@@ -43,5 +43,10 @@ bool parseCommand(const QString &line, const QList<Point> &points, CommandReques
 QStringList decodeRead(const CommandRequest &request, const QByteArray &data);
 // 值的写法：整数原样，小数最多 10 位有效数字
 QString formatValue(double value);
+// 测点能不能写：线圈、保持寄存器能写，离散输入、输入寄存器只读
+bool isWritable(const Point &point);
+// 写这个测点的命令：点名能直接当目标(不含空白)就写点名(类型、字节序、倍率随测点)；
+// 否则写 Modscan 地址并带上类型、字节序(这时不换算倍率，写的是原始值)
+QString writeCommand(const Point &point, const QString &value);
 
 }  // namespace Modbus

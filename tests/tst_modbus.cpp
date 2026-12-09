@@ -126,6 +126,7 @@ class TestModbus : public QObject
 private slots:
     void buildsFrames();
     void parsesCommands();
+    void writeCommandForPoint();
     void sourceRunsCommands();
     void rangePointsLikeModscan();
     void parsesResponses();
@@ -364,6 +365,38 @@ void TestModbus::rangePointsLikeModscan()
     // 到头了：只给放得下的
     QCOMPARE(Modbus::rangePoints(Modbus::Function::HoldingRegisters, 65534, 5, Modbus::ValueType::UInt16).size(), 2);
     QCOMPARE(Modbus::rangePoints(Modbus::Function::HoldingRegisters, 65535, 2, Modbus::ValueType::UInt32).size(), 0);
+}
+
+// 通道右键「写入值…」：点名能当目标就写点名；带空格的写 Modscan 地址并带上类型、字节序；只读的表不能写
+void TestModbus::writeCommandForPoint()
+{
+    Modbus::Point speed;
+    speed.name = QStringLiteral("转速");
+    speed.address = 100;
+    speed.type = Modbus::ValueType::Float32;
+    speed.order = Modbus::WordOrder::CDAB;
+    QCOMPARE(Modbus::writeCommand(speed, QStringLiteral("12.5")), QStringLiteral("W 转速 12.5"));
+    Modbus::CommandRequest request;
+    QString error;
+    QVERIFY2(Modbus::parseCommand(Modbus::writeCommand(speed, QStringLiteral("12.5")), {speed}, &request, &error), qPrintable(error));
+    QCOMPARE(request.function, quint8(16));
+
+    Modbus::Point spaced = speed;
+    spaced.name = QStringLiteral("电机 转速");
+    QCOMPARE(Modbus::writeCommand(spaced, QStringLiteral("1.5")), QStringLiteral("W 40101 1.5 float cdab"));
+    QVERIFY2(Modbus::parseCommand(Modbus::writeCommand(spaced, QStringLiteral("1.5")), {spaced}, &request, &error), qPrintable(error));
+
+    Modbus::Point coil;
+    coil.function = Modbus::Function::Coils;
+    coil.address = 4;
+    coil.name = QString();
+    QCOMPARE(Modbus::writeCommand(coil, QStringLiteral("1")), QStringLiteral("W 00005 1"));
+    QVERIFY(Modbus::isWritable(coil) && Modbus::isWritable(speed));
+    Modbus::Point input;
+    input.function = Modbus::Function::InputRegisters;
+    QVERIFY(!Modbus::isWritable(input));
+    input.function = Modbus::Function::DiscreteInputs;
+    QVERIFY(!Modbus::isWritable(input));
 }
 
 QTEST_GUILESS_MAIN(TestModbus)

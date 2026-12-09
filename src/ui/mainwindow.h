@@ -148,6 +148,9 @@ private:
     // 单次触发等到了、触发设置里勾了「自动存成 CSV」：把这一屏存进数据文件夹的 captures
     void exportTriggerCapture(qint64 firstFrame, qint64 lastFrame);
     void configureChannelSend(int channelIndex);
+    // 通道右键「写入值…」：已连接 Modbus、通道是线圈或保持寄存器时可用，填值后发 W 命令(#15)
+    bool canWriteModbusChannel(int channelIndex) const;
+    void writeModbusChannel(int channelIndex);
     void wireChannelSender(ChannelSender *sender);
     ChannelSender *channelSenderFor(const QString &id) const;
     void saveChannelSendProfiles();

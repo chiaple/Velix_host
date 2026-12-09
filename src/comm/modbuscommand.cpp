@@ -64,6 +64,26 @@ QString formatValue(double value)
     return QString::number(value, 'g', 10);
 }
 
+bool isWritable(const Point &point)
+{
+    return point.function == Function::Coils || point.function == Function::HoldingRegisters;
+}
+
+QString writeCommand(const Point &point, const QString &value)
+{
+    static const QRegularExpression space(QStringLiteral("\\s"));
+    const QString name = point.name.trimmed();
+    if (!name.isEmpty() && !name.contains(space))
+        return QStringLiteral("W %1 %2").arg(name, value);
+    QString line = QStringLiteral("W %1 %2").arg(modscanName(point.function, point.address), value);
+    if (!point.isBit()) {
+        line += QLatin1Char(' ') + typeName(point.type);
+        if (point.registers() > 1)
+            line += point.order == WordOrder::CDAB ? QStringLiteral(" cdab") : QStringLiteral(" abcd");
+    }
+    return line;
+}
+
 bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandRequest *out, QString *error)
 {
     const QString line = lineArg.trimmed();

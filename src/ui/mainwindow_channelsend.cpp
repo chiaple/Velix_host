@@ -60,6 +60,7 @@
 #include "comm/customprotocol.h"
 #include "comm/customprotocolstore.h"
 #include "comm/modbussource.h"
+#include "comm/modbuscommand.h"
 #include "comm/filetransfer.h"
 #include "comm/datasource.h"
 #include "comm/recording.h"
@@ -472,4 +473,65 @@ void MainWindow::configureChannelSend(int channelIndex)
         dialog.accept();
     });
     dialog.exec();
+}
+
+namespace {
+
+// 通道对应的 Modbus 测点：按通道地址(Modscan 写法)在读取列表里找
+std::optional<Modbus::Point> modbusPointFor(const QList<Modbus::Point> &points, const QString &address)
+{
+    if (address.isEmpty())
+        return std::nullopt;
+    for (const Modbus::Point &point : points) {
+        if (Modbus::modscanName(point.function, point.address) == address)
+            return point;
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+bool MainWindow::canWriteModbusChannel(int channelIndex) const
+{
+    if (!qobject_cast<ModbusSource *>(activeSource()) || channelIndex < 0 || channelIndex >= m_store->count())
+        return false;
+    for (ConnectionPanel *panel : m_panels) {
+        if (auto *modbus = qobject_cast<ModbusPanel *>(panel)) {
+            const auto point = modbusPointFor(modbus->points(), m_store->channel(channelIndex).address);
+            return point && Modbus::isWritable(*point);
+        }
+    }
+    return false;
+}
+
+void MainWindow::writeModbusChannel(int channelIndex)
+{
+    if (!canWriteModbusChannel(channelIndex))
+        return;
+    std::optional<Modbus::Point> point;
+    for (ConnectionPanel *panel : std::as_const(m_panels)) {
+        if (auto *modbus = qobject_cast<ModbusPanel *>(panel))
+            point = modbusPointFor(modbus->points(), m_store->channel(channelIndex).address);
+    }
+    if (!point)
+        return;
+    const ChannelStore::Channel &channel = m_store->channel(channelIndex);
+    const QString title = tr("写入 Modbus 测点");
+    const QString label = tr("「%1」(%2)写入值：").arg(channel.name, channel.address);
+    QString value;
+    bool ok = false;
+    if (point->isBit()) {
+        const QStringList items = {tr("1(接通)"), tr("0(断开)")};
+        const float current = m_store->latestValue(channelIndex);
+        const QString chosen = QInputDialog::getItem(this, title, label, items, current == 0.0f ? 1 : 0, false, &ok);
+        value = chosen == items.first() ? QStringLiteral("1") : QStringLiteral("0");
+    } else {
+        const float current = m_store->latestValue(channelIndex);
+        const QString initial = std::isfinite(current) ? Modbus::formatValue(double(current)) : QString();
+        value = QInputDialog::getText(this, title, label, QLineEdit::Normal, initial, &ok).trimmed();
+    }
+    if (!ok || value.isEmpty())
+        return;
+    const QString line = Modbus::writeCommand(*point, value);
+    sendManual((line + QLatin1Char('\n')).toUtf8(), line);  // 跟手动发送一样，流程运行中按设置确认
 }

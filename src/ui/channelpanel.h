@@ -32,13 +32,19 @@ signals:
     // 右键「添加到波形」：menu 是空的子菜单，接收方(工作台)往里面填目标波形。必须直接连接(同一线程，马上填好)
     void waveformMenuRequested(QMenu *menu, const QList<int> &channels);
     void channelSendRequested(int channelIndex);
+    void writeValueRequested(int channelIndex);  // 右键「写入值…」(可写的 Modbus 测点)
     void countChanged(int count);  // 通道数变了，侧边栏写到标签上
 
 protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
 
+public:
+    // 这个通道能不能「写入值…」(主窗口按当前连接判断：已连接 Modbus、通道是线圈或保持寄存器)
+    void setCanWriteValue(std::function<bool(int)> canWrite) { m_canWriteValue = std::move(canWrite); }
+
 private:
+    std::function<bool(int)> m_canWriteValue;
     std::function<QList<int>()> m_selectedChannels;
     ChannelProfiles *m_profiles = nullptr;
     ChannelListModel *m_model = nullptr;
