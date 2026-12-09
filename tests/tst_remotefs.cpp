@@ -907,15 +907,35 @@ void TestRemoteFs::onlineFilesStayInOnlineFolders()
     QCOMPARE(store.at(1).name, QStringLiteral("kept"));
     QVERIFY(store.at(1).remote.isEmpty());  // 本机有副本：变成普通本机文件
 
-    // 没保存的在线文件挪不进本机文件夹；挪到在线文件夹的子文件夹可以
+    // 在线文件是在线位置上的真实文件：不能挪进本机文件夹，也不能在文件区里挪到别的在线文件夹(位置跟着在线位置走)
     const QString local = store.addFolder(QStringLiteral("flash"));
     store.moveToFolder(store.at(0).id, local);
     QCOMPARE(store.at(0).folder, nas);
     const QString sub = store.addFolder(QStringLiteral("子"), nas);
     store.moveToFolder(store.at(0).id, sub);
-    QCOMPARE(store.at(0).folder, sub);
+    QCOMPARE(store.at(0).folder, nas);
     QVERIFY(store.isOnlineFolder(sub));
     QVERIFY(!store.isOnlineFolder(local));
+
+    // 导入的文件不能挪进在线文件夹、关联文件夹；在线文件夹里老版本留下的本机文件可以挪出来
+    FileEntry loose;
+    loose.name = QStringLiteral("loose");
+    loose.path = saved;
+    loose.id = store.add(loose);
+    store.moveToFolder(loose.id, nas);
+    QVERIFY(store.at(store.indexOf(loose.id)).folder.isEmpty());
+    store.moveToFolder(loose.id, local);
+    QCOMPARE(store.at(store.indexOf(loose.id)).folder, local);
+    FileEntry legacy = loose;
+    legacy.id.clear();
+    legacy.folder = nas;
+    legacy.id = store.add(legacy);
+    store.moveToFolder(legacy.id, local);
+    QCOMPARE(store.at(store.indexOf(legacy.id)).folder, local);
+    // 文件夹也不能挪进在线文件夹；在线文件夹的子文件夹不能挪出来
+    QVERIFY(!store.moveFolder(local, nas));
+    QVERIFY(!store.moveFolder(sub, QString()));
+    QVERIFY(!store.renameFolder(sub, QStringLiteral("改名")));
 }
 
 // 保存到本机的进度文字：百分比 · 已下 / 总大小 · 速度；还没收到数据是「正在连接…」；进度只在内存里

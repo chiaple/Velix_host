@@ -1407,6 +1407,27 @@ private slots:
                                              {QStringLiteral("mode"), QStringLiteral("light")}}},
                                 host).ok);
         QCOMPARE(uiLog, QStringLiteral("set_theme"));
+
+        // 文件区三种文件不混放：不能往在线文件夹里加导入的文件、建子文件夹
+        files.addFolder(QStringLiteral("云"));
+        files.setFolderRemote(QStringLiteral("云"), QStringLiteral("c1:/"));
+        const auto addInto = Ai::executeTool(
+            {QStringLiteral("g1"), QStringLiteral("manage_files_and_recording"),
+             QJsonObject{{QStringLiteral("action"), QStringLiteral("add_file")},
+                         {QStringLiteral("path"), QStringLiteral("/tmp/x.bin")},
+                         {QStringLiteral("folder"), QStringLiteral("云")}}},
+            host);
+        QVERIFY(!addInto.ok);
+        QVERIFY2(addInto.output.contains(QStringLiteral("online folders")), qPrintable(addInto.output));
+        const auto folderInto = Ai::executeTool(
+            {QStringLiteral("g2"), QStringLiteral("manage_files_and_recording"),
+             QJsonObject{{QStringLiteral("action"), QStringLiteral("add_folder")},
+                         {QStringLiteral("name"), QStringLiteral("子")},
+                         {QStringLiteral("parent_folder"), QStringLiteral("云")}}},
+            host);
+        QVERIFY(!folderInto.ok);
+        QVERIFY2(folderInto.output.contains(QStringLiteral("online folders")), qPrintable(folderInto.output));
+        QVERIFY(!files.folders().contains(QStringLiteral("云/子")));
     }
 
     void httpRequestAndLocalFilesTools()

@@ -14,9 +14,11 @@
 
 QString FilePanel::placeTarget(const QString &folder) const
 {
-    // 关联本机目录的文件夹跟着电脑上的目录走，不能往里加东西：加在它旁边
-    const QString root = m_store->linkedRoot(folder);
-    return root.isEmpty() ? folder : FileStore::folderParent(root);
+    // 关联新目录、添加在线文件夹不嵌进关联 / 在线文件夹里：加在最上层那个旁边
+    QString f = folder;
+    while (!f.isEmpty() && m_store->isSourceFolder(f))
+        f = FileStore::folderParent(f);
+    return f;
 }
 
 void FilePanel::linkLocalFolder(const QString &parent)
@@ -35,14 +37,23 @@ void FilePanel::linkLocalFolder(const QString &parent)
 QString FilePanel::linkDirectory(const QString &dir, const QString &parent)
 {
     const QString target = placeTarget(parent);
-    if (m_store->isOnlineFolder(target)) {
-        showMessage(tr("在线文件夹中不能关联本机目录"), true);
-        return QString();
-    }
     const QString clean = QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
     for (const QString &f : m_store->folders()) {
         if (m_store->folderLocalPath(f) == clean) {
             showMessage(tr("目录「%1」已关联到文件夹「%2」").arg(QDir::toNativeSeparators(clean), f), true);
+            return QString();
+        }
+    }
+    // 跟已关联的目录重叠(在它里面或包含它)：同一个文件会出现两次，在一处删除另一处也没了
+    for (const QString &f : m_store->folders()) {
+        if (m_store->linkedRoot(f) != f)
+            continue;
+        const QString other = m_store->folderLocalPath(f);
+        if ((clean + QLatin1Char('/')).startsWith(other + QLatin1Char('/'))
+            || (other + QLatin1Char('/')).startsWith(clean + QLatin1Char('/'))) {
+            showMessage(tr("目录「%1」与已关联的「%2」重叠，不能再关联").arg(QDir::toNativeSeparators(clean),
+                                                                            QDir::toNativeSeparators(other)),
+                        true);
             return QString();
         }
     }

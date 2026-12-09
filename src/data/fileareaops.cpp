@@ -122,11 +122,7 @@ FileAreaOps::Kind FileAreaOps::fileKind(const QString &fileId) const
 
 bool FileAreaOps::isSourceRoot(const QString &folder) const
 {
-    if (folder.isEmpty())
-        return false;
-    if (m_files->linkedRoot(folder) == folder)
-        return true;
-    return !m_files->folderRemote(folder).isEmpty() && !m_files->isOnlineFolder(FileStore::folderParent(folder));
+    return m_files->isSourceRoot(folder);
 }
 
 QString FileAreaOps::localDirOf(const QString &folder) const

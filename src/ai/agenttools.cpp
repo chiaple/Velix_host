@@ -46,6 +46,16 @@ namespace Ai {
 
 namespace {
 
+// 文件区三种东西不混放：关联文件夹、在线文件夹里是真实文件，AI 只能改导入的零散文件和普通文件夹
+const QString kSourceFolderRefusal = QStringLiteral(
+    "Linked folders and online folders contain real files on this computer or in the online location; "
+    "files cannot be moved into or out of them, and their subfolders cannot be created, renamed or removed here. "
+    "Ask the user to do it in the file area, where it changes the real files.");
+
+}  // namespace
+
+namespace {
+
 QJsonObject stringProp(const QString &desc)
 {
     return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
@@ -1604,6 +1614,8 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                     fe.name = fe.fileName();
                 if (fe.path.isEmpty())
                     return {false, QStringLiteral("File path is required.")};
+                if (host.files->isSourceFolder(fe.folder))
+                    return {false, kSourceFolderRefusal};
                 const QString newId = host.files->add(fe);
                 return {true, QStringLiteral("Added file '%1' (%2).").arg(newId, fe.name)};
             }
@@ -1612,6 +1624,13 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                 if (idx < 0)
                     return {false, QStringLiteral("File not found.")};
                 FileEntry fe = host.files->at(idx);
+                if (args.contains(QStringLiteral("path")) && !fe.remote.isEmpty())
+                    return {false, QStringLiteral("The path of an online file cannot be changed.")};
+                if (args.contains(QStringLiteral("path")) && host.files->isLinkedFolder(fe.folder))
+                    return {false, QStringLiteral("Files in a linked folder follow the directory on this computer; their path cannot be changed.")};
+                if (args.contains(QStringLiteral("folder"))
+                    && !host.files->canMoveTo(fe, args.value(QStringLiteral("folder")).toString().trimmed()))
+                    return {false, kSourceFolderRefusal};
                 if (args.contains(QStringLiteral("name"))) fe.name = args.value(QStringLiteral("name")).toString();
                 if (args.contains(QStringLiteral("path"))) fe.path = args.value(QStringLiteral("path")).toString();
                 if (args.contains(QStringLiteral("folder"))) fe.folder = args.value(QStringLiteral("folder")).toString();
@@ -1632,6 +1651,8 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                 return {true, QStringLiteral("Removed file.")};
             }
             if (action == QLatin1String("add_folder")) {
+                if (host.files->isSourceFolder(args.value(QStringLiteral("parent_folder")).toString()))
+                    return {false, kSourceFolderRefusal};
                 const QString created = host.files->addFolder(args.value(QStringLiteral("name")).toString(),
                                                               args.value(QStringLiteral("parent_folder")).toString());
                 if (created.isEmpty())
@@ -1639,16 +1660,26 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                 return {true, QStringLiteral("Added folder '%1'.").arg(created)};
             }
             if (action == QLatin1String("rename_folder")) {
+                const QString target = args.value(QStringLiteral("folder")).toString();
+                if (host.files->isSourceFolder(target) && !host.files->isSourceRoot(target))
+                    return {false, kSourceFolderRefusal};
                 if (!host.files->renameFolder(args.value(QStringLiteral("folder")).toString(),
                                               args.value(QStringLiteral("name")).toString()))
                     return {false, QStringLiteral("Failed to rename folder.")};
                 return {true, QStringLiteral("Renamed folder.")};
             }
             if (action == QLatin1String("remove_folder")) {
+                if (host.files->isSourceFolder(args.value(QStringLiteral("folder")).toString()))
+                    return {false, kSourceFolderRefusal};
                 host.files->removeFolder(args.value(QStringLiteral("folder")).toString());
                 return {true, QStringLiteral("Removed folder.")};
             }
             if (action == QLatin1String("move_file")) {
+                const int idx = host.files->indexOf(args.value(QStringLiteral("id")).toString().trimmed());
+                if (idx < 0)
+                    return {false, QStringLiteral("File not found.")};
+                if (!host.files->canMoveTo(host.files->at(idx), args.value(QStringLiteral("folder")).toString().trimmed()))
+                    return {false, kSourceFolderRefusal};
                 host.files->moveToFolder(args.value(QStringLiteral("id")).toString(),
                                          args.value(QStringLiteral("folder")).toString());
                 return {true, QStringLiteral("Moved file to folder.")};

@@ -926,6 +926,8 @@ void TestFilePanel::linkedFolderEditsRealFiles()
     auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
     const QString folder = panel.linkDirectory(dir.path());
     QVERIFY(!folder.isEmpty());
+    // 跟已关联的目录重叠的不能再关联(同一个文件会出现两次)
+    QVERIFY(panel.linkDirectory(dir.filePath(QStringLiteral("sub"))).isEmpty());
 
     // 子文件夹菜单：能新建、删除
     panel.openFolder(folder + QStringLiteral("/sub"));

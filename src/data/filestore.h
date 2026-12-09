@@ -132,6 +132,13 @@ public:
     // 关联本机目录的最上层文件夹(就是用户「关联」的那个)；不是关联目录返回空
     QString linkedRoot(const QString &folder) const;
     void setFolderLocalPath(const QString &folder, const QString &dir);
+    // 关联文件夹或在线文件夹(连同子文件夹)：里面是真实文件。文件区有三种东西不混放：
+    // 关联的本机文件、在线文件、导入的零散文件(其余文件夹)
+    bool isSourceFolder(const QString &folder) const { return isLinkedFolder(folder) || isOnlineFolder(folder); }
+    // 关联进来 / 连接进来的那一层(重命名只改文件区里的名字，删除是断开)
+    bool isSourceRoot(const QString &folder) const;
+    // 文件能不能挪到 folder：只有导入的零散文件能挪，且只能挪进普通文件夹
+    bool canMoveTo(const FileEntry &file, const QString &folder) const;
     // 按真实目录同步关联文件夹(连同子目录)：新文件加进来，磁盘上没了的移除，新子目录建子文件夹，
     // 已有条目的标签、收藏、显示名保留。跳过隐藏和临时文件(.DS_Store、Thumbs.db、*.part、*.tmp)
     struct LocalSyncResult

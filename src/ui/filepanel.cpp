@@ -1150,8 +1150,8 @@ bool FilePanel::canDropInto(const QString &targetFolder, const QMimeData *mime) 
         const QString dragged = QString::fromUtf8(mime->data(QLatin1String(kFolderMime)));
         if (dragged.isEmpty())
             return false;
-        if (m_store->isLinkedFolder(dragged) && m_store->linkedRoot(dragged) != dragged)
-            return false;
+        if (m_store->isSourceFolder(dragged) && !m_store->isSourceRoot(dragged))
+            return false;  // 关联 / 在线文件夹的子文件夹跟着真实位置走
         // 文件夹不能拖进自己、自己的子文件夹、或自己原本就在的父文件夹
         return targetFolder != dragged && !targetFolder.startsWith(dragged + QLatin1Char('/'))
                && targetFolder != FileStore::folderParent(dragged);
@@ -1161,7 +1161,7 @@ bool FilePanel::canDropInto(const QString &targetFolder, const QMimeData *mime) 
             QString::fromUtf8(mime->data(QLatin1String(kFileMime))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         return std::any_of(ids.cbegin(), ids.cend(), [this, &targetFolder](const QString &id) {
             const int idx = m_store->indexOf(id);
-            return idx >= 0 && m_store->at(idx).folder != targetFolder && !m_store->isLinkedFolder(m_store->at(idx).folder);
+            return idx >= 0 && m_store->at(idx).folder != targetFolder && m_store->canMoveTo(m_store->at(idx), targetFolder);
         });
     }
     return hasDropUrls(mime);
@@ -1944,11 +1944,14 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
     auto *folder = new QComboBox(&dialog);
     folder->setEditable(true);
     folder->setInsertPolicy(QComboBox::NoInsert);
+    // 关联 / 在线文件夹里的是真实文件：位置和路径跟着真实文件走，这里不能改；导入的文件也不能挪进那两种文件夹
+    const bool source = index >= 0 && m_areaOps->fileKind(id) != FileAreaOps::Kind::Loose;
     for (const QString &existing : m_store->folders()) {
-        if (!existing.isEmpty())
+        if (!existing.isEmpty() && (source || !m_store->isSourceFolder(existing)))
             folder->addItem(existing);
     }
     folder->setCurrentText(entry.folder);
+    folder->setEnabled(!source);
     folder->lineEdit()->setPlaceholderText(tr("可以不填；选一个，或者打个新名字"));
     auto *tags = new QLineEdit(entry.tags.join(QStringLiteral(", ")), &dialog);
     tags->setPlaceholderText(tr("可选；例如 0x1234, Flash(以逗号或空格分隔)"));
@@ -1963,6 +1966,8 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
         if (!chosen.isEmpty())
             path->setText(chosen);
     });
+    path->setReadOnly(source);
+    browse->setEnabled(!source);
     auto *pathRow = new QHBoxLayout;
     pathRow->addWidget(path, 1);
     pathRow->addWidget(browse);
@@ -2592,9 +2597,17 @@ void FilePanel::moveSelected()
     const QStringList ids = selectedFileIds();
     if (ids.isEmpty())
         return;
+    // 只有导入的零散文件能挪，且只能挪进普通文件夹(关联 / 在线文件夹里是真实文件)
+    if (std::any_of(ids.cbegin(), ids.cend(), [this](const QString &id) { return m_areaOps->fileKind(id) != FileAreaOps::Kind::Loose; })) {
+        QMessageBox::information(this, tr("移动到"), tr("关联文件夹、在线文件夹中的文件是真实文件，不能在文件区中移动。"
+                                                        "请只选择导入的文件"));
+        return;
+    }
     QMenu menu(this);
     QStringList folders = m_store->folders();
     folders.removeAll(QString());
+    folders.erase(std::remove_if(folders.begin(), folders.end(), [this](const QString &f) { return m_store->isSourceFolder(f); }),
+                  folders.end());
     for (const QString &folder : std::as_const(folders)) {
         const QString shown = QString(FileStore::folderDepth(folder) * 2, QLatin1Char(' ')) + FileStore::folderName(folder);
         menu.addAction(shown)->setData(folder);
