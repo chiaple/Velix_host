@@ -4463,7 +4463,8 @@ void TestAutomation::fileOperationSteps()
     const auto write = [&](const QString &rel) {
         QDir().mkpath(QFileInfo(dir.filePath(rel)).absolutePath());
         QFile f(dir.filePath(rel));
-        f.open(QIODevice::WriteOnly);
+        if (!f.open(QIODevice::WriteOnly))
+            return QString();
         f.write("x");
         return dir.filePath(rel);
     };
