@@ -1161,6 +1161,16 @@ QLabel[role="hint"][error="true"] {
     color: @danger;
 }
 
+/* 校验计算器：数据模式的比对结果、参数输入框写错时 */
+QLabel[role="checksumMatch"] { font-weight: 600; }
+QLabel[role="checksumMatch"][state="match"] { color: @success; }
+QLabel[role="checksumMatch"][state="mismatch"] { color: @danger; }
+QLabel[role="checksumMatch"][state="invalid"] { color: @warning; }
+QWidget#checksumWindow QLineEdit[error="true"] { border-color: @danger; }
+QWidget#checksumWindow QLabel[role="note"] { margin-bottom: 0px; }
+QWidget#checksumWindow QLabel[role="note"][error="true"] { color: @danger; }
+
+
 /* ---------- 时间轴滑块 ---------- */
 
 /* 时间轴滑条(TimelineSlider)是自己画的：滑轨 surfaceBg + cardBorder，滑块 accent / accentHover，没数据时 border。

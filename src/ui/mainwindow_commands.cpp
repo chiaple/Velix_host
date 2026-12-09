@@ -6,6 +6,7 @@
 #include "data/commandregistry.h"
 #include "data/commandstore.h"
 #include "ui/commandpalette.h"
+#include "ui/checksumwindow.h"
 #include "ui/commandpanel.h"
 #include "ui/shortcuts.h"
 #include "ui/sidebar.h"
@@ -133,6 +134,9 @@ void MainWindow::setupCommands()
         return result;
     });
 
+    // 工具
+    add(QStringLiteral("checksum.open"), tr("工具"), tr("校验计算器(CRC)"), [this] { checksumWindow()->showWindow(); });
+
     // 设置与配置
     add(QStringLiteral("protocols.edit"), tr("设置"), tr("编辑自定义协议"), [this] { editCustomProtocols(); });
     add(QStringLiteral("ai.settings"), tr("设置"), tr("配置 AI 助手"), [this] { openSettingsDialog(true); });
@@ -158,4 +162,11 @@ void MainWindow::openCommandPalette()
         return;
     }
     m_commandPalette->popUp();
+}
+
+ChecksumWindow *MainWindow::checksumWindow()
+{
+    if (!m_checksumWindow)
+        m_checksumWindow = new ChecksumWindow(m_files, this);
+    return m_checksumWindow;
 }

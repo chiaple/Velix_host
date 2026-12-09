@@ -44,6 +44,7 @@ class CommandStore;
 class ConsolePanel;
 class DataSource;
 class FilePanel;
+class ChecksumWindow;
 class FileStore;
 class FileTransfer;
 class SoundPlayer;
@@ -168,6 +169,8 @@ private:
     void applyProtocol();         // 按下拉框的选择设置 StreamDecoder
     void applyCustomChannels();   // 连上后把自定义协议的通道名 / 单位再套一次（连接时通道库被 reset 过）
     void editCustomProtocols();   // 设置 → 自定义协议…
+    // 校验计算器(#12)：不挡主窗口的独立窗口，第一次用时才建
+    ChecksumWindow *checksumWindow();
     // VELIX 按钮外面的光晕：没连没有，hover 蓝色，连接中橙色，连上常亮绿色，连上后 hover 红色
     void updateBrandGlow();
     void updateLinkStats();
@@ -295,6 +298,7 @@ private:
     CommandPanel *m_commandPanel = nullptr;
     FlowPanel *m_flowPanel = nullptr;
     FilePanel *m_filePanel = nullptr;
+    ChecksumWindow *m_checksumWindow = nullptr;
     AgentPanel *m_agentPanel = nullptr;
     QStringList m_recentTerminalLines;
     QWidget *m_transferBar = nullptr;   // 状态栏里的传输进度：名字、进度条、取消，传输时才显示
