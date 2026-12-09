@@ -372,6 +372,7 @@ private slots:
     void fileScopeAndSort();
     void fileTagStep();
     void fileOperationSteps();
+    void modbusStep();
     void varDeclarations();
     void flowNeedsDeviceCheck();
 };
@@ -2368,7 +2369,8 @@ void TestAutomation::waitForBytes()
     runner.feedBytes(QByteArray::fromHex("AA55FFFF00"));  // 没在运行：不管
     chunks = {QByteArray::fromHex("0011AA"), QByteArray::fromHex("55DF"), QByteArray::fromHex("0599")};
     QStringList log;
-    QCOMPARE(runFlow(runner, "Read", &log), FlowRunner::Result::Success);
+    const FlowRunner::Result readResult = runFlow(runner, "Read", &log);
+    QVERIFY2(readResult == FlowRunner::Result::Success, qPrintable(log.join(QLatin1Char(10))));
     QVERIFY2(log.contains("转速 150.3，整帧 AA 55 DF 05 99"), qPrintable(log.join('|')));
     QCOMPARE(runner.variables().value("speed"), QString("150.3"));
 
@@ -4457,6 +4459,61 @@ void TestAutomation::fileTagStep()
 }
 
 // 文件操作的其他种类(#13 阶段 4、5)：三种文件各守规矩——导入的文件只改记录，关联文件夹里的改真实文件
+// Modbus 读写：发命令(带变量)，等 MODBUS 结果行；读到的值存变量；FAIL / 超时按 on_fail 处理
+void TestAutomation::modbusStep()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Read", "steps": [
+            {"type": "set", "name": "ADDR", "value": "40001"},
+            {"type": "modbus", "request": "R03 ${ADDR} 2", "saveAs": "V"},
+            {"type": "modbus", "request": "W06 40010 ${V}"},
+            {"type": "log", "message": "done ${V}"}]},
+        {"id": "Fail", "steps": [{"type": "modbus", "request": "W 40002 1"}]},
+        {"id": "FailGoOn", "steps": [{"type": "modbus", "request": "W 40002 1", "saveAs": "X", "onFail": "continue"},
+            {"type": "log", "message": "继续"}]},
+        {"id": "Timeout", "steps": [{"type": "modbus", "request": "R04 30001", "timeoutMs": 40}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("R03 40001 2\n", {"无关的一行", "MODBUS READ 40001 5 6"});
+    device.replies.insert("W06 40010 5 6\n", {"MODBUS OK 40010 5 6"});
+    device.replies.insert("W 40002 1\n", {"MODBUS FAIL 40002 1 非法数据地址"});
+    QStringList log;
+    const FlowRunner::Result readResult = runFlow(runner, "Read", &log);
+    QVERIFY2(readResult == FlowRunner::Result::Success, qPrintable(log.join(QLatin1Char(10))));
+    QCOMPARE(device.received.value(0), QByteArray("R03 40001 2\n"));
+    QVERIFY2(log.contains("done 5 6"), qPrintable(log.join('\n')));
+    QCOMPARE(runner.variables().value("V"), QStringLiteral("5 6"));
+
+    QCOMPARE(runFlow(runner, "Fail", &log), FlowRunner::Result::Failed);
+    QVERIFY2(log.join('\n').contains(QStringLiteral("非法数据地址")), qPrintable(log.join('\n')));
+    device.immediate = true;  // 连接当场回结果(命令写错时就是这样)
+    QCOMPARE(runFlow(runner, "FailGoOn", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains(QStringLiteral("继续")));
+    QCOMPARE(runFlow(runner, "Timeout", &log), FlowRunner::Result::Timeout);
+
+    // 配置：默认超时不写；命令字不对、缺命令报错；代码视图来回一致
+    Step step;
+    QString error;
+    QVERIFY(Step::fromJson(QJsonObject{{"type", "modbus"}, {"request", "R03 40001"}}, step, "第 1 步", &error));
+    QCOMPARE(step.timeoutMs, Step::kDefaultModbusTimeoutMs);
+    QCOMPARE(step.toJson(), (QJsonObject{{"type", "modbus"}, {"request", "R03 40001"}}));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "modbus"}, {"request", "X 40001"}}, step, "第 1 步", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "modbus"}, {"request", "R03"}}, step, "第 1 步", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "modbus"}}, step, "第 1 步", &error));
+    const QList<Flow> flows = makeFlows(R"json([{"id": "M", "steps": [
+        {"type": "modbus", "request": "W16 @2 速度 ${S} float32", "timeoutMs": 500, "saveAs": "R", "onFail": "continue"},
+        {"type": "modbus", "request": "RAW 03 00 00 00 01"}]}])json");
+    const QString code = FlowCode::format(flows.first());
+    QVERIFY2(code.contains(QStringLiteral("R = modbus \"W16 @2 速度 ${S} float32\" timeout 500ms on_fail continue")), qPrintable(code));
+    Flow parsed;
+    int line = 0;
+    QVERIFY2(FlowCode::parse(code, &parsed, &error, &line), qPrintable(error + "\n" + code));
+    QCOMPARE(parsed.toJson(), flows.first().toJson());
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow X {\n    modbus \"READ 1\"\n}\n"), &parsed, &error, &line));
+    QCOMPARE(line, 2);
+    QVERIFY(Automation::flowNeedsDevice(flows, QStringLiteral("M")));
+}
+
 void TestAutomation::fileOperationSteps()
 {
     QTemporaryDir dir;

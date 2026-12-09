@@ -4,7 +4,10 @@
 #include <QJsonObject>
 #include <QList>
 
+#include <functional>
+
 #include "automation/flow.h"
+#include "comm/modbus.h"
 #include "automation/variables.h"
 
 class QCheckBox;
@@ -22,6 +25,7 @@ class ChecksumSettingsEditor;
 class CommandStore;
 class FileStore;
 class MatchEditor;
+class ModbusCommandEditor;
 class SoundPlayer;
 class TransferOptionsEditor;
 class FileScopeEditor;
@@ -55,6 +59,8 @@ public:
     // runtimeVariables：这个流程里 set / saveAs 写的变量名(插入变量、判断变量时也能选)
 
     Automation::Step step() const { return m_step; }
+    // 「Modbus 读写」步骤的表单里列哪些测点(主窗口接到 Modbus 连接的读取列表；没设就只能填地址)
+    static void setModbusPoints(std::function<QList<Modbus::Point>()> points);
 
 private:
     void refresh();
@@ -142,6 +148,8 @@ private:
     QWidget *m_callArgsBox = nullptr;
     QFormLayout *m_callArgsForm = nullptr;
     QList<QPair<QString, QLineEdit *>> m_callArgEdits;
+    ModbusCommandEditor *m_modbusEditor = nullptr;  // Modbus 读写：表单拼命令
+    QLineEdit *m_modbusRequest = nullptr;            // Modbus 读写：命令(可以带 ${变量})
     QComboBox *m_onFail = nullptr;   // 调用、传输
     QComboBox *m_file = nullptr;     // 传输
     QComboBox *m_fileBy = nullptr;

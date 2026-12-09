@@ -50,6 +50,7 @@ struct Step
         File,      // 文件操作：给文件区里的文件加 / 去标签(#13)
         Checksum,  // 计算校验：文件区文件、电脑上的文件、十六进制字节或文本算 CRC，存进变量，可核对期望值(#12)
         Extension, // 已移除的扩展步骤(#9)：只为老流程保留配置，运行时按失败处理
+        Modbus,    // Modbus 读写：发一行 Modbus 命令(W06 40101 ${x}、R03 40001 2)，等应答确认；读到的值存进变量(#15)
     };
 
     static constexpr int kMaxRepeat = 100000;  // 循环次数上限
@@ -216,6 +217,13 @@ struct Step
     Checksum::Settings checksum;
     QString expect;
     QString sizeAs;
+
+    // Modbus：一行 Modbus 命令(见 comm/modbuscommand.h)，可以带 ${变量}。
+    // 用 timeoutMs(等应答多久，默认 3000)、saveAs(读到的值，多个用空格隔开；RAW 存应答的十六进制)、continueOnFail
+    QString modbusRequest;
+    static constexpr int kDefaultModbusTimeoutMs = 3000;
+    // 只看命令字(W / W06 / R03 / RAW …)对不对，目标、值要连上设备、知道测点才能检查
+    static bool checkModbusRequest(const QString &request, QString *error);
 
     // Extension(已移除，只读写不运行)：扩展声明的步骤类型(acme.readReg)和参数(参数名, 值)。
     // 用 saveAs、continueOnFail

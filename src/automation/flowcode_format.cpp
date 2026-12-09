@@ -382,6 +382,19 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
             break;
         }
 
+        case Step::Type::Modbus: {
+            QString line = prefix;
+            if (!step.saveAs.isEmpty())
+                line += QStringLiteral("%1 = ").arg(step.saveAs);
+            line += QStringLiteral("modbus %1").arg(quote(step.modbusRequest));
+            if (step.timeoutMs != Step::kDefaultModbusTimeoutMs)
+                line += QStringLiteral(" timeout %1").arg(formatDuration(step.timeoutMs));
+            if (step.continueOnFail)
+                line += QStringLiteral(" on_fail continue");
+            lines.append(line);
+            break;
+        }
+
         case Step::Type::Run: {
             QString line = prefix;
             if (!step.saveAs.isEmpty() && !step.codeAs.isEmpty())

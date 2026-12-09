@@ -6,6 +6,7 @@
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
 #include "ui/connection/modbuspanel.h"
+#include "ui/stepdialog.h"
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
 #include <QComboBox>
@@ -780,14 +781,16 @@ void MainWindow::connectSending()
             sendBytes(data, shown);
     });
     connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendManual);
-    // Modbus 指令的表单列 Modbus 连接「寄存器…」里的点
-    m_commandPanel->setModbusPoints([this] {
+    // Modbus 指令、流程「Modbus 读写」步骤的表单列 Modbus 连接「寄存器…」里的点
+    const auto modbusPoints = [this] {
         for (ConnectionPanel *panel : std::as_const(m_panels)) {
             if (auto *modbus = qobject_cast<ModbusPanel *>(panel))
                 return modbus->points();
         }
         return QList<Modbus::Point>();
-    });
+    };
+    m_commandPanel->setModbusPoints(modbusPoints);
+    StepDialog::setModbusPoints(modbusPoints);
     // 循环发送不走 sendManual：流程运行时每次都弹窗确认没法用。没连接就把循环全停掉
     connect(m_commandPanel, &CommandPanel::loopSendRequested, this, [this](const QByteArray &data, const QString &shown) {
         if (!activeSource()) {

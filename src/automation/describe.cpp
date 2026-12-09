@@ -97,6 +97,7 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Checksum: return QObject::tr("计算校验");
     case Step::Type::File: return QObject::tr("文件操作");
     case Step::Type::Extension: return QObject::tr("扩展步骤(已不再支持)");
+    case Step::Type::Modbus: return QObject::tr("Modbus 读写");
     }
     return QString();
 }
@@ -601,6 +602,16 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
             parts.append(QObject::tr("失败也继续"));
         return parts.join(QStringLiteral(" · "));
     }
+    case Step::Type::Modbus: {
+        // 「V = R03 40001 2 · 超时 3 s · 失败也继续」
+        QStringList parts = {step.saveAs.isEmpty() ? step.modbusRequest
+                                                    : QStringLiteral("%1 = %2").arg(step.saveAs, step.modbusRequest)};
+        if (step.timeoutMs != Step::kDefaultModbusTimeoutMs)
+            parts.append(QObject::tr("超时 %1 ms").arg(step.timeoutMs));
+        if (step.continueOnFail)
+            parts.append(QObject::tr("失败也继续"));
+        return parts.join(QStringLiteral(" · "));
+    }
     case Step::Type::Checksum: {
         // 「CRC = CRC-16/MODBUS(HEX AA 55 01) · 期望 ${E}」
         QString input;
@@ -664,7 +675,7 @@ bool flowNeedsDevice(const QList<Flow> &flows, const QString &flowId)
 {
     return flowHasStep(flows, flowId, [](const Step &step) {
         return step.type == Step::Type::Send || step.type == Step::Type::Wait || step.type == Step::Type::Transfer
-               || step.type == Step::Type::ChannelSend;
+               || step.type == Step::Type::ChannelSend || step.type == Step::Type::Modbus;
     });
 }
 

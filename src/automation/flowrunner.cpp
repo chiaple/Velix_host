@@ -384,6 +384,9 @@ QString FlowRunner::monitorText() const
     case Waiting::Prepare:
         parts << tr("准备文件(刷新在线文件夹 / 下载)，已 %1 s").arg(seconds(waited));
         break;
+    case Waiting::Modbus:
+        parts << tr("等待 Modbus 应答") << tr("已等 %1 s%2").arg(seconds(waited), limit);
+        break;
     case Waiting::External:
         parts << (m_process ? tr("等待程序运行结束") : tr("等服务器回复")) << tr("已等 %1 s%2").arg(seconds(waited), limit);
         break;
@@ -518,6 +521,13 @@ void FlowRunner::advance()
             }
             matchedPending = true;
             break;
+        }
+        if (matchedPending)
+            continue;
+        // Modbus 读写：命令写错了时连接当场回 MODBUS FAIL，这一行在执行过程中排进了队列
+        while (m_waiting == Waiting::Modbus && !m_pendingLines.isEmpty()) {
+            if (modbusResult(m_pendingLines.takeFirst()))
+                matchedPending = true;
         }
         if (matchedPending)
             continue;
@@ -742,6 +752,9 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::Http:
         startExternal(step);
         return;
+    case Step::Type::Modbus:
+        startModbus(step);
+        return;
     case Step::Type::Checksum:
         if (step.checksumSource == Step::ChecksumSource::File && prepareFiles(step))
             return;
@@ -879,6 +892,11 @@ void FlowRunner::feedLine(const QString &line)
     });
     if (m_advancing) {
         m_pendingLines.append(line);
+        return;
+    }
+    if (m_waiting == Waiting::Modbus) {
+        if (modbusResult(line))
+            advance();
         return;
     }
     if (m_waiting != Waiting::Line || !m_waitStep->hasLineCheck() || !m_waitStep->bytes.isEmpty())
@@ -1521,6 +1539,11 @@ void FlowRunner::onTimer()
     }
     if (m_waiting == Waiting::Delay) {
         m_waiting = Waiting::None;
+        advance();
+        return;
+    }
+    if (m_waiting == Waiting::Modbus) {
+        modbusTimedOut();
         advance();
         return;
     }

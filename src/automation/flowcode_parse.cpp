@@ -1054,6 +1054,33 @@ private:
         return true;
     }
 
+    // [VAR =] modbus "W06 40101 ${x}" [timeout 3s] [on_fail continue]
+    bool parseModbusStep(Step *step, const QString &saveAs)
+    {
+        step->type = Step::Type::Modbus;
+        step->saveAs = saveAs;
+        step->timeoutMs = Step::kDefaultModbusTimeoutMs;
+        const int line = peek().line;
+        if (!readString(&step->modbusRequest, QObject::tr("Modbus 命令")))
+            return false;
+        step->modbusRequest = step->modbusRequest.trimmed();
+        QString problem;
+        if (!Step::checkModbusRequest(step->modbusRequest, &problem))
+            return fail(line, problem);
+        for (;;) {
+            if (consumeIdent(QStringLiteral("timeout"))) {
+                if (!readDurationMs(&step->timeoutMs, QObject::tr("超时时间")))
+                    return false;
+            } else if (peekIdent(QStringLiteral("on_fail"))) {
+                if (!parseOnFail(&step->continueOnFail))
+                    return false;
+            } else {
+                break;
+            }
+        }
+        return true;
+    }
+
     bool parseHttpStep(Step *step, const QString &saveAs, const QString &codeAs)
     {
         step->type = Step::Type::Http;
@@ -1224,6 +1251,11 @@ private:
                 return parseHttpStep(step, saveAs, second);
             if (consumeIdent(QStringLiteral("checksum")))
                 return parseChecksumStep(step, saveAs, second);
+            if (consumeIdent(QStringLiteral("modbus"))) {
+                if (!second.isEmpty())
+                    return fail(peek().line, QObject::tr("modbus 语句只能赋值给一个变量"));
+                return parseModbusStep(step, saveAs);
+            }
             if (consumeIdent(QStringLiteral("file"))) {
                 if (!second.isEmpty())
                     return fail(peek().line, QObject::tr("file 语句只能赋值给一个变量"));
@@ -1261,6 +1293,8 @@ private:
             return parseHttpStep(step, QString(), QString());
         if (consumeIdent(QStringLiteral("checksum")))
             return parseChecksumStep(step, QString(), QString());
+        if (consumeIdent(QStringLiteral("modbus")))
+            return parseModbusStep(step, QString());
         if (consumeIdent(QStringLiteral("script")))
             return parseScriptStep(step, QString());
         if (consumeIdent(QStringLiteral("ext")))

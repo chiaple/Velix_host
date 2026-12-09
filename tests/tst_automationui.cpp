@@ -22,6 +22,7 @@
 #include "ui/codeeditor.h"
 #include "ui/flowdialog.h"
 #include "ui/flowcodehighlighter.h"
+#include "ui/modbuscommandeditor.h"
 #include "ui/ruledialog.h"
 #include "ui/stepdialog.h"
 #include "ui/variableprompt.h"
@@ -33,6 +34,7 @@ class TestAutomationUi : public QObject
     Q_OBJECT
 private slots:
     void checksumStepForm();
+    void modbusStepForm();
     void forEachAndFileTagForm();
     void fileScopeForm();
     void flowCodeHighlight();
@@ -120,6 +122,33 @@ void TestAutomationUi::transferLegacyOptions()
     QCOMPARE(dialog.step().file, QStringLiteral("${FLASH_TARGET}"));
     QVERIFY(dialog.step().ownTransferOptions);
     QCOMPARE(dialog.step().transferOptions.protocol, TransferOptions::Protocol::Xmodem1K);
+}
+
+// Modbus 读写：表单拼命令写进「命令」；手改命令读回表单；命令字写错不能确定
+void TestAutomationUi::modbusStepForm()
+{
+    Step step;
+    step.type = Step::Type::Modbus;
+    step.timeoutMs = Step::kDefaultModbusTimeoutMs;
+    step.modbusRequest = QStringLiteral("R03 40001");
+    StepDialog dialog(step, {}, {}, nullptr, nullptr, {});
+    auto *request = dialog.findChild<QLineEdit *>(QStringLiteral("modbusRequest"));
+    auto *editor = dialog.findChild<ModbusCommandEditor *>();
+    QVERIFY(request && editor);
+    auto *op = editor->findChild<QComboBox *>(QStringLiteral("modbusOp"));
+    QCOMPARE(op->currentData().toString(), QStringLiteral("R03"));
+    op->setCurrentIndex(op->findData(QStringLiteral("W06")));
+    auto *value = editor->findChild<QLineEdit *>(QStringLiteral("modbusValue"));
+    value->setText(QStringLiteral("${SPEED}"));
+    QCOMPARE(request->text(), QStringLiteral("W06 40001 ${SPEED}"));
+    QVERIFY(okButton(&dialog)->isEnabled());
+    QCOMPARE(dialog.step().modbusRequest, QStringLiteral("W06 40001 ${SPEED}"));
+    request->clear();
+    QTest::keyClicks(request, QStringLiteral("R04 30002 3"));
+    QCOMPARE(op->currentData().toString(), QStringLiteral("R04"));
+    QCOMPARE(editor->findChild<QSpinBox *>(QStringLiteral("modbusCount"))->value(), 3);
+    request->setText(QStringLiteral("READ 1"));
+    QVERIFY(!okButton(&dialog)->isEnabled());
 }
 
 // 等待：改成按字节等，填了字节才能确定

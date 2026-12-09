@@ -35,6 +35,7 @@ const QSet<QString> &keywords()
         QStringLiteral("regex"),     QStringLiteral("json"),        QStringLiteral("channel"),
         QStringLiteral("delim"),     QStringLiteral("extract"),     QStringLiteral("and"),
         QStringLiteral("or"),        QStringLiteral("checksum"),    QStringLiteral("file"),
+        QStringLiteral("modbus"),
         QStringLiteral("path"),      QStringLiteral("model"),       QStringLiteral("spec"),
         QStringLiteral("range"),     QStringLiteral("output"),      QStringLiteral("order"),
         QStringLiteral("prefix"),    QStringLiteral("lowercase"),   QStringLiteral("expect"),

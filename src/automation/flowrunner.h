@@ -206,7 +206,7 @@ private:
         QString cleanupMessage;
     };
     // External：等程序跑完 / HTTP 回来；Checksum：等后台线程算完文件的校验
-    enum class Waiting { None, Line, Delay, Transfer, User, External, Checksum, Prepare };
+    enum class Waiting { None, Line, Delay, Transfer, User, External, Checksum, Prepare, Modbus };
 
     void enterScope(Frame &frame, const Flow &flow, const QHash<QString, QString> &args);
     bool isScoped(const QString &name) const;
@@ -328,6 +328,11 @@ private:
     quint64 m_checksumGeneration = 0;
     Checksum::CrcSpec m_checksumSpec;  // 正在算的校验用的算法(模型写变量时运行时才确定)
     void startChecksum(const Step &step);
+    // Modbus 读写(flowrunner_modbus.cpp)：发命令后等 Modbus 连接回的 MODBUS OK / READ / RAW / FAIL 一行。
+    // modbusResult：是这一步的结果就处理掉(存值或失败)并返回 true；不是 Modbus 结果的行返回 false
+    void startModbus(const Step &step);
+    bool modbusResult(const QString &line);
+    void modbusTimedOut();
     void checksumFinished(const Step &step, bool ok, quint64 value, qint64 bytes, const QString &what,
                           const QString &error);
     void cancelChecksum();

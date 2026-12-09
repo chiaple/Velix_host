@@ -89,6 +89,9 @@ void collectWrittenVariables(const std::vector<Step> &steps, const QString &pref
             record(step.saveAs, number);
             record(step.sizeAs, number);
             break;
+        case Step::Type::Modbus:
+            record(step.saveAs, number);
+            break;
         case Step::Type::If:
             collectWrittenVariables(step.thenSteps, number + QStringLiteral("."), written);
             collectWrittenVariables(step.elseSteps, number + QStringLiteral("."), written);
@@ -627,6 +630,7 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Send, tr("发送 —— 发一条命令")},
         {Step::Type::ChannelSend, tr("通道发送 —— 启动、停止或发送一次当前值")},
         {Step::Type::Wait, tr("等待 —— 等设备回一行满足条件的数据，或者一串字节(二进制应答)")},
+        {Step::Type::Modbus, tr("Modbus 读写 —— 读写寄存器或线圈，等应答确认，读到的值存入变量")},
         {Step::Type::Delay, tr("延时")},
         {Step::Type::If, tr("条件判断 —— 按等到的那一行、变量或表达式分两路")},
         {Step::Type::Repeat, tr("循环 —— 里面的步骤执行几遍，或者按条件循环")},
@@ -674,6 +678,11 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
         break;
     case Step::Type::Http:
         step.timeoutMs = 10000;
+        break;
+    case Step::Type::Modbus:
+        step.timeoutMs = Step::kDefaultModbusTimeoutMs;
+        step.modbusRequest = QStringLiteral("R03 40001");
+        step.saveAs = QStringLiteral("VALUE");
         break;
     case Step::Type::Record:
         step.file = QStringLiteral("测试记录.csv");

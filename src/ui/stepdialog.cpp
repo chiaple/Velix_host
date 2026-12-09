@@ -43,9 +43,23 @@
 #include "ui/transferoptionseditor.h"
 #include "ui/variablebutton.h"
 #include "ui/helptext.h"
+#include "ui/modbuscommandeditor.h"
 
 using Automation::Flow;
 using Automation::Step;
+
+namespace {
+std::function<QList<Modbus::Point>()> &modbusPointsProvider()
+{
+    static std::function<QList<Modbus::Point>()> provider;
+    return provider;
+}
+}  // namespace
+
+void StepDialog::setModbusPoints(std::function<QList<Modbus::Point>()> points)
+{
+    modbusPointsProvider() = std::move(points);
+}
 
 namespace {
 
@@ -575,6 +589,44 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_form->addRow(note);
         connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
         connect(m_codeAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        break;
+    }
+    case Step::Type::Modbus: {
+        m_modbusEditor = new ModbusCommandEditor(this);
+        if (modbusPointsProvider())
+            m_modbusEditor->setPoints(modbusPointsProvider()());
+        m_modbusRequest = new QLineEdit(step.modbusRequest, this);
+        m_modbusRequest->setObjectName(QStringLiteral("modbusRequest"));
+        m_modbusRequest->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_modbusRequest->setPlaceholderText(tr("例如 W06 40101 ${SPEED}、R03 40001 2"));
+        m_modbusRequest->setToolTip(tr("Modbus 命令，可由上方表单生成，可使用 ${变量}。\n"
+                                       "写：W[功能码] [@站号] 目标 值；读：R[功能码] [@站号] 目标 [个数]；原始帧：RAW [@站号] 十六进制 PDU"));
+        if (step.modbusRequest.isEmpty())
+            m_modbusRequest->setText(m_modbusEditor->command());
+        else
+            m_modbusEditor->setCommand(step.modbusRequest);
+        connect(m_modbusEditor, &ModbusCommandEditor::edited, this,
+                [this] { m_modbusRequest->setText(m_modbusEditor->command()); });
+        connect(m_modbusRequest, &QLineEdit::textEdited, this, [this](const QString &text) { m_modbusEditor->setCommand(text); });
+        connect(m_modbusRequest, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        m_timeout = msSpin(step.timeoutMs, 1, this);
+        m_saveAs = new QLineEdit(step.saveAs, this);
+        m_saveAs->setPlaceholderText(tr("可选；读到的值存入此变量(多个值以空格分隔)"));
+        connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        m_onFail = new QComboBox(this);
+        m_onFail->addItem(tr("流程失败"));
+        m_onFail->addItem(tr("记录并继续"));
+        m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
+        auto *note = new QLabel(tr("在 Modbus 连接下发送命令，等设备应答确认后继续。设备返回异常码、无应答或超时视为失败"), this);
+        note->setProperty("role", "commandContent");
+        note->setWordWrap(true);
+        HelpText::attach(note);
+        m_form->addRow(tr("Modbus"), m_modbusEditor);
+        m_form->addRow(tr("命令"), withVariableButton(m_modbusRequest, allVariables, this));
+        m_form->addRow(tr("超时时间"), m_timeout);
+        m_form->addRow(tr("读取值保存到"), m_saveAs);
+        m_form->addRow(tr("失败处理"), m_onFail);
+        m_form->addRow(note);
         break;
     }
     case Step::Type::Script: {
@@ -1312,6 +1364,14 @@ QJsonObject StepDialog::buildJson() const
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
     }
+    case Step::Type::Modbus:
+        json.insert("request", m_modbusRequest->text().trimmed());
+        json.insert("timeoutMs", m_timeout->value());
+        json.remove("saveAs");
+        if (!m_saveAs->text().trimmed().isEmpty())
+            json.insert("saveAs", m_saveAs->text().trimmed());
+        json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
+        break;
     case Step::Type::Record: {
         json.insert("file", m_recordFile->text().trimmed());
         // 「列名 = 值」：第一个 = 前面是列名，后面是值(值里可以再有 =)；没有 = 的整行当列名、值空着

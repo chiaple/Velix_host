@@ -38,6 +38,7 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Continue, "continue"},
     {Step::Type::File, "file"},
     {Step::Type::Checksum, "checksum"},
+    {Step::Type::Modbus, "modbus"},
     {Step::Type::Extension, "extension"},
 };
 
@@ -68,7 +69,8 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
     for (const Step &step : steps) {
         const QString name = step.type == Step::Type::Set ? step.variable
                              : (step.type == Step::Type::Wait || step.type == Step::Type::Run
-                                || step.type == Step::Type::Http || step.type == Step::Type::Call) ? step.saveAs
+                                || step.type == Step::Type::Http || step.type == Step::Type::Call
+                                || step.type == Step::Type::Modbus) ? step.saveAs
                                                                                                     : QString();
         if (!name.isEmpty() && !names.contains(name))
             names.append(name);
@@ -192,6 +194,23 @@ static void writeFileScope(const Step &step, QJsonObject &json)
         json.insert("refresh", true);
     if (!step.fileDownload)
         json.insert("download", false);
+}
+
+bool Step::checkModbusRequest(const QString &request, QString *error)
+{
+    if (request.trimmed().isEmpty()) {
+        *error = QObject::tr("缺少 Modbus 命令 request，例如 W06 40101 ${value} 或 R03 40001 2");
+        return false;
+    }
+    static const QRegularExpression head(QStringLiteral("^(W(05|06|15|16)?|R(01|02|03|04)?|RAW)(\\s|$)"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    const QStringList tokens = request.trimmed().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    if (!head.match(request.trimmed()).hasMatch() || tokens.size() < 2) {
+        *error = QObject::tr("Modbus 命令「%1」无法识别：应以 W、W05、W06、W15、W16、R01~R04 或 RAW 开头，后接目标")
+                     .arg(request.trimmed());
+        return false;
+    }
+    return true;
 }
 
 bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error)
@@ -479,6 +498,22 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
             return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
         step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
+        break;
+    }
+    case Type::Modbus: {
+        step.modbusRequest = json.value("request").toString().trimmed();
+        if (!checkModbusRequest(step.modbusRequest, &detail))
+            return fail(detail);
+        step.timeoutMs = json.value("timeoutMs").toInt(Step::kDefaultModbusTimeoutMs);
+        if (step.timeoutMs < 1 || step.timeoutMs > 3600000)
+            return fail(QObject::tr("timeoutMs 要在 1 ~ 3600000 之间"));
+        step.saveAs = json.value("saveAs").toString().trimmed();
+        if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
+            return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
+        const QString onFail = json.value("onFail").toString(QStringLiteral("fail"));
+        if (onFail != QLatin1String("fail") && onFail != QLatin1String("continue"))
+            return fail(QObject::tr("onFail 只能是 fail 或 continue"));
+        step.continueOnFail = onFail == QLatin1String("continue");
         break;
     }
     case Type::Notify:
@@ -993,6 +1028,15 @@ QJsonObject Step::toJson() const
             json.insert("onFail", "continue");
         break;
     }
+    case Type::Modbus:
+        json.insert("request", modbusRequest);
+        if (timeoutMs != Step::kDefaultModbusTimeoutMs)
+            json.insert("timeoutMs", timeoutMs);
+        if (!saveAs.isEmpty())
+            json.insert("saveAs", saveAs);
+        if (continueOnFail)
+            json.insert("onFail", "continue");
+        break;
     case Type::Notify:
         json.insert("message", message);
         if (waitForUser)

@@ -301,6 +301,7 @@ qt_add_library(velixcore STATIC
     src/automation/flowrunner.h
     src/automation/flowrunner.cpp
     src/automation/flowrunner_files.cpp
+    src/automation/flowrunner_modbus.cpp
     src/automation/automationstore.h
     src/automation/automationstore.cpp
     src/automation/profilestore.h
@@ -1257,6 +1258,7 @@ qt_add_executable(tst_automationui tests/tst_automationui.cpp
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/codeeditor.cpp src/ui/codeeditor.h
     src/ui/stepdialog.cpp src/ui/stepdialog.h
+    src/ui/modbuscommandeditor.cpp src/ui/modbuscommandeditor.h
     src/ui/filescopeeditor.cpp src/ui/filescopeeditor.h
     src/ui/ruledialog.cpp src/ui/ruledialog.h
     src/ui/variableprompt.cpp src/ui/variableprompt.h

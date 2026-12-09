@@ -69,7 +69,7 @@
         {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"},
         {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
         {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"},
-        {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}, {"$ref": "#/$defs/script"},
+        {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}, {"$ref": "#/$defs/script"}, {"$ref": "#/$defs/modbus"},
         {"$ref": "#/$defs/break"}, {"$ref": "#/$defs/continue"}, {"$ref": "#/$defs/extension"},
         {"$ref": "#/$defs/checksum"}, {"$ref": "#/$defs/file"}
       ]
@@ -138,6 +138,20 @@
         "timeoutMs": {"type": "integer", "minimum": 0, "default": 10000, "description": "0 = no limit"},
         "saveAs": {"$ref": "#/$defs/variableName", "description": "store the response body"},
         "codeAs": {"$ref": "#/$defs/variableName", "description": "store the HTTP status code"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
+    },
+    "modbus": {
+      "type": "object",
+      "required": ["type", "request"],
+      "description": "send one Modbus command on a Modbus connection and wait for the result; fails on an exception response, no response or timeout",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "modbus"},
+        "id": {"type": "string"},
+        "request": {"type": "string", "pattern": "^\\s*(?i:W(05|06|15|16)?|R(01|02|03|04)?|RAW)\\s+\\S", "description": "W[05|06|15|16] [@slave] target value[,value...] [type] [order] | R[01-04] [@slave] target [count] [type] [order] | RAW [@slave] hex PDU; may contain ${var}"},
+        "timeoutMs": {"type": "integer", "minimum": 1, "maximum": 3600000, "default": 3000},
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the values read (space separated) or the RAW response hex"},
         "onFail": {"enum": ["fail", "continue"], "default": "fail"}
       }
     },
