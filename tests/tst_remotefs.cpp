@@ -134,6 +134,9 @@ private slots:
     void onlineFilesStayInOnlineFolders();
     void progressText();
     void listTimesOut();
+    void applyLiveEmitsChangedOnRestoreAndDetach();
+    void unsavedMoveRejectedWithoutStrayFolder();
+    void disconnectedFolderNotResurrected();
     // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
     // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
     void realServer();
@@ -776,6 +779,122 @@ void TestRemoteFs::folderRemoteFollowsFolder()
     store.removeFolder(QStringLiteral("设备/录像"));
     QVERIFY(store.folderRemote(QStringLiteral("设备/录像")).isEmpty());
     QCOMPARE(store.folderRemote(QStringLiteral("设备/2024")), QStringLiteral("c1:/Data/视频/2024"));
+}
+
+// 仅有 remoteGone 恢复、或仅有空/含本机文件子目录解绑时，applyLive 也必须发 changed()
+void TestRemoteFs::applyLiveEmitsChangedOnRestoreAndDetach()
+{
+    FileStore store;
+    const QString folder = store.addFolder(QStringLiteral("盘"));
+    store.setFolderRemote(folder, QStringLiteral("c1:/Data"));
+    FileEntry restored;
+    restored.name = QStringLiteral("d");
+    restored.path = QStringLiteral("/tmp/d.mp4");
+    restored.remote = QStringLiteral("c1:/Data/d.mp4");
+    restored.remoteGone = true;
+    restored.folder = folder;
+    store.add(restored);
+
+    QSignalSpy changed(&store, &FileStore::changed);
+    RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"),
+                                {fakeItem(QStringLiteral("/Data/d.mp4"), false)});
+    QVERIFY(!store.at(0).remoteGone);
+    QCOMPARE(changed.size(), 1);
+
+    // 远端删除了子文件夹，但里面留着本机文件(解绑而不是删文件夹)：也应发 changed()
+    const QString sub = store.addFolder(QStringLiteral("旧"), folder);
+    store.setFolderRemote(sub, QStringLiteral("c1:/Data/旧"));
+    FileEntry local;
+    local.name = QStringLiteral("mine");
+    local.path = QStringLiteral("/tmp/mine.bin");
+    local.folder = sub;
+    store.add(local);
+    changed.clear();
+    RemoteFolderSync::applyLive(&store, folder, QStringLiteral("c1"), QStringLiteral("/Data"),
+                                {fakeItem(QStringLiteral("/Data/d.mp4"), false)});
+    QVERIFY(store.folders().contains(sub));
+    QVERIFY(store.folderRemote(sub).isEmpty());
+    QCOMPARE(changed.size(), 1);
+}
+
+// FileStore::update 拒绝把未保存的在线文件挪进本机目录时，不能顺便建出一个空本机文件夹
+void TestRemoteFs::unsavedMoveRejectedWithoutStrayFolder()
+{
+    FileStore store;
+    const QString nas = store.addFolder(QStringLiteral("NAS"));
+    store.setFolderRemote(nas, QStringLiteral("c1:/"));
+    FileEntry online;
+    online.name = QStringLiteral("a");
+    online.path = QStringLiteral("/nonexistent/a.bin");
+    online.remote = QStringLiteral("c1:/a.bin");
+    online.folder = nas;
+    store.add(online);
+
+    FileEntry attempt = store.at(0);
+    attempt.folder = QStringLiteral("不应新建");
+    store.update(0, attempt);
+    QCOMPARE(store.at(0).folder, nas);
+    QVERIFY(!store.folders().contains(QStringLiteral("不应新建")));
+}
+
+// 在线文件夹同步还在路上时断开/解绑，之后异步返回不能把文件夹复活
+void TestRemoteFs::disconnectedFolderNotResurrected()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QPointer<QTcpSocket> pendingSocket;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        QTcpSocket *s = server.nextPendingConnection();
+        auto *buf = new QByteArray;
+        QObject::connect(s, &QTcpSocket::readyRead, s, [s, buf, &pendingSocket] {
+            buf->append(s->readAll());
+            if (buf->contains("\r\n\r\n"))
+                pendingSocket = s;
+        });
+        QObject::connect(s, &QTcpSocket::disconnected, s, [s, buf] {
+            delete buf;
+            s->deleteLater();
+        });
+    });
+
+    QTemporaryDir dir;
+    RemoteConnectionStore conns(dir.filePath(QStringLiteral("s.ini")));
+    const QString cid = conns.save(
+        {QString(), QStringLiteral("webdav"), QStringLiteral("DAV"),
+         QStringLiteral("http://127.0.0.1:%1/dav/").arg(server.serverPort()), QStringLiteral("u"), QString()},
+        QStringLiteral("p"));
+
+    FileStore store;
+    const QString nas = store.addFolder(QStringLiteral("NAS"));
+    store.setFolderRemote(nas, cid + QStringLiteral(":/"));
+
+    QString error;
+    RemoteFolderSync *sync =
+        RemoteFolderSync::create(&conns, RemoteRef{cid, QStringLiteral("/")}, &store, nas, &store, &error, true);
+    QVERIFY2(sync, qPrintable(error));
+    QSignalSpy done(sync, &RemoteFolderSync::done);
+    sync->start();
+    QTRY_VERIFY(pendingSocket != nullptr);
+
+    // 断开在线文件夹后再放行服务器响应
+    store.setFolderRemote(nas, QString());
+    store.removeFolder(nas);
+    QVERIFY(!store.folders().contains(nas));
+
+    const QByteArray body =
+        "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">"
+        "<d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>"
+        "<d:response><d:href>/dav/app.bin</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>4</d:getcontentlength></d:prop></d:propstat></d:response>"
+        "<d:response><d:href>/dav/%E5%AD%90/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>"
+        "</d:multistatus>";
+    pendingSocket->write("HTTP/1.1 207 Multi-Status\r\nContent-Length: " + QByteArray::number(body.size())
+                         + "\r\nConnection: close\r\n\r\n" + body);
+    pendingSocket->disconnectFromHost();
+
+    QVERIFY(done.wait(3000));
+    QCOMPARE(done.first().at(0).toInt(), 0);
+    QCOMPARE(store.count(), 0);
+    QVERIFY(!store.folders().contains(nas));
 }
 
 QTEST_MAIN(TestRemoteFs)

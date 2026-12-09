@@ -1,4 +1,5 @@
 #include "ui/breadcrumb.h"
+#include "ui/theme.h"
 
 #include <QEvent>
 #include <QLabel>
@@ -73,6 +74,28 @@ void Breadcrumb::setText(const QString &text)
 QString Breadcrumb::text() const
 {
     return m_names.isEmpty() ? m_plain->text() : m_names.join(QStringLiteral(" / "));
+}
+
+int Breadcrumb::depthAt(const QPoint &pos) const
+{
+    for (int i = 0; i < m_buttons.size(); ++i) {
+        QToolButton *button = m_buttons.at(i);
+        if (!button->isHidden() && button->geometry().contains(pos))
+            return i;
+    }
+    return -1;
+}
+
+void Breadcrumb::setDropDepth(int depth)
+{
+    for (int i = 0; i < m_buttons.size(); ++i) {
+        QToolButton *button = m_buttons.at(i);
+        const bool target = i == depth;
+        if (button->property("dropTarget").toBool() != target) {
+            button->setProperty("dropTarget", target);
+            Theme::repolish(button);
+        }
+    }
 }
 
 QSize Breadcrumb::sizeHint() const

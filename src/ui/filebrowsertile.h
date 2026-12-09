@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/filebrowserdelegate.h"
 #include "ui/tile.h"
 
 class Breadcrumb;
@@ -20,7 +21,12 @@ class FileBrowserTile : public Tile
     Q_OBJECT
 
 public:
-    enum class View { Grid, List };
+    using View = FileBrowserDelegate::View;
+    using Save = FileBrowserDelegate::Save;
+    static constexpr Save NotOnline = Save::NotOnline;
+    static constexpr Save Unsaved = Save::Unsaved;
+    static constexpr Save Saved = Save::Saved;
+    static constexpr Save RemoteGone = Save::RemoteGone;
 
     FileBrowserTile(const QString &title, FileStore *files, QWidget *parent = nullptr);
     QString typeName() const override { return QStringLiteral("filebrowser"); }
@@ -38,18 +44,15 @@ public:
     void showMessage(const QString &text, bool error = false);
 
     // 列表里的一项：文件夹(编号是空的)或文件
-    static constexpr int kIdRole = Qt::UserRole;
-    static constexpr int kFolderRole = Qt::UserRole + 1;   // 文件夹路径(文件夹项)
-    static constexpr int kMetaRole = Qt::UserRole + 2;     // 大小 / 在线 / 缺失 / 几个项目
-    static constexpr int kFavoriteRole = Qt::UserRole + 3;
-    static constexpr int kPathRole = Qt::UserRole + 4;
-    static constexpr int kRemoteRole = Qt::UserRole + 5;
-    static constexpr int kMissingRole = Qt::UserRole + 6;
-    // 在线文件的状态：0 不是在线文件，1 没保存到本机(云)，2 已保存(绿色勾)，3 云端已删除、本机改过(上传)
-    static constexpr int kSaveRole = Qt::UserRole + 7;
-    enum Save { NotOnline = 0, Unsaved = 1, Saved = 2, RemoteGone = 3 };
-    // 正在保存到本机：进度(0~1，不知道总大小是 -1)；没在保存时没有这一项
-    static constexpr int kProgressRole = Qt::UserRole + 8;
+    static constexpr int kIdRole = FileBrowserDelegate::kIdRole;
+    static constexpr int kFolderRole = FileBrowserDelegate::kFolderRole;
+    static constexpr int kMetaRole = FileBrowserDelegate::kMetaRole;
+    static constexpr int kFavoriteRole = FileBrowserDelegate::kFavoriteRole;
+    static constexpr int kPathRole = FileBrowserDelegate::kPathRole;
+    static constexpr int kRemoteRole = FileBrowserDelegate::kRemoteRole;
+    static constexpr int kMissingRole = FileBrowserDelegate::kMissingRole;
+    static constexpr int kSaveRole = FileBrowserDelegate::kSaveRole;
+    static constexpr int kProgressRole = FileBrowserDelegate::kProgressRole;
 
 signals:
     // 双击视频(或右键「播放」)：工作台交给视频播放器控件

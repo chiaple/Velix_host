@@ -575,7 +575,7 @@ void FileStore::update(int index, const FileEntry &file)
         settled.folder = m_files.at(index).folder;  // 没保存的在线文件不能挪进本机文件夹：留在原处
     m_files[index] = settled;
     m_files[index].id = id;
-    rememberFolder(file.folder);
+    rememberFolder(settled.folder);
     emit changed();
 }
 

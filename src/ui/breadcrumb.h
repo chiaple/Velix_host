@@ -20,6 +20,9 @@ public:
     void setText(const QString &text);
     // 整条路径的文字(「根 / 一级 / 二级」或那句文字)
     QString text() const;
+    // 拖放悬停时对应哪一层(根为 0，找不到可见按钮返回 -1)与高亮设置
+    int depthAt(const QPoint &pos) const;
+    void setDropDepth(int depth);
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;

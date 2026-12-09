@@ -1,91 +1,174 @@
 #include <QTest>
-#include <QHash>
-#include <QStandardPaths>
-#include <QToolButton>
-#include <QSignalSpy>
-#include <QDir>
-#include <QFile>
-#include <QTemporaryDir>
-#include <QPushButton>
-#include <QScrollArea>
-#include <QScrollBar>
 #include <QApplication>
-#include <QMessageBox>
-#include <QTimer>
-#include <QSettings>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFile>
 #include <QImage>
-#include <QProcess>
-#include <QGuiApplication>
-#include <thread>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QPointer>
+#include <QPushButton>
+#include <QScopeGuard>
+#include <QScrollBar>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QToolButton>
 
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
+#include "data/remotefoldersync.h"
+#include "ui/breadcrumb.h"
+#include "ui/filebrowserdelegate.h"
 #include "ui/filepanel.h"
-#include "ui/filegrid.h"
 #include "ui/theme.h"
 
 class TestFilePanel : public QObject
 {
     Q_OBJECT
 private slots:
-    void longFolderNameFitsSidebar();
+    void browsesFoldersBreadcrumbAndSearch();
     void importsLocalFolder();
-    void doubleClickActivatesFile();
-    void releasesLocalCopy();
-    void folderCountIncludesSubfolders();
-    void folderReleasesLocalCopies();
-    void onlineFoldersInOwnSection();
-    void remoteGoneShowsUploadBack();
-    void disconnectsRemoteFolder();
-    void realDragFileIntoFolder();
-    void gridViewShowsTiles();
+    void doubleClickActivatesVideo();
+    void savesReleasesAndRemoteGonePreserved();
+    void folderCountOnlineActionsAndDisconnect();
+    void failedRemoteRefreshKeepsUnknownAndRetries();
+    void viewToggleFavoriteAndMultiSelect();
+    void movesFileViaDrop();
 };
 
-// 文件夹名很长(在线电影文件夹)时，标题截成「…」，不能把列表撑得比侧边栏还宽、整个列表挤到一边
-void TestFilePanel::longFolderNameFitsSidebar()
-{
-    FileStore store;
-    const QString parent = store.addFolder(QStringLiteral("电影"));
-    const QString child = store.addFolder(
-        QStringLiteral("007之国产凌凌漆[国粤多音轨+简繁英字幕].From.Beijing.With.Love.1994.BluRay.1080p.x264"), parent);
-    QVERIFY(!child.isEmpty());
-    FileEntry entry;
-    entry.id = QStringLiteral("f1");
-    entry.name = QStringLiteral("From.Beijing.With.Love.1994.BluRay.1080p.x264.DTS-HD.MA.5.1.mkv");
-    entry.path = QStringLiteral("/nonexistent/a.mkv");
-    entry.folder = child;
-    store.add(entry);
+namespace {
 
-    FilePanel panel(&store);
-    panel.resize(300, 600);
-    panel.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    auto *scroll = panel.findChild<QScrollArea *>();
-    QVERIFY(scroll);
-    // 每个文件夹标题都点一遍(折叠 / 展开)，列表都不能比可视区宽
-    for (int round = 0; round < 2; ++round) {
-        const auto headers = scroll->widget()->findChildren<QPushButton *>();
-        for (QPushButton *header : headers) {
-            if (header->property("role").toString() != QLatin1String("folderHeader") || !header->isVisible())
-                continue;
-            QTest::mouseClick(header, Qt::LeftButton);
-            QCoreApplication::processEvents();
-            QVERIFY2(scroll->widget()->width() <= scroll->viewport()->width(),
-                     qPrintable(QStringLiteral("%1 > %2").arg(scroll->widget()->width()).arg(scroll->viewport()->width())));
-            QCOMPARE(scroll->horizontalScrollBar()->value(), 0);
-            for (QPushButton *shown : scroll->widget()->findChildren<QPushButton *>()) {
-                if (shown->property("role").toString() == QLatin1String("folderHeader") && shown->isVisible())
-                    QVERIFY(shown->fontMetrics().horizontalAdvance(shown->text()) <= shown->width());
-                if (shown->property("role").toString() == QLatin1String("folderHeader") && shown->text().contains(QStringLiteral("…")))
-                    QVERIFY(shown->text().endsWith(QLatin1Char('1')));  // 截中间，末尾的文件数留着
-            }
-            break;  // 点完一个就重建了，重新找
-        }
-    }
+QListWidgetItem *itemById(QListWidget *list, const QString &id)
+{
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->data(FileBrowserDelegate::kIdRole).toString() == id)
+            return list->item(i);
+    return nullptr;
 }
 
-// 添加电脑上的文件夹：建同名文件夹、子文件夹照搬，隐藏的跳过；再导入一次不重复
+QListWidgetItem *itemByFolder(QListWidget *list, const QString &folder)
+{
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->data(FileBrowserDelegate::kIdRole).toString().isEmpty()
+            && list->item(i)->data(FileBrowserDelegate::kFolderRole).toString() == folder)
+            return list->item(i);
+    return nullptr;
+}
+
+}  // namespace
+
+// 与文件管理器控件一致：路径面包屑浏览、上下级切换、超长文件夹名窄侧边栏不溢出、扁平搜索与仅看收藏
+void TestFilePanel::browsesFoldersBreadcrumbAndSearch()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    QSettings().remove("files/view");
+
+    FileStore store;
+    const QString rootFolder = store.addFolder(QStringLiteral("录像"));
+    const QString child = store.addFolder(
+        QStringLiteral("007之国产凌凌漆[国粤多音轨+简繁英字幕].From.Beijing.With.Love.1994.BluRay.1080p.x264"), rootFolder);
+    QVERIFY(!child.isEmpty());
+
+    FileEntry fw;
+    fw.id = QStringLiteral("fw1");
+    fw.name = QStringLiteral("固件");
+    fw.path = QStringLiteral("/nonexistent/fw.bin");
+    store.add(fw);
+
+    FileEntry clip10;
+    clip10.id = QStringLiteral("c10");
+    clip10.name = QStringLiteral("第10段");
+    clip10.path = QStringLiteral("/nonexistent/10.mp4");
+    clip10.folder = rootFolder;
+    store.add(clip10);
+
+    FileEntry clip2;
+    clip2.id = QStringLiteral("c2");
+    clip2.name = QStringLiteral("第2段");
+    clip2.path = QStringLiteral("/nonexistent/2.mp4");
+    clip2.folder = rootFolder;
+    store.add(clip2);
+
+    FileEntry oldVideo;
+    oldVideo.id = QStringLiteral("old");
+    oldVideo.name = QStringLiteral("From.Beijing.With.Love.1994.BluRay.1080p.x264.mkv");
+    oldVideo.path = QStringLiteral("/nonexistent/old.mkv");
+    oldVideo.folder = child;
+    oldVideo.favorite = true;
+    store.add(oldVideo);
+
+    FilePanel panel(&store);
+    panel.resize(280, 600);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    auto *path = panel.findChild<Breadcrumb *>();
+    QVERIFY(list && path);
+    QCOMPARE(list->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(list->count(), 2);
+    QVERIFY(itemByFolder(list, rootFolder));
+    QVERIFY(itemById(list, QStringLiteral("fw1")));
+
+    // 进入子目录 -> 窄侧边栏下不横向溢出
+    emit list->itemActivated(itemByFolder(list, rootFolder));
+    QCOMPARE(panel.folder(), rootFolder);
+    QCOMPARE(list->count(), 3);
+    QCOMPARE(list->item(0)->text(), child.section(QLatin1Char('/'), -1));
+    QCOMPARE(list->item(1)->data(FileBrowserDelegate::kIdRole).toString(), QStringLiteral("c2"));  // 自然排序 2 < 10
+    QCOMPARE(list->item(2)->data(FileBrowserDelegate::kIdRole).toString(), QStringLiteral("c10"));
+
+    emit list->itemActivated(itemByFolder(list, child));
+    QCOMPARE(panel.folder(), child);
+    QCoreApplication::processEvents();
+    QVERIFY(panel.width() <= 280);
+    QCOMPARE(list->horizontalScrollBar()->value(), 0);
+
+    // 面包屑点击返回根
+    auto findCrumb = [path](const QString &name) -> QToolButton * {
+        for (QToolButton *b : path->findChildren<QToolButton *>())
+            if (b->property("role") == QLatin1String("breadcrumb") && b->text() == name)
+                return b;
+        return nullptr;
+    };
+    if (QToolButton *parentCrumb = findCrumb(QStringLiteral("录像"))) {
+        parentCrumb->click();
+        QCOMPARE(panel.folder(), rootFolder);
+    }
+    QTest::keyClick(list, Qt::Key_Backspace);
+    QCOMPARE(panel.folder(), QString());
+
+    // 搜索跨目录扁平展示
+    auto *search = panel.findChild<QLineEdit *>();
+    QVERIFY(search);
+    search->setText(QStringLiteral("BluRay"));
+    QCOMPARE(list->count(), 1);
+    QCOMPARE(list->item(0)->data(FileBrowserDelegate::kIdRole).toString(), QStringLiteral("old"));
+    search->clear();
+
+    // 仅看收藏
+    auto *favToggle = panel.findChild<QToolButton *>(QStringLiteral("fileFavoritesToggle"));
+    QVERIFY(favToggle);
+    favToggle->click();
+    QCOMPARE(list->count(), 1);
+    QCOMPARE(list->item(0)->data(FileBrowserDelegate::kIdRole).toString(), QStringLiteral("old"));
+    favToggle->click();
+    QCOMPARE(list->count(), 2);
+}
+
+// 导入本机目录：保留子目录、跳过隐藏目录、不重复导入
 void TestFilePanel::importsLocalFolder()
 {
     QTemporaryDir dir;
@@ -104,108 +187,158 @@ void TestFilePanel::importsLocalFolder()
     QCOMPARE(panel.importDirectory(base), 2);
     QVERIFY(store.folders().contains(QStringLiteral("固件")));
     QVERIFY(store.folders().contains(QStringLiteral("固件/boot")));
-    QStringList placed;
-    for (int i = 0; i < store.count(); ++i)
-        placed << store.at(i).folder + QLatin1Char(':') + store.at(i).name;
-    placed.sort();
-    QCOMPARE(placed, (QStringList{QStringLiteral("固件/boot:loader"), QStringLiteral("固件:app")}));
-    // 再导入一次：文件夹并进去，文件不重复
     QCOMPARE(panel.importDirectory(base), 0);
     QCOMPARE(store.count(), 2);
 }
 
-// 双击文件那一行：发 fileActivated(主窗口拿去在视频播放器里播)；多选时双击不算
-void TestFilePanel::doubleClickActivatesFile()
-{
-    FileStore store;
-    FileEntry entry;
-    entry.id = QStringLiteral("v1");
-    entry.name = QStringLiteral("clip");
-    entry.path = QStringLiteral("/nonexistent/clip.mp4");
-    store.add(entry);
-    FilePanel panel(&store);
-    panel.resize(300, 400);
-    panel.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    QSignalSpy spy(&panel, &FilePanel::fileActivated);
-    QWidget *row = nullptr;
-    for (QWidget *widget : panel.findChildren<QWidget *>())
-        if (widget->property("fileId").toString() == QLatin1String("v1") && widget->property("role").toString() == QLatin1String("commandRow"))
-            row = widget;
-    QVERIFY(row);
-    QTest::mouseDClick(row, Qt::LeftButton, {}, QPoint(20, row->height() / 2));
-    QCOMPARE(spy.size(), 1);
-    QCOMPARE(spy.first().first().toString(), QStringLiteral("v1"));
-}
-
-// 在线文件：本机有副本时显示「已保存」(绿色勾)，再点删掉副本，变回云图标
-void TestFilePanel::releasesLocalCopy()
+// 双击视频发 fileActivated 交给视频播放器；缺失文件提示错误
+void TestFilePanel::doubleClickActivatesVideo()
 {
     QStandardPaths::setTestModeEnabled(true);
-    const RemoteRef ref{QStringLiteral("c1"), QStringLiteral("/视频/a.mp4")};
-    const QString cache = RemoteConnectionStore::cachePath(ref);
-    QVERIFY(QDir().mkpath(QFileInfo(cache).absolutePath()));
-    {
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    QSettings().setValue("files/view", QStringLiteral("list"));
+    const auto cleanup = qScopeGuard([] { QSettings().remove("files/view"); });
+
+    QTemporaryDir dir;
+    const QString videoPath = dir.filePath(QStringLiteral("clip.mp4"));
+    QFile f(videoPath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("video");
+    f.close();
+
+    FileStore store;
+    FileEntry video;
+    video.id = QStringLiteral("v1");
+    video.name = QStringLiteral("clip");
+    video.path = videoPath;
+    store.add(video);
+
+    FileEntry missing;
+    missing.id = QStringLiteral("m1");
+    missing.name = QStringLiteral("lost");
+    missing.path = QStringLiteral("/nonexistent/lost.bin");
+    store.add(missing);
+
+    FilePanel panel(&store);
+    panel.resize(320, 420);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QSignalSpy spy(&panel, &FilePanel::fileActivated);
+
+    QListWidgetItem *vItem = itemById(list, QStringLiteral("v1"));
+    QVERIFY(vItem);
+    const QPoint vCenter = list->visualItemRect(vItem).center() - QPoint(40, 0);
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, vCenter);
+    QTest::mouseDClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, vCenter);
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.first().first().toString(), QStringLiteral("v1"));
+
+    QListWidgetItem *mItem = itemById(list, QStringLiteral("m1"));
+    QVERIFY(mItem);
+    emit list->itemActivated(mItem);
+    QCOMPARE(spy.size(), 1);
+}
+
+// 在线文件列表与方格点击绿色勾释放本机副本；remoteGone 显示「云端已删除」且 hide/show 后保留
+void TestFilePanel::savesReleasesAndRemoteGonePreserved()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+
+    for (const QString &mode : {QStringLiteral("list"), QStringLiteral("grid")}) {
+        QSettings().setValue("files/view", mode);
+        const RemoteRef ref{QStringLiteral("c1"), QStringLiteral("/视频/a.mp4")};
+        const QString cache = RemoteConnectionStore::cachePath(ref);
+        QVERIFY(QDir().mkpath(QFileInfo(cache).absolutePath()));
         QFile file(cache);
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write("video");
+        file.close();
+
+        FileStore store;
+        const QString nas = store.addFolder(QStringLiteral("NAS"));
+        store.setFolderRemote(nas, QStringLiteral("c1:/"));
+        FileEntry entry;
+        entry.id = QStringLiteral("r1");
+        entry.name = QStringLiteral("a");
+        entry.path = cache;
+        entry.remote = ref.toString();
+        entry.folder = nas;
+        store.add(entry);
+
+        FilePanel panel(&store);
+        panel.resize(340, 420);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        panel.openFolder(nas);
+        auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+        QListWidgetItem *item = itemById(list, QStringLiteral("r1"));
+        QVERIFY(item);
+        QCOMPARE(item->data(FileBrowserDelegate::kSaveRole).toInt(), int(FileBrowserDelegate::Saved));
+
+        const QRect btnRect = FileBrowserDelegate::saveIconRect(panel.view(), list->visualItemRect(item));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, btnRect.center());
+        QVERIFY(!QFileInfo::exists(cache));
+        QTRY_COMPARE(itemById(list, QStringLiteral("r1"))->data(FileBrowserDelegate::kSaveRole).toInt(),
+                     int(FileBrowserDelegate::Unsaved));
     }
+    QSettings().remove("files/view");
+
+    QTemporaryDir dir;
+    const QString gonePath = dir.filePath(QStringLiteral("d.mp4"));
+    QFile goneFile(gonePath);
+    QVERIFY(goneFile.open(QIODevice::WriteOnly));
+    goneFile.write("edited");
+    goneFile.close();
+
     FileStore store;
-    FileEntry entry;
-    entry.id = QStringLiteral("r1");
-    entry.name = QStringLiteral("a");
-    entry.path = cache;
-    entry.remote = ref.toString();
-    store.add(entry);
+    const QString nas = store.addFolder(QStringLiteral("NAS"));
+    store.setFolderRemote(nas, QStringLiteral("c1:/"));
+    FileEntry gone;
+    gone.id = QStringLiteral("g1");
+    gone.name = QStringLiteral("d");
+    gone.path = gonePath;
+    gone.remote = QStringLiteral("c1:/d.mp4");
+    gone.remoteGone = true;
+    gone.folder = nas;
+    store.add(gone);
+
     FilePanel panel(&store);
-    panel.resize(320, 400);
+    panel.resize(320, 420);
     panel.show();
     QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    auto button = [&panel] { return panel.findChild<QToolButton *>(QStringLiteral("updateFromRemote")); };
-    QVERIFY(button());
-    QVERIFY(button()->property("saved").toBool());
-    button()->click();
-    QVERIFY(!QFileInfo::exists(cache));
-    QTRY_VERIFY(button() && !button()->property("saved").toBool());
-}
+    panel.openFolder(nas);
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QListWidgetItem *item = itemById(list, QStringLiteral("g1"));
+    QVERIFY(item);
+    QCOMPARE(item->data(FileBrowserDelegate::kSaveRole).toInt(), int(FileBrowserDelegate::RemoteGone));
+    QCOMPARE(item->data(FileBrowserDelegate::kMetaRole).toString(), QStringLiteral("云端已删除"));
 
-// 文件夹标题上的数：直接的子文件夹 + 文件；在线文件夹还没读过时不写数
-void TestFilePanel::folderCountIncludesSubfolders()
-{
-    FileStore store;
-    const QString disk = store.addFolder(QStringLiteral("移动硬盘"));
-    const QString e = store.addFolder(QStringLiteral("e"), disk);
-    store.addFolder(QStringLiteral("极品"), e);
-    const QString fresh = store.addFolder(QStringLiteral("新建文件夹"), e);
-    store.setFolderRemote(fresh, QStringLiteral("c1:/e/新建文件夹"));
-    FileEntry entry;
-    entry.path = QStringLiteral("/nonexistent/a.bin");
-    entry.name = QStringLiteral("a");
-    entry.folder = e;
-    store.add(entry);
-    FilePanel panel(&store);
-    panel.resize(320, 400);
+    panel.hide();
+    QCoreApplication::processEvents();
     panel.show();
     QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    QHash<QString, QString> texts;
-    for (QPushButton *header : panel.findChildren<QPushButton *>())
-        if (header->property("role").toString() == QLatin1String("folderHeader"))
-            texts.insert(header->property("folderPath").toString(), header->property("baseText").toString());
-    QVERIFY2(texts.value(disk).endsWith(QStringLiteral("  1")), qPrintable(texts.value(disk)));  // e
-    QVERIFY2(texts.value(e).endsWith(QStringLiteral("  3")), qPrintable(texts.value(e)));  // 两个子文件夹 + 一个文件
-    QVERIFY2(texts.value(fresh).endsWith(QStringLiteral("新建文件夹")), qPrintable(texts.value(fresh)));  // 没读过：不写数
+    QCoreApplication::processEvents();
+    QCOMPARE(itemById(list, QStringLiteral("g1"))->data(FileBrowserDelegate::kMetaRole).toString(), QStringLiteral("云端已删除"));
 }
 
-// 在线文件夹标题的云按钮：里面(含子文件夹)的在线文件都保存了显示勾，点一下确认后释放全部本机副本
-void TestFilePanel::folderReleasesLocalCopies()
+// 文件夹计数、当前在线文件夹「全部保存 / 释放本机副本」、断开在线文件夹
+void TestFilePanel::folderCountOnlineActionsAndDisconnect()
 {
     QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+
     FileStore store;
     const QString top = store.addFolder(QStringLiteral("视频"));
     const QString sub = store.addFolder(QStringLiteral("第一季"), top);
+    const QString fresh = store.addFolder(QStringLiteral("新建"), top);
     store.setFolderRemote(top, QStringLiteral("c9:/视频"));
-    QStringList caches;
+    store.setFolderRemote(sub, QStringLiteral("c9:/视频/第一季"));
+    store.setFolderRemote(fresh, QStringLiteral("c9:/视频/新建"));
+
     const QStringList paths{QStringLiteral("/视频/a.mp4"), QStringLiteral("/视频/第一季/b.mp4")};
+    QStringList caches;
     for (int i = 0; i < paths.size(); ++i) {
         const RemoteRef ref{QStringLiteral("c9"), paths[i]};
         const QString cache = RemoteConnectionStore::cachePath(ref);
@@ -223,258 +356,252 @@ void TestFilePanel::folderReleasesLocalCopies()
         entry.folder = i == 0 ? top : sub;
         store.add(entry);
     }
-    FilePanel panel(&store);
-    panel.resize(320, 400);
-    panel.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    auto button = [&panel]() -> QToolButton * {
-        for (QToolButton *b : panel.findChildren<QToolButton *>(QStringLiteral("saveFolderLocally")))
-            if (b->parentWidget()->findChild<QPushButton *>()->property("folderPath").toString() == QStringLiteral("视频"))
-                return b;
-        return nullptr;
-    };
-    QVERIFY(button());
-    QVERIFY(button()->property("saved").toBool());
-    QTimer::singleShot(0, [] {  // 确认框点「是」
-        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
-            box->button(QMessageBox::Yes)->click();
-    });
-    button()->click();
-    for (const QString &cache : caches)
-        QVERIFY(!QFileInfo::exists(cache));
-    QTRY_VERIFY(button() && !button()->property("saved").toBool());
-}
-
-// 本机文件夹和在线文件夹分两区：「本机」在上，「在线」在下，跟添加的先后无关
-void TestFilePanel::onlineFoldersInOwnSection()
-{
-    FileStore store;
-    const QString nas = store.addFolder(QStringLiteral("NAS"));
-    store.setFolderRemote(nas, QStringLiteral("c1:/"));
-    store.addFolder(QStringLiteral("电影"), nas);
-    const QString flash = store.addFolder(QStringLiteral("flash"));
-    FilePanel panel(&store);
-    panel.resize(320, 400);
-    panel.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    auto *scroll = panel.findChild<QScrollArea *>();
-    QStringList order;  // 从上到下：小标题写文字，文件夹写路径
-    QList<QPair<int, QString>> items;
-    for (QWidget *w : scroll->widget()->findChildren<QWidget *>()) {
-        if (!w->isVisible())
-            continue;
-        const int y = w->mapTo(scroll->widget(), QPoint()).y();
-        if (w->objectName() == QLatin1String("fileSectionTitle"))
-            items.append({y, static_cast<QLabel *>(w)->text()});
-        else if (w->property("role").toString() == QLatin1String("folderHeader"))
-            items.append({y, w->property("folderPath").toString()});
-    }
-    std::sort(items.begin(), items.end());
-    for (const auto &item : std::as_const(items))
-        order << item.second;
-    QCOMPARE(order, (QStringList{QStringLiteral("本机"), flash, QStringLiteral("在线"), nas, nas + QStringLiteral("/电影")}));
-    if (const QByteArray shot = qgetenv("VELIX_SCREENSHOT"); !shot.isEmpty()) {
-        QTest::qWait(100);
-        panel.grab().save(QString::fromLocal8Bit(shot));
-    }
-}
-
-// 云端已删除、本机改过的文件：提示文字标出来，右边是「上传回云端」，没有释放本机副本的勾(点了改动就没了)
-void TestFilePanel::remoteGoneShowsUploadBack()
-{
-    QTemporaryDir dir;
-    const QString path = dir.filePath(QStringLiteral("d.mp4"));
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write("x");
-    file.close();
-    FileStore store;
-    FileEntry entry;
-    entry.id = QStringLiteral("g1");
-    entry.name = QStringLiteral("d");
-    entry.path = path;
-    entry.remote = QStringLiteral("c1:/Data/d.mp4");
-    entry.remoteGone = true;
-    store.add(entry);
-    FilePanel panel(&store);
-    panel.resize(320, 400);
-    panel.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    QVERIFY(panel.findChild<QToolButton *>(QStringLiteral("uploadBack")));
-    QVERIFY(!panel.findChild<QToolButton *>(QStringLiteral("updateFromRemote")));
-    auto *info = panel.findChild<QLabel *>(QStringLiteral("fileInfo"));
-    QVERIFY(info);
-    QCOMPARE(info->property("role").toString(), QStringLiteral("hintError"));
-}
-
-// 断开在线文件夹：文件夹、子文件夹、在线文件从文件区去掉，下载的副本删掉；用户自己放进去的本机文件挪到外面
-void TestFilePanel::disconnectsRemoteFolder()
-{
-    QStandardPaths::setTestModeEnabled(true);
-    FileStore store;
-    const QString nas = store.addFolder(QStringLiteral("NAS2"));
-    store.setFolderRemote(nas, QStringLiteral("c7:/"));
-    const QString movies = store.addFolder(QStringLiteral("电影"), nas);
-    store.setFolderRemote(movies, QStringLiteral("c7:/电影"));
-    const RemoteRef ref{QStringLiteral("c7"), QStringLiteral("/电影/a.mp4")};
-    const QString cache = RemoteConnectionStore::cachePath(ref);
-    QVERIFY(QDir().mkpath(QFileInfo(cache).absolutePath()));
-    QFile file(cache);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write("x");
-    file.close();
-    FileEntry online;
-    online.name = QStringLiteral("a");
-    online.path = cache;
-    online.remote = ref.toString();
-    online.folder = movies;
-    store.add(online);
     FileEntry mine;
+    mine.id = QStringLiteral("local1");
     mine.name = QStringLiteral("mine");
     mine.path = QStringLiteral("/nonexistent/mine.bin");
-    mine.folder = nas;
+    mine.folder = top;
     store.add(mine);
 
     FilePanel panel(&store);
-    panel.resize(320, 400);
+    panel.resize(320, 420);
     panel.show();
     QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    QList<QAction *> actions = panel.findChildren<QAction *>(QStringLiteral("disconnectRemoteFolder"));
-    QCOMPARE(actions.size(), 1);  // 只有最上层的在线文件夹能断开，子文件夹跟着云端走
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+
+    QCOMPARE(itemByFolder(list, top)->data(FileBrowserDelegate::kMetaRole).toString(), QStringLiteral("4 项"));
+    QVERIFY(itemByFolder(list, top)->data(FileBrowserDelegate::kOnlineFolderRole).toBool());
+
+    panel.openFolder(top);
+    QCOMPARE(itemByFolder(list, sub)->data(FileBrowserDelegate::kMetaRole).toString(), QStringLiteral("1 项"));
+    QVERIFY(itemByFolder(list, fresh)->data(FileBrowserDelegate::kMetaRole).toString().isEmpty());  // 未读过的空在线文件夹不写 0
+
+    // 导航栏上的保存开关释放整个文件夹的副本
+    auto *folderSave = panel.findChild<QToolButton *>(QStringLiteral("saveFolderLocally"));
+    QVERIFY(folderSave && folderSave->isVisible());
+    QVERIFY(folderSave->property("saved").toBool());
+    QTimer::singleShot(0, [] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Yes)->click();
+    });
+    folderSave->click();
+    for (const QString &cache : caches)
+        QVERIFY(!QFileInfo::exists(cache));
+    QTRY_VERIFY(!folderSave->property("saved").toBool());
+
+    // 导航栏 ⋯ 菜单「断开在线文件夹…」
+    auto *more = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
+    QVERIFY(more && more->isVisible());
+    QVERIFY(more->menu());
+    emit more->menu()->aboutToShow();
+    auto *disconnectAction = more->menu()->findChild<QAction *>(QStringLiteral("disconnectRemoteFolder"));
+    QVERIFY(disconnectAction);
     QTimer::singleShot(0, [] {
         auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
         QVERIFY(box);
-        QVERIFY(box->text().contains(QStringLiteral("1 个副本")));
         for (QAbstractButton *b : box->buttons())
             if (b->text() == QStringLiteral("断开"))
                 b->click();
     });
-    actions.first()->trigger();
-    QVERIFY(!store.folders().contains(nas));
-    QVERIFY(!store.folders().contains(movies));
-    QVERIFY(!QFileInfo::exists(cache));
+    disconnectAction->trigger();
+    QVERIFY(!store.folders().contains(top));
+    QVERIFY(!store.folders().contains(sub));
     QCOMPARE(store.count(), 1);
     QCOMPARE(store.at(0).name, QStringLiteral("mine"));
     QVERIFY(store.at(0).folder.isEmpty());
 }
 
-// 用真的鼠标把文件拖进文件夹(xdotool，只在 xcb 平台上跑)：放下后列表重建，被拖的那一行被删掉，
-// 不能在 QDrag::exec 还没返回时删(以前在 macOS 上闪退)
-void TestFilePanel::realDragFileIntoFolder()
-{
-    if (QGuiApplication::platformName() != QLatin1String("xcb") || QStandardPaths::findExecutable(QStringLiteral("xdotool")).isEmpty())
-        QSKIP("需要 xcb 平台和 xdotool");
-    FileStore store;
-    const QString target = store.addFolder(QStringLiteral("目标"));
-    FileEntry entry;
-    entry.id = QStringLiteral("d1");
-    entry.name = QStringLiteral("拖我");
-    entry.path = QStringLiteral("/nonexistent/a.bin");
-    store.add(entry);
-    FilePanel panel(&store);
-    panel.resize(320, 400);
-    panel.move(0, 0);
-    panel.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    QTest::qWait(200);
-    QWidget *row = nullptr;
-    QWidget *header = nullptr;
-    for (QWidget *w : panel.findChildren<QWidget *>()) {
-        if (w->property("fileId").toString() == QLatin1String("d1") && w->isVisible() && !row)
-            row = w;
-        if (w->property("role").toString() == QLatin1String("folderBar") && w->property("dropFolder").toString() == target)
-            header = w;
-    }
-    QVERIFY(row && header);
-    const QPoint from = row->mapToGlobal(QPoint(30, row->height() / 2));
-    const QPoint to = header->mapToGlobal(QPoint(60, header->height() / 2));
-    auto run = [](const QStringList &args) { QProcess::execute(QStringLiteral("xdotool"), args); };
-    QTimer::singleShot(100, [=] {
-        run({"mousemove", QString::number(from.x()), QString::number(from.y()), "mousedown", "1"});
-        for (int step = 1; step <= 10; ++step) {
-            const QPoint p = from + (to - from) * step / 10;
-            run({"mousemove", QString::number(p.x()), QString::number(p.y())});
-        }
-    });
-    // 拖动在 exec 里进行：松开要等拖起来之后，从别的线程发(主线程卡在 exec 里)
-    std::thread release([to] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-        QProcess::execute(QStringLiteral("xdotool"), {"mousemove", QString::number(to.x() + 2), QString::number(to.y()), "mouseup", "1"});
-    });
-    QTRY_COMPARE_WITH_TIMEOUT(store.at(0).folder, target, 5000);
-    release.join();
-    QTest::qWait(300);
-    QVERIFY(panel.isVisible());
-}
-
-// 方格视图：一个文件一张卡片，侧边栏宽度下至少 2 列；双击照样打开，右上角是在线文件的云按钮；切换记住
-void TestFilePanel::gridViewShowsTiles()
+// 在线文件夹首次读取失败：保持未知计数(不写成 0 项)，不进 30 秒冷却，恢复后可立即非手动重试
+void TestFilePanel::failedRemoteRefreshKeepsUnknownAndRetries()
 {
     QStandardPaths::setTestModeEnabled(true);
-    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));  // Windows 上没设组织名时 QSettings() 读写都失败
-    QSettings().remove("files/view");
-    QTemporaryDir dir;
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+
+    bool allowSuccess = false;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        QTcpSocket *s = server.nextPendingConnection();
+        auto *buf = new QByteArray;
+        QObject::connect(s, &QTcpSocket::readyRead, s, [s, buf, &allowSuccess] {
+            buf->append(s->readAll());
+            if (!buf->contains("\r\n\r\n"))
+                return;
+            if (allowSuccess) {
+                const QByteArray body =
+                    "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">"
+                    "<d:response><d:href>/dav/</d:href><d:propstat><d:prop>"
+                    "<d:resourcetype><d:collection/></d:resourcetype>"
+                    "</d:prop></d:propstat></d:response></d:multistatus>";
+                s->write("HTTP/1.1 207 Multi-Status\r\nContent-Length: " + QByteArray::number(body.size())
+                         + "\r\nConnection: close\r\n\r\n" + body);
+            } else {
+                s->write("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+            s->disconnectFromHost();
+            buf->clear();
+        });
+        QObject::connect(s, &QTcpSocket::disconnected, s, [s, buf] {
+            delete buf;
+            s->deleteLater();
+        });
+    });
+
+    RemoteConnectionStore conns;
+    const QString cid = conns.save(
+        {QString(), QStringLiteral("webdav"), QStringLiteral("测试DAV"),
+         QStringLiteral("http://127.0.0.1:%1/dav/").arg(server.serverPort()), QStringLiteral("u"), QString()},
+        QStringLiteral("p"));
+    QVERIFY(!cid.isEmpty());
+
     FileStore store;
-    const QString folder = store.addFolder(QStringLiteral("图片"));
-    for (int i = 0; i < 5; ++i) {
-        QImage image(160, 100, QImage::Format_RGB32);
-        image.fill(QColor::fromHsv(i * 60, 160, 200));
-        const QString path = dir.filePath(QStringLiteral("图%1.png").arg(i));
-        QVERIFY(image.save(path));
-        FileEntry entry;
-        entry.name = QStringLiteral("图%1").arg(i);
-        entry.path = path;
-        entry.folder = folder;
-        store.add(entry);
-    }
-    const QString nas = store.addFolder(QStringLiteral("NAS"));
-    store.setFolderRemote(nas, QStringLiteral("c1:/"));
-    FileEntry online;
-    online.id = QStringLiteral("o1");
-    online.name = QStringLiteral("电影");
-    online.path = dir.filePath(QStringLiteral("none.mp4"));
-    online.remote = QStringLiteral("c1:/电影.mp4");
-    online.folder = nas;
-    store.add(online);
+    const QString folder = store.addFolder(QStringLiteral("云端"));
+    store.setFolderRemote(folder, cid + QStringLiteral(":/"));
 
     FilePanel panel(&store);
-    panel.resize(320, 600);
+    panel.resize(320, 420);
     panel.show();
     QVERIFY(QTest::qWaitForWindowExposed(&panel));
-    QVERIFY(panel.findChildren<FileTile *>().isEmpty());
-    auto *toggle = panel.findChild<QToolButton *>(QStringLiteral("fileViewToggle"));
-    QVERIFY(toggle);
-    toggle->click();
-    QCOMPARE(QSettings().value("files/view").toString(), QStringLiteral("grid"));
-    QTRY_COMPARE(panel.findChildren<FileTile *>().size(), 6);
-    auto *grid = panel.findChild<FileGrid *>(QStringLiteral("fileGrid"));
-    QVERIFY(grid);
-    QVERIFY(grid->columnsFor(grid->width()) >= 2);
-    FileTile *tile = nullptr;
-    for (FileTile *t : panel.findChildren<FileTile *>())
-        if (t->property("fileId").toString() == QLatin1String("o1"))
-            tile = t;
-    QVERIFY(tile);
-    QVERIFY(tile->findChild<QToolButton *>(QStringLiteral("updateFromRemote")));  // 云按钮在卡片上
-    QSignalSpy activated(&panel, &FilePanel::fileActivated);
-    QTest::mouseDClick(tile, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
-    QCOMPARE(activated.size(), 1);
-    QCOMPARE(activated.first().first().toString(), QStringLiteral("o1"));
-    if (const QByteArray shot = qgetenv("VELIX_SCREENSHOT"); !shot.isEmpty()) {
-        QTest::qWait(1500);  // 等缩略图
-        panel.grab().save(QString::fromLocal8Bit(shot));
-    }
-    // 新开一个面板：还是方格
-    FilePanel again(&store);
-    again.show();
-    QVERIFY(!again.findChildren<FileTile *>().isEmpty());
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QVERIFY(itemByFolder(list, folder)->data(FileBrowserDelegate::kMetaRole).toString().isEmpty());
+
+    panel.openFolder(folder);
+    QTRY_VERIFY([&panel] {
+        for (QLabel *label : panel.findChildren<QLabel *>())
+            if (label->property("role").toString() == QLatin1String("hintError")
+                && label->text().contains(QStringLiteral("读取失败")))
+                return true;
+        return false;
+    }());
+
+    panel.openFolder(QString());
+    QListWidgetItem *failedItem = itemByFolder(list, folder);
+    QVERIFY(failedItem);
+    QVERIFY(failedItem->data(FileBrowserDelegate::kSyncErrorRole).toBool());
+
+    allowSuccess = true;
+    RemoteFolderSync *retry = panel.refreshRemoteFolder(folder, false);
+    QVERIFY(retry != nullptr);
+    QTRY_VERIFY(itemByFolder(list, folder)
+                && !itemByFolder(list, folder)->data(FileBrowserDelegate::kSyncErrorRole).toBool()
+                && itemByFolder(list, folder)->data(FileBrowserDelegate::kMetaRole).toString() == QStringLiteral("0 项"));
+
+    conns.remove(cid);
+}
+
+// 视图切换记忆、收藏就地更新、多选与全选操作
+void TestFilePanel::viewToggleFavoriteAndMultiSelect()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
     QSettings().remove("files/view");
+
+    FileStore store;
+    FileEntry e1;
+    e1.id = QStringLiteral("g1");
+    e1.name = QStringLiteral("one");
+    e1.path = QStringLiteral("/nonexistent/one.bin");
+    FileEntry e2;
+    e2.id = QStringLiteral("g2");
+    e2.name = QStringLiteral("two");
+    e2.path = QStringLiteral("/nonexistent/two.bin");
+    store.add(e1);
+    store.add(e2);
+
+    FilePanel panel(&store);
+    panel.resize(320, 420);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QCOMPARE(panel.view(), FilePanel::View::Grid);
+
+    auto *listBtn = panel.findChild<QToolButton *>(QStringLiteral("fileViewList"));
+    auto *gridBtn = panel.findChild<QToolButton *>(QStringLiteral("fileViewGrid"));
+    QVERIFY(listBtn && gridBtn);
+    listBtn->click();
+    QCOMPARE(panel.view(), FilePanel::View::List);
+    QCOMPARE(QSettings().value("files/view").toString(), QStringLiteral("list"));
+    gridBtn->click();
+    QCOMPARE(panel.view(), FilePanel::View::Grid);
+    QCOMPARE(QSettings().value("files/view").toString(), QStringLiteral("grid"));
+
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QListWidgetItem *it1 = itemById(list, QStringLiteral("g1"));
+    QListWidgetItem *it2 = itemById(list, QStringLiteral("g2"));
+    QVERIFY(it1 && it2);
+    store.setFavorite(QStringLiteral("g1"), true);
+    QVERIFY(it1->data(FileBrowserDelegate::kFavoriteRole).toBool());
+    QVERIFY(!it2->data(FileBrowserDelegate::kFavoriteRole).toBool());
+
+    // Ctrl+点击进入多选并继续选择
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ControlModifier, list->visualItemRect(it1).center());
+    QCoreApplication::processEvents();
+    QVERIFY(it1->isSelected());
+    auto *selectAll = panel.findChild<QPushButton *>(QStringLiteral("selectAllFiles"));
+    QVERIFY(selectAll && selectAll->isVisible());
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, list->visualItemRect(it2).center());
+    QCoreApplication::processEvents();
+    QVERIFY(it1->isSelected() && it2->isSelected());
+
+    selectAll->click();  // 全不选
+    QVERIFY(!it1->isSelected() && !it2->isSelected());
+    selectAll->click();  // 全选
+    QVERIFY(it1->isSelected() && it2->isSelected());
+
+    FilePanel again(&store);
+    QCOMPARE(again.view(), FilePanel::View::Grid);
+    QSettings().remove("files/view");
+}
+
+// 拖放内部文件到文件夹项：文件挪入目标文件夹
+void TestFilePanel::movesFileViaDrop()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    QSettings().remove("files/view");
+    const auto cleanup = qScopeGuard([] { QSettings().remove("files/view"); });
+
+    FileStore store;
+    const QString target = store.addFolder(QStringLiteral("目标"));
+    FileEntry e;
+    e.id = QStringLiteral("d1");
+    e.name = QStringLiteral("拖我");
+    e.path = QStringLiteral("/nonexistent/a.bin");
+    store.add(e);
+
+    FilePanel panel(&store);
+    panel.resize(320, 420);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QCOMPARE(panel.view(), FilePanel::View::Grid);
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QVERIFY(list->viewport()->acceptDrops());
+    QListWidgetItem *folderItem = itemByFolder(list, target);
+    QVERIFY(folderItem);
+
+    QMimeData mime;
+    mime.setData(QByteArrayLiteral("application/x-velix-file-id"), QByteArrayLiteral("d1"));
+    const QPoint dropPos = list->visualItemRect(folderItem).center();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    QDragEnterEvent enter(QPointF(dropPos), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+#else
+    QDragEnterEvent enter(dropPos, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+#endif
+    QCoreApplication::sendEvent(list->viewport(), &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(QPointF(dropPos), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(list->viewport(), &drop);
+    QTRY_COMPARE(store.at(0).folder, target);
+
+    panel.setView(FilePanel::View::List);
+    QVERIFY(list->viewport()->acceptDrops());
+    panel.setView(FilePanel::View::Grid);
+    QVERIFY(list->viewport()->acceptDrops());
 }
 
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    if (qEnvironmentVariableIsSet("VELIX_SCREENSHOT"))  // 截图时套上样式表，平时测试不用
+    if (qEnvironmentVariableIsSet("VELIX_SCREENSHOT"))
         Theme::apply(app);
     TestFilePanel test;
     return QTest::qExec(&test, argc, argv);

@@ -55,6 +55,8 @@ void RemoteFolderSync::cancel()
     m_running = false;
     m_pending.clear();
     m_current.clear();
+    if (m_fs)
+        m_fs->cancel();
 }
 
 bool RemoteFolderSync::isHidden(const QString &name)
@@ -206,6 +208,7 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
             && RemoteRef::parse(entry.remote).connectionId == connectionId) {
             entry.remoteGone = false;
             store->update(i, entry);
+            remoteChanged = true;
         }
     }
 
@@ -288,10 +291,12 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
             bool hasFiles = false;
             for (int i = 0; i < store->count() && !hasFiles; ++i)
                 hasFiles = store->at(i).folder == f || store->at(i).folder.startsWith(f + QLatin1Char('/'));
-            if (hasFiles)
+            if (hasFiles) {
                 store->setFolderRemote(f, QString());
-            else
+                remoteChanged = true;
+            } else {
                 store->removeFolder(f);
+            }
         }
     }
     blocker.unblock();
@@ -320,17 +325,19 @@ RemoteFolderSync *RemoteFolderSync::create(RemoteConnectionStore *connections, c
     sync->setRecursive(!live);
     const QString connectionId = connection->id;
     const QString root = ref.path;
+    const QString expectedRemote = ref.toString();
     QPointer<FileStore> target(store);
     connect(sync, &RemoteFolderSync::finished, sync,
-            [sync, fs, target, folder, connectionId, root, live](const QList<RemoteItem> &files, const QString &error,
-                                                                bool truncated) {
+            [sync, fs, target, folder, connectionId, root, expectedRemote, live](const QList<RemoteItem> &files,
+                                                                                const QString &error, bool truncated) {
                 int added = 0;
-                if (target && live && error.isEmpty() && !truncated) {
+                const bool stillBound = target && RemoteRef::parse(target->folderRemote(folder)).toString() == expectedRemote;
+                if (stillBound && live && error.isEmpty() && !truncated) {
                     const LiveResult result = applyLive(target, folder, connectionId, root, files);
                     added = result.added;
                     sync->m_removed = result.removed;
                     sync->m_kept = result.kept;
-                } else if (target) {
+                } else if (stillBound) {
                     // 列失败、没列完时不移除东西(不知道哪些是真没了)，只补上列到的
                     QList<RemoteItem> onlyFiles;
                     for (const RemoteItem &item : files)

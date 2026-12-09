@@ -592,12 +592,12 @@ qt_add_executable(appVelixHost
     src/ui/videotile.cpp
     src/ui/filebrowsertile.h
     src/ui/filebrowsertile.cpp
+    src/ui/filebrowserdelegate.h
+    src/ui/filebrowserdelegate.cpp
     src/ui/breadcrumb.h
     src/ui/breadcrumb.cpp
     src/ui/thumbnailcache.h
     src/ui/thumbnailcache.cpp
-    src/ui/filegrid.h
-    src/ui/filegrid.cpp
     src/ui/theme.cpp
     src/ui/standardbuttontext.h
     src/ui/standardbuttontext.cpp
@@ -1347,6 +1347,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     # 文件管理器控件：方格 / 列表、文件夹、搜索、收藏、缩略图(图片和视频)
     qt_add_executable(tst_filebrowser tests/tst_filebrowser.cpp
         src/ui/filebrowsertile.cpp src/ui/filebrowsertile.h
+        src/ui/filebrowserdelegate.cpp src/ui/filebrowserdelegate.h
         src/ui/breadcrumb.cpp src/ui/breadcrumb.h
         src/ui/thumbnailcache.cpp src/ui/thumbnailcache.h
         src/ui/localmediaserver.cpp src/ui/localmediaserver.h
@@ -1364,12 +1365,14 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     endif()
     qt_add_resources(tst_filebrowser "test_filebrowser_style" PREFIX "/" BASE src FILES src/style/colors.json
         src/style/star.svg src/style/star-filled.svg src/style/folder.svg src/style/file.svg
-        src/style/view-grid.svg src/style/view-list.svg src/style/arrow-up.svg src/style/video-play.svg)
+        src/style/cloud.svg src/style/check.svg src/style/arrow-up.svg
+        src/style/view-grid.svg src/style/view-list.svg src/style/video-play.svg)
     add_test(NAME tst_filebrowser COMMAND tst_filebrowser)
 
     qt_add_executable(tst_filepanel tests/tst_filepanel.cpp
         src/ui/filepanel.cpp src/ui/filepanel.h
-        src/ui/filegrid.cpp src/ui/filegrid.h
+        src/ui/filebrowserdelegate.cpp src/ui/filebrowserdelegate.h
+        src/ui/breadcrumb.cpp src/ui/breadcrumb.h
         src/ui/thumbnailcache.cpp src/ui/thumbnailcache.h
         src/ui/elidedlabel.cpp src/ui/elidedlabel.h
         src/ui/revealhover.cpp src/ui/revealhover.h
@@ -1389,7 +1392,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     qt_add_resources(tst_filepanel "test_filepanel_style" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss
         src/style/check.svg src/style/close.svg src/style/cloud.svg src/style/more.svg src/style/plus.svg
         src/style/settings.svg src/style/star.svg src/style/star-filled.svg src/style/arrow-up.svg
-        src/style/file.svg src/style/video-play.svg src/style/view-grid.svg src/style/view-list.svg)
+        src/style/folder.svg src/style/file.svg src/style/video-play.svg src/style/view-grid.svg src/style/view-list.svg)
     if(APPLE)
         target_sources(tst_filepanel PRIVATE src/ui/macwindow.h src/ui/macwindow.mm)
         target_link_libraries(tst_filepanel PRIVATE "-framework AppKit")

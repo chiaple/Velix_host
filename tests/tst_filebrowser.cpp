@@ -254,9 +254,13 @@ void TestFileBrowser::savesOnlineFiles()
     tile.resize(420, 320);
     tile.show();
     QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *list = tile.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QVERIFY(list && list->count() >= 1);
+    QCOMPARE(list->item(0)->data(FileBrowserTile::kFolderRole).toString(), nas);
+    QVERIFY(list->item(0)->data(FileBrowserDelegate::kOnlineFolderRole).toBool());
+
     tile.openFolder(nas);
     tile.setView(FileBrowserTile::View::List);
-    auto *list = tile.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
     QSignalSpy save(&tile, &FileBrowserTile::saveRequested);
     QSignalSpy release(&tile, &FileBrowserTile::releaseRequested);
     auto itemOf = [list](const QString &id) {
@@ -267,18 +271,29 @@ void TestFileBrowser::savesOnlineFiles()
     };
     QCOMPARE(itemOf("u")->data(FileBrowserTile::kSaveRole).toInt(), int(FileBrowserTile::Unsaved));
     QCOMPARE(itemOf("s")->data(FileBrowserTile::kSaveRole).toInt(), int(FileBrowserTile::Saved));
-    auto clickButton = [list](QListWidgetItem *item) {
+    auto clickListButton = [list](QListWidgetItem *item) {
         const QRect row = list->visualItemRect(item);
         QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(row.right() - 20, row.center().y()));
     };
-    clickButton(itemOf("u"));
+    clickListButton(itemOf("u"));
     QCOMPARE(save.count(), 1);
     QCOMPARE(save.first().first().toString(), QStringLiteral("u"));
-    clickButton(itemOf("s"));
+    clickListButton(itemOf("s"));
     QCOMPARE(release.count(), 1);
     // 点在名字上不触发
     QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, list->visualItemRect(itemOf("u")).center() - QPoint(100, 0));
     QCOMPARE(save.count(), 1);
+
+    // 方格视图右上角云 / 绿色勾按钮也响应点击
+    tile.setView(FileBrowserTile::View::Grid);
+    QCoreApplication::processEvents();
+    const QRect gridU = FileBrowserDelegate::saveIconRect(FileBrowserTile::View::Grid, list->visualItemRect(itemOf("u")));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, gridU.center());
+    QCOMPARE(save.count(), 2);
+    const QRect gridS = FileBrowserDelegate::saveIconRect(FileBrowserTile::View::Grid, list->visualItemRect(itemOf("s")));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, gridS.center());
+    QCOMPARE(release.count(), 2);
+
     tile.openFolder(QString());
     QCOMPARE(itemOf("l")->data(FileBrowserTile::kSaveRole).toInt(), int(FileBrowserTile::NotOnline));
 }

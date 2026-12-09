@@ -13,9 +13,6 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QMenu>
-#include <QPainter>
-#include <QPainterPath>
-#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
@@ -25,215 +22,6 @@
 #include "data/filestore.h"
 #include "ui/theme.h"
 #include "ui/thumbnailcache.h"
-
-namespace {
-
-constexpr int kMinThumb = 88;
-constexpr int kMaxThumb = 260;
-constexpr int kListRow = 36;
-
-// 一项怎么画：方格是缩略图在上、名字在下的小卡片；列表是一行，左边小缩略图
-class FileBrowserDelegate : public QStyledItemDelegate
-{
-public:
-    explicit FileBrowserDelegate(QObject *parent) : QStyledItemDelegate(parent) {}
-
-    FileBrowserTile::View view = FileBrowserTile::View::Grid;
-    int thumb = 132;
-
-    int imageHeight() const { return thumb * 2 / 3; }
-
-    // 列表视图一行右边的在线按钮(云 / 绿色勾 / 上传)，点击判断也用它
-    static QRect saveIconRect(const QRect &row)
-    {
-        return QRect(row.right() - 30, row.center().y() - 10, 20, 20);
-    }
-
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
-    {
-        if (view == FileBrowserTile::View::List)
-            return {0, kListRow};
-        return {thumb, imageHeight() + option.fontMetrics.height() + 16};
-    }
-
-    // 缩略图按「铺满」画进 rect(多出的裁掉)，圆角
-    static void drawCover(QPainter *painter, const QRectF &rect, const QImage &image, qreal radius)
-    {
-        const QSizeF scaled = QSizeF(image.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding);
-        const QRectF target(rect.center().x() - scaled.width() / 2, rect.center().y() - scaled.height() / 2,
-                            scaled.width(), scaled.height());
-        QPainterPath clip;
-        clip.addRoundedRect(rect, radius, radius);
-        painter->save();
-        painter->setClipPath(clip);
-        painter->drawImage(target, image);
-        painter->restore();
-    }
-
-    // 细进度条：底是输入框色，进度是强调色；fraction < 0(不知道总大小)只画底
-    static void drawProgressBar(QPainter *painter, const QRectF &bar, double fraction)
-    {
-        painter->save();
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(Theme::color(QStringLiteral("inputBg")));
-        painter->drawRoundedRect(bar, bar.height() / 2, bar.height() / 2);
-        if (fraction >= 0) {
-            painter->setBrush(Theme::color(QStringLiteral("accent")));
-            painter->drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * qBound(0.0, fraction, 1.0), bar.height()),
-                                     bar.height() / 2, bar.height() / 2);
-        }
-        painter->restore();
-    }
-
-    static void drawIcon(QPainter *painter, const QString &name, const QString &color, int size, const QPointF &center)
-    {
-        const QPixmap pixmap = Theme::icon(name, color, size).pixmap(QSize(size, size), painter->device()->devicePixelRatioF());
-        painter->drawPixmap(QPointF(center.x() - size / 2.0, center.y() - size / 2.0), pixmap);
-    }
-
-    // 圆形小底座上放一个图标(收藏的星、视频的播放标记)
-    static void drawBadge(QPainter *painter, const QString &icon, const QString &color, const QPointF &center, int size)
-    {
-        painter->save();
-        painter->setPen(Qt::NoPen);
-        QColor base = Theme::color(QStringLiteral("tileBg"));
-        base.setAlphaF(0.82);
-        painter->setBrush(base);
-        painter->drawEllipse(center, size / 2.0 + 4, size / 2.0 + 4);
-        painter->restore();
-        drawIcon(painter, icon, color, size, center);
-    }
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        painter->save();
-        painter->setRenderHint(QPainter::Antialiasing);
-        painter->setRenderHint(QPainter::SmoothPixmapTransform);
-        const bool folder = index.data(FileBrowserTile::kIdRole).toString().isEmpty();
-        const bool selected = option.state & QStyle::State_Selected;
-        const bool hover = option.state & QStyle::State_MouseOver;
-        const bool missing = index.data(FileBrowserTile::kMissingRole).toBool();
-        const bool favorite = index.data(FileBrowserTile::kFavoriteRole).toBool();
-        const QString path = index.data(FileBrowserTile::kPathRole).toString();
-        const QString remote = index.data(FileBrowserTile::kRemoteRole).toString();
-        const QString name = index.data().toString();
-        const QString meta = index.data(FileBrowserTile::kMetaRole).toString();
-        const auto kind = folder ? ThumbnailCache::Kind::None
-                                 : ThumbnailCache::kindOf(path.isEmpty() ? remote : path);
-        QImage image;
-        if (!folder && !missing)
-            image = ThumbnailCache::instance()->thumbnail(path, remote);
-
-        QRectF card = QRectF(option.rect).adjusted(view == FileBrowserTile::View::Grid ? 4 : 0, 2,
-                                                   view == FileBrowserTile::View::Grid ? -4 : -2, -2);
-        card.adjust(0.5, 0.5, -0.5, -0.5);
-        painter->setPen(QPen(Theme::color(selected || hover ? QStringLiteral("accent") : QStringLiteral("buttonBorder")), 1));
-        painter->setBrush(Theme::color(selected ? QStringLiteral("accentSoft") : QStringLiteral("buttonBg")));
-        painter->drawRoundedRect(card, 7, 7);
-        if (missing)
-            painter->setOpacity(0.45);
-
-        QFont nameFont = option.font;
-        nameFont.setWeight(QFont::Medium);
-        QFont metaFont = option.font;
-        metaFont.setPointSizeF(option.font.pointSizeF() * 0.88);
-        const QString extension = QFileInfo(path.isEmpty() ? remote : path).suffix().toUpper();
-
-        if (view == FileBrowserTile::View::Grid) {
-            const QRectF thumbRect(card.left() + 6, card.top() + 6, card.width() - 12, imageHeight() - 4);
-            if (!image.isNull()) {
-                drawCover(painter, thumbRect, image, 5);
-            } else {
-                painter->setPen(Qt::NoPen);
-                painter->setBrush(Theme::color(QStringLiteral("inputBg")));
-                painter->drawRoundedRect(thumbRect, 5, 5);
-                if (folder) {
-                    drawIcon(painter, QStringLiteral("folder"), QStringLiteral("accent"), 40, thumbRect.center());
-                } else {
-                    drawIcon(painter, QStringLiteral("file"), QStringLiteral("mutedText"), 28,
-                             thumbRect.center() - QPointF(0, extension.isEmpty() ? 0 : 8));
-                    if (!extension.isEmpty()) {
-                        painter->setFont(metaFont);
-                        painter->setPen(Theme::color(QStringLiteral("mutedText")));
-                        painter->drawText(QRectF(thumbRect.left(), thumbRect.center().y() + 10, thumbRect.width(), 18),
-                                          Qt::AlignHCenter | Qt::AlignTop, extension);
-                    }
-                }
-            }
-            if (kind == ThumbnailCache::Kind::Video)
-                drawBadge(painter, QStringLiteral("video-play"), QStringLiteral("text"),
-                          QPointF(thumbRect.left() + 14, thumbRect.bottom() - 14), 10);
-            if (favorite)
-                drawBadge(painter, QStringLiteral("star-filled"), QStringLiteral("warning"),
-                          QPointF(thumbRect.right() - 14, thumbRect.top() + 14), 11);
-            if (const QVariant progress = index.data(FileBrowserTile::kProgressRole); progress.isValid()) {
-                // 保存到本机的进度：缩略图底部一条进度条，上面一行小字(百分比、大小、速度)
-                QColor shade = Theme::color(QStringLiteral("tileBg"));
-                shade.setAlphaF(0.82);
-                painter->setPen(Qt::NoPen);
-                painter->setBrush(shade);
-                painter->drawRoundedRect(QRectF(thumbRect.left(), thumbRect.bottom() - 34, thumbRect.width(), 34), 5, 5);
-                drawProgressBar(painter, QRectF(thumbRect.left() + 6, thumbRect.bottom() - 9, thumbRect.width() - 12, 4),
-                                progress.toDouble());
-                painter->setFont(metaFont);
-                painter->setPen(Theme::color(QStringLiteral("text")));
-                const QRectF label(thumbRect.left() + 4, thumbRect.bottom() - 30, thumbRect.width() - 8, 18);
-                painter->drawText(label, Qt::AlignHCenter | Qt::AlignVCenter,
-                                  QFontMetrics(metaFont).elidedText(meta, Qt::ElideRight, int(label.width())));
-            }
-            const QRectF textRect(card.left() + 8, thumbRect.bottom() + 4, card.width() - 16,
-                                  card.bottom() - thumbRect.bottom() - 6);
-            painter->setFont(nameFont);
-            painter->setPen(Theme::color(QStringLiteral("text")));
-            painter->drawText(textRect, Qt::AlignHCenter | Qt::AlignVCenter,
-                              QFontMetrics(nameFont).elidedText(name, Qt::ElideMiddle, int(textRect.width())));
-        } else {
-            const QRectF thumbRect(card.left() + 6, card.top() + 4, 44, card.height() - 8);
-            if (!image.isNull()) {
-                drawCover(painter, thumbRect, image, 4);
-            } else {
-                drawIcon(painter, folder ? QStringLiteral("folder") : QStringLiteral("file"),
-                         folder ? QStringLiteral("accent") : QStringLiteral("mutedText"), 18, thumbRect.center());
-            }
-            if (kind == ThumbnailCache::Kind::Video && !image.isNull())
-                drawBadge(painter, QStringLiteral("video-play"), QStringLiteral("text"), thumbRect.center(), 7);
-            QRectF text(thumbRect.right() + 10, card.top(), card.right() - thumbRect.right() - 20, card.height());
-            if (const QVariant progress = index.data(FileBrowserTile::kProgressRole); progress.isValid())
-                drawProgressBar(painter, QRectF(text.left(), card.bottom() - 5, text.width(), 3), progress.toDouble());
-            // 在线文件：最右边是保存到本机的按钮(跟侧边栏文件区一样)
-            if (const int save = index.data(FileBrowserTile::kSaveRole).toInt(); save != FileBrowserTile::NotOnline) {
-                const QRect button = saveIconRect(option.rect);
-                const bool overButton = hover && button.contains(option.widget ? option.widget->mapFromGlobal(QCursor::pos()) : QPoint());
-                const QString icon = save == FileBrowserTile::Saved      ? QStringLiteral("check")
-                                     : save == FileBrowserTile::Unsaved ? QStringLiteral("cloud")
-                                                                        : QStringLiteral("arrow-up");
-                const QString color = save == FileBrowserTile::Saved      ? QStringLiteral("success")
-                                      : save == FileBrowserTile::RemoteGone ? QStringLiteral("accent")
-                                      : overButton                       ? QStringLiteral("text")
-                                                                         : QStringLiteral("mutedText");
-                drawIcon(painter, icon, color, 14, QRectF(button).center());
-                text.setRight(button.left() - 8);
-            }
-            painter->setFont(metaFont);
-            const int metaWidth = QFontMetrics(metaFont).horizontalAdvance(meta);
-            painter->setPen(Theme::color(QStringLiteral("mutedText")));
-            painter->drawText(text, Qt::AlignRight | Qt::AlignVCenter, meta);
-            text.setRight(text.right() - metaWidth - 10);
-            if (favorite) {
-                drawIcon(painter, QStringLiteral("star-filled"), QStringLiteral("warning"), 12,
-                         QPointF(text.right() - 6, text.center().y()));
-                text.setRight(text.right() - 18);
-            }
-            painter->setFont(nameFont);
-            painter->setPen(Theme::color(QStringLiteral("text")));
-            painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
-                              QFontMetrics(nameFont).elidedText(name, Qt::ElideMiddle, int(text.width())));
-        }
-        painter->restore();
-    }
-};
-
-} // namespace
 
 FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget *parent)
     : Tile(title, parent), m_files(files), m_up(new QToolButton(this)), m_path(new Breadcrumb(this)),
@@ -363,27 +151,9 @@ void FileBrowserTile::setView(View view)
 void FileBrowserTile::applyView()
 {
     auto *delegate = static_cast<FileBrowserDelegate *>(m_items->itemDelegate());
-    delegate->view = m_view;
-    delegate->thumb = m_thumbSize;
     m_grid->setChecked(m_view == View::Grid);
     m_list->setChecked(m_view == View::List);
-    if (m_view == View::Grid) {
-        m_items->setViewMode(QListView::IconMode);
-        m_items->setFlow(QListView::LeftToRight);
-        m_items->setWrapping(true);
-        m_items->setResizeMode(QListView::Adjust);
-        m_items->setMovement(QListView::Static);
-        m_items->setSpacing(0);
-        m_items->setGridSize(QSize(m_thumbSize, m_thumbSize * 2 / 3 + m_items->fontMetrics().height() + 16));
-    } else {
-        m_items->setViewMode(QListView::ListMode);
-        m_items->setFlow(QListView::TopToBottom);
-        m_items->setWrapping(false);
-        m_items->setGridSize(QSize());
-        m_items->setSpacing(0);
-    }
-    m_items->doItemsLayout();
-    m_items->viewport()->update();
+    FileBrowserDelegate::applyView(m_items, delegate, m_view, m_thumbSize);
 }
 
 // 「只看收藏」打开时是实心的星
@@ -396,7 +166,7 @@ void FileBrowserTile::updateFavoritesIcon()
 
 void FileBrowserTile::setThumbSize(int size)
 {
-    size = qBound(kMinThumb, size, kMaxThumb);
+    size = qBound(FileBrowserDelegate::kMinThumb, size, FileBrowserDelegate::kMaxThumb);
     if (size == m_thumbSize)
         return;
     m_thumbSize = size;
@@ -456,6 +226,7 @@ void FileBrowserTile::refresh()
             const QString remote = m_files->folderRemote(folder);
             auto *item = new QListWidgetItem(FileStore::folderName(folder), m_items);
             item->setData(kFolderRole, folder);
+            item->setData(FileBrowserDelegate::kOnlineFolderRole, !remote.isEmpty());
             item->setData(kMetaRole, count == 0 && !remote.isEmpty() ? QString() : tr("%n 项", nullptr, count));
             item->setToolTip(remote.isEmpty() ? folder : tr("%1(在线文件夹)").arg(folder));
         }
@@ -482,7 +253,9 @@ void FileBrowserTile::refresh()
         const QFileInfo info(entry.path);
         const bool local = info.exists();
         QString meta;
-        if (local)
+        if (entry.remoteGone && local)
+            meta = tr("云端已删除");
+        else if (local)
             meta = QLocale().formattedDataSize(info.size(), 1, QLocale::DataSizeTraditionalFormat);
         else if (!entry.remote.isEmpty())
             meta = tr("在线");
@@ -636,15 +409,16 @@ bool FileBrowserTile::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
     }
-    // 列表视图：点在线文件右边的按钮(云 / 勾 / 上传)
-    if (watched == m_items->viewport() && m_view == View::List
+    // 点在线文件的按钮(列表在最右边，方格在缩略图右上角：云 / 勾 / 上传)
+    if (watched == m_items->viewport()
         && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick)) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         QListWidgetItem *item = m_items->itemAt(mouse->position().toPoint());
         if (item && mouse->button() == Qt::LeftButton) {
             const int save = item->data(kSaveRole).toInt();
             if (save != NotOnline
-                && FileBrowserDelegate::saveIconRect(m_items->visualItemRect(item)).contains(mouse->position().toPoint())) {
+                && FileBrowserDelegate::saveIconRect(m_view, m_items->visualItemRect(item))
+                       .contains(mouse->position().toPoint())) {
                 if (event->type() == QEvent::MouseButtonPress)
                     saveAction(item->data(kIdRole).toString(), save);
                 return true;
@@ -685,7 +459,7 @@ QJsonObject FileBrowserTile::saveSettings() const
 void FileBrowserTile::loadSettings(const QJsonObject &settings)
 {
     m_view = settings.value("view").toString() == QLatin1String("list") ? View::List : View::Grid;
-    m_thumbSize = qBound(kMinThumb, settings.value("thumb").toInt(m_thumbSize), kMaxThumb);
+    m_thumbSize = qBound(FileBrowserDelegate::kMinThumb, settings.value("thumb").toInt(m_thumbSize), FileBrowserDelegate::kMaxThumb);
     m_folder = settings.value("folder").toString();
     {
         const QSignalBlocker block(m_favorites);
