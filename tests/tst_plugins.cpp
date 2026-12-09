@@ -895,7 +895,11 @@ void TestPlugins::version3Interface()
     auto *mime = new QMimeData;
     mime->setData(QStringLiteral("application/x-velix-channel"), store.channel(0).name.toUtf8());
     // 拖放的事件只能在真拖动时经 QApplication 送到(见 docs/dev-notes.md)，这里直接调；真拖动的测试在 tst_channelpanel
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)  // 6.12 有 QPointF 版、QPoint 版弃用；Windows 打包用的 6.10 只有 QPoint 版
+    QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+#else
     QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+#endif
     tile.dragEnterEvent(&enter);
     QVERIFY(enter.isAccepted());
     QDropEvent drop(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
