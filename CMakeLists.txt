@@ -1300,6 +1300,11 @@ qt_add_executable(tst_stallwatch tests/tst_stallwatch.cpp
 target_link_libraries(tst_stallwatch PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_stallwatch COMMAND tst_stallwatch)
 
+# 参数化 CRC 引擎(#12)
+qt_add_executable(tst_checksum tests/tst_checksum.cpp)
+target_link_libraries(tst_checksum PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_checksum COMMAND tst_checksum)
+
 qt_add_executable(tst_modbus tests/tst_modbus.cpp)
 target_link_libraries(tst_modbus PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_modbus COMMAND tst_modbus)
@@ -1512,6 +1517,6 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_checksum tst_modbus tst_rtt
                       tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile tst_serialassistant tst_model3d tst_renderperf
                       PROPERTIES WIN32_EXECUTABLE FALSE)
