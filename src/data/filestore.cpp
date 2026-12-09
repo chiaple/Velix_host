@@ -384,6 +384,17 @@ bool FileStore::renameFolderOnly(const QString &path, const QString &target)
     return true;
 }
 
+int FileStore::indexOfLocalPath(const QString &path) const
+{
+    if (path.isEmpty())
+        return -1;
+    const QString wanted = QFileInfo(path).absoluteFilePath();
+    for (int i = 0; i < m_files.size(); ++i)
+        if (!m_files.at(i).path.isEmpty() && QFileInfo(m_files.at(i).path).absoluteFilePath() == wanted)
+            return i;
+    return -1;
+}
+
 QString FileStore::onlineFolderRef(const QString &folder) const
 {
     QStringList tail;

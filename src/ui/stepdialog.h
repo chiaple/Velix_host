@@ -25,6 +25,7 @@ class MatchEditor;
 class SoundPlayer;
 class TransferOptionsEditor;
 class FileScopeEditor;
+class FolderCombo;
 
 // 修改流程里的一步。步骤类型在打开前就定了(添加时从菜单里选的)，这里只显示这种类型要填的项：
 //   发送：直接写内容(文本 / 十六进制、行尾)，或者选指令台里的指令
@@ -57,6 +58,7 @@ public:
 
 private:
     void refresh();
+    QString refreshFileStep(const QString &previousError);
     void rebuildCallArgs(const QList<QPair<QString, QString>> &initial);
     void fillSounds(const QString &select);  // 提示音下拉框：内置的、导入的，最后是「导入…」
     QJsonObject buildJson() const;
@@ -107,7 +109,19 @@ private:
     QCheckBox *m_eachRefresh = nullptr;
     QLineEdit *m_eachAs = nullptr;
     QLabel *m_eachNote = nullptr;
-    // 文件操作(标签)
+    // 文件操作：操作种类、目标文件夹 / 新名称、不在文件区时先导入、导入后存编号、同步含子文件夹
+    const FileStore *m_files = nullptr;
+    QComboBox *m_fileAction = nullptr;
+    QWidget *m_fileTargetRow = nullptr;
+    FolderCombo *m_fileToFolder = nullptr;
+    QLineEdit *m_fileToName = nullptr;
+    QLineEdit *m_tagsSet = nullptr;
+    QCheckBox *m_fileImport = nullptr;
+    FolderCombo *m_fileImportTo = nullptr;
+    QWidget *m_fileImportRow = nullptr;
+    QLineEdit *m_fileSaveAs = nullptr;
+    QCheckBox *m_fileSyncSub = nullptr;
+    QLabel *m_fileNote = nullptr;
     QComboBox *m_fileTarget = nullptr;
     QLineEdit *m_tagsAdd = nullptr;
     QLineEdit *m_tagsRemove = nullptr;

@@ -431,17 +431,38 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
         }
 
         case Step::Type::File: {
-            QString line = QStringLiteral("%1file %2 %3").arg(prefix, step.fileAction, quote(step.file)) + formatFileScope(step);
-            for (const QString &tag : step.tagsRemove)
-                line += QStringLiteral(" remove ") + quote(tag);
-            if (!step.tagRemovePrefix.isEmpty())
-                line += QStringLiteral(" remove_prefix ") + quote(step.tagRemovePrefix);
-            for (const QString &tag : step.tagsAdd)
-                line += QStringLiteral(" add ") + quote(tag);
-            if (step.tagConflict == Step::TagConflict::Skip)
-                line += QStringLiteral(" on_conflict skip");
-            else if (step.tagConflict == Step::TagConflict::Move)
-                line += QStringLiteral(" on_conflict move");
+            const QString &action = step.fileAction;
+            QString line = prefix;
+            if (!step.saveAs.isEmpty())
+                line += step.saveAs + QStringLiteral(" = ");
+            if (action == QLatin1String("sync")) {
+                line += QStringLiteral("file sync ") + quote(step.fileTo);
+                if (step.fileSubfolders)
+                    line += QStringLiteral(" subfolders");
+            } else {
+                line += QStringLiteral("file %1 %2").arg(action, quote(step.file)) + formatFileScope(step);
+                if (action == QLatin1String("move") || action == QLatin1String("rename") || action == QLatin1String("import")
+                    || action == QLatin1String("upload"))
+                    line += QStringLiteral(" to ") + quote(step.fileTo);
+            }
+            if (step.hasFileImportTo)
+                line += QStringLiteral(" import_to ") + quote(step.fileImportTo);
+            if (action == QLatin1String("tag")) {
+                for (const QString &tag : step.tagsSet)
+                    line += QStringLiteral(" set ") + quote(tag);
+                for (const QString &tag : step.tagsRemove)
+                    line += QStringLiteral(" remove ") + quote(tag);
+                if (!step.tagRemovePrefix.isEmpty())
+                    line += QStringLiteral(" remove_prefix ") + quote(step.tagRemovePrefix);
+                for (const QString &tag : step.tagsAdd)
+                    line += QStringLiteral(" add ") + quote(tag);
+                if (step.tagsSet.isEmpty() && step.tagsRemove.isEmpty() && step.tagRemovePrefix.isEmpty() && step.tagsAdd.isEmpty())
+                    line += QStringLiteral(" clear");
+                if (step.tagConflict == Step::TagConflict::Skip)
+                    line += QStringLiteral(" on_conflict skip");
+                else if (step.tagConflict == Step::TagConflict::Move)
+                    line += QStringLiteral(" on_conflict move");
+            }
             if (step.continueOnFail)
                 line += QStringLiteral(" on_fail continue");
             lines.append(line);

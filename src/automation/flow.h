@@ -193,6 +193,19 @@ struct Step
     QStringList tagsRemove;
     QString tagRemovePrefix;
     TagConflict tagConflict = TagConflict::Fail;
+    // 其余文件操作(#13 阶段 4、5)：
+    //   tag：tagsSet 不空时先清掉全部标签再设成它(覆盖)
+    //   move(fileTo = 文件区文件夹)、rename(fileTo = 新显示名)、favorite、unfavorite、remove(从文件区移除，不删电脑上的文件)
+    //   import：把电脑上的文件 file 加进文件区文件夹 fileTo(已有同一路径的不重复)，saveAs 存文件编号
+    //   upload：把 file(文件区的文件或电脑上的路径；相对路径按测试记录文件夹)上传到在线文件夹 fileTo，传完刷新该文件夹
+    //   sync：刷新文件区文件夹 fileTo(在线文件夹重新读取、关联本机目录按磁盘同步；fileSubfolders 连同子文件夹)
+    // fileImportTo：标签、移动、改名、收藏这类只改文件区的操作，file 是还不在文件区里的电脑上的文件时，
+    // 先导入到这个文件区文件夹再操作(不写就按失败处理)
+    QStringList tagsSet;
+    QString fileTo;
+    QString fileImportTo;
+    bool hasFileImportTo = false;
+    static QStringList fileActions();
 
     // Checksum：输入来源 checksumSource(文件区的文件用上面的 file、fileBy；其余用 checksumInput：
     // 电脑上的路径 / 十六进制字节 / 文本，都可以带 ${变量})，算法和输出写法 checksum。

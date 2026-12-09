@@ -1282,12 +1282,19 @@ bool FlowRunner::prepareFiles(const Step &step)
     if (!m_files)
         return false;
     // 1. 刷新：关联本机目录当场同步；在线文件夹在后台读(连同子文件夹时逐层读)
-    if (step.fileRefresh) {
-        const QString raw = step.forEach ? step.forEachFolder : (step.fileScoped ? step.fileFolder : QString());
+    const bool syncStep = step.type == Step::Type::File && step.fileAction == QLatin1String("sync");
+    if (step.fileRefresh || syncStep) {
+        const QString raw = syncStep ? step.fileTo
+                                     : step.forEach ? step.forEachFolder : (step.fileScoped ? step.fileFolder : QString());
         QString folder = expand(raw).trimmed();
         while (folder.endsWith(QLatin1Char('/')))
             folder.chop(1);
         const bool recursive = step.forEach ? step.forEachRecursive : step.fileSubfolders;
+        if (syncStep && !m_files->folders().contains(folder)) {
+            failFileStep(step, tr("文件区中没有文件夹「%1」").arg(folder));
+            m_preparedStep = nullptr;
+            return true;
+        }
         if (!folder.isEmpty() && m_files->isLinkedFolder(folder)) {
             const FileStore::LocalSyncResult r = m_files->syncLinkedFolder(folder);
             if (!r.error.isEmpty())
@@ -1419,83 +1426,6 @@ void FlowRunner::cancelPreparation()
         m_prepareSync->cancel();
         m_prepareSync = nullptr;
     }
-}
-
-bool FlowRunner::runFileStep(const Step &step, QString *error)
-{
-    const QString key = expand(step.file).trimmed();
-    if (!m_files) {
-        *error = tr("文件区不可用，无法处理「%1」").arg(key);
-        return false;
-    }
-    QString findError;
-    int index = resolveFile(step, &findError);
-    if (index < 0 && !step.fileScoped) {
-        // 也认本机路径(遍历电脑上文件夹时 ${F} 是路径)：文件区里登记了这个路径就算它
-        const QString wanted = QFileInfo(key).absoluteFilePath();
-        for (int i = 0; i < m_files->count() && index < 0; ++i) {
-            if (!m_files->at(i).path.isEmpty() && QFileInfo(m_files->at(i).path).absoluteFilePath() == wanted)
-                index = i;
-        }
-    }
-    if (index < 0) {
-        *error = QFileInfo(key).isAbsolute() ? tr("「%1」不在文件区中，请先将其添加到文件区").arg(QDir::toNativeSeparators(key))
-                                             : tr("文件操作失败：%1").arg(findError);
-        return false;
-    }
-    FileEntry entry = m_files->at(index);
-    const QStringList before = entry.tags;
-    QStringList tags;
-    QStringList removeList;
-    for (const QString &tag : step.tagsRemove)
-        removeList.append(expand(tag).trimmed());
-    const QString prefix = expand(step.tagRemovePrefix).trimmed();
-    for (const QString &tag : std::as_const(entry.tags)) {
-        if (removeList.contains(tag))
-            continue;
-        if (!prefix.isEmpty() && tag.startsWith(prefix, Qt::CaseInsensitive))
-            continue;
-        tags.append(tag);
-    }
-    // 先把要加的标签都查一遍冲突，报错时文件区一点不改
-    QStringList adding;
-    QList<int> owners;
-    for (const QString &raw : step.tagsAdd) {
-        const QString tag = expand(raw).trimmed();
-        if (tag.isEmpty() || tags.contains(tag) || adding.contains(tag))
-            continue;
-        const int owner = m_files->tagOwner(tag, entry.id);
-        if (owner >= 0) {
-            if (step.tagConflict == Step::TagConflict::Fail) {
-                *error = tr("标签「%1」已在文件「%2」上(同一标签只能标在一个文件上)").arg(tag, m_files->at(owner).name);
-                return false;
-            }
-            if (step.tagConflict == Step::TagConflict::Skip) {
-                emit logMessage(tr("标签「%1」已在文件「%2」上，跳过").arg(tag, m_files->at(owner).name),
-                                QStringLiteral("warning"));
-                continue;
-            }
-        }
-        adding.append(tag);
-        owners.append(owner);
-    }
-    for (int i = 0; i < adding.size(); ++i) {
-        if (owners.at(i) < 0)
-            continue;
-        FileEntry other = m_files->at(owners.at(i));
-        other.tags.removeAll(adding.at(i));
-        m_files->update(owners.at(i), other);
-        emit logMessage(tr("标签「%1」从文件「%2」转移过来").arg(adding.at(i), other.name));
-    }
-    tags.append(adding);
-    if (tags == before) {
-        emit logMessage(tr("文件「%1」的标签无需改动(%2)").arg(entry.name, tags.join(QStringLiteral(", "))));
-        return true;
-    }
-    entry.tags = tags;
-    m_files->update(index, entry);
-    emit logMessage(tr("文件「%1」的标签：%2").arg(entry.name, tags.isEmpty() ? tr("(无)") : tags.join(QStringLiteral(", "))));
-    return true;
 }
 
 void FlowRunner::cancelChecksum()

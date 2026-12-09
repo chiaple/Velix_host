@@ -181,6 +181,8 @@ public:
     Relink findMissingIn(const QString &folder, int maxFiles = 200000) const;
     int missingCount() const;  // 路径在这台电脑上不存在的文件有几个(在线文件不算：可以重新下载)
 
+    // 登记了这个电脑上路径的文件(按绝对路径比)，没有返回 -1
+    int indexOfLocalPath(const QString &path) const;
     QString add(FileEntry file);  // 没有编号就分配一个，返回编号
     // 一次添加好几个(添加在线文件夹时可能几千个)，只发一次 changed
     void addMany(QList<FileEntry> files);

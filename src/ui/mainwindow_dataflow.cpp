@@ -109,6 +109,8 @@ void MainWindow::connectChannels()
     connect(findChild<ChannelPanel *>(), &ChannelPanel::channelSendRequested,
             this, &MainWindow::configureChannelSend);
     for (ChannelSender *sender : m_channelSenders) wireChannelSender(sender);
+    // 流程往在线文件夹上传了文件：文件区重新读那个文件夹(#13)
+    connect(m_runner, &Automation::FlowRunner::onlineFolderChanged, m_filePanel, &FilePanel::rereadAfterChange);
     connect(m_runner, &Automation::FlowRunner::channelSendRequested, this,
             [this](const QString &action, const QString &profile, bool *ok, QString *error) {
         ChannelSender *sender = channelSenderFor(profile);

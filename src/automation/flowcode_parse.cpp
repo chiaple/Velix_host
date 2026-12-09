@@ -671,6 +671,103 @@ private:
         return true;
     }
 
+    // 文件操作(#13)：
+    //   file tag "${F}" [set "a"]… [remove "旧"] [remove_prefix "CRC:"] [add "CRC:${CRC}"] [clear] [on_conflict fail|skip|move]
+    //   file move "X" to "文件夹" / file rename "X" to "新名称" / file favorite|unfavorite|remove "X"
+    //   ID = file import "D:/out/app.bin" to "文件夹" / file upload "log.csv" to "在线文件夹" / file sync "文件夹" [subfolders]
+    //   通用：查找范围(in … subfolders newest refresh no_download)、import_to "文件夹"、on_fail continue
+    bool parseFileStep(Step *step, const QString &saveAs)
+    {
+        step->type = Step::Type::File;
+        step->saveAs = saveAs;
+        const int line = peek().line;
+        if (!readIdent(&step->fileAction, QObject::tr("文件操作")))
+            return false;
+        if (!Step::fileActions().contains(step->fileAction))
+            return fail(line, QObject::tr("文件操作只能是 %1").arg(Step::fileActions().join(QStringLiteral("、"))));
+        const QString action = step->fileAction;
+        const bool sync = action == QLatin1String("sync");
+        if (!readString(sync ? &step->fileTo : &step->file, sync ? QObject::tr("文件夹") : QObject::tr("文件")))
+            return false;
+        bool clear = false;
+        bool hasTo = false;
+        for (;;) {
+            QString text;
+            bool handled = false;
+            if (!sync) {
+                if (!parseFileScopeOption(step, &handled))
+                    return false;
+                if (handled)
+                    continue;
+            } else if (consumeIdent(QStringLiteral("subfolders"))) {
+                step->fileSubfolders = true;
+                continue;
+            }
+            if (!sync && consumeIdent(QStringLiteral("to"))) {
+                hasTo = true;
+                if (!readString(&step->fileTo, action == QLatin1String("rename") ? QObject::tr("新名称") : QObject::tr("目标文件夹")))
+                    return false;
+            } else if (consumeIdent(QStringLiteral("import_to"))) {
+                step->hasFileImportTo = true;
+                if (!readString(&step->fileImportTo, QObject::tr("导入到的文件夹")))
+                    return false;
+            } else if (consumeIdent(QStringLiteral("add"))) {
+                if (!readString(&text, QObject::tr("要添加的标签")))
+                    return false;
+                step->tagsAdd.append(text);
+            } else if (consumeIdent(QStringLiteral("set"))) {
+                if (!readString(&text, QObject::tr("标签")))
+                    return false;
+                step->tagsSet.append(text);
+            } else if (consumeIdent(QStringLiteral("clear"))) {
+                clear = true;
+            } else if (consumeIdent(QStringLiteral("remove"))) {
+                if (!readString(&text, QObject::tr("要移除的标签")))
+                    return false;
+                step->tagsRemove.append(text);
+            } else if (consumeIdent(QStringLiteral("remove_prefix"))) {
+                if (!readString(&step->tagRemovePrefix, QObject::tr("要移除的标签前缀")))
+                    return false;
+            } else if (consumeIdent(QStringLiteral("on_conflict"))) {
+                if (consumeIdent(QStringLiteral("fail")))
+                    step->tagConflict = Step::TagConflict::Fail;
+                else if (consumeIdent(QStringLiteral("skip")))
+                    step->tagConflict = Step::TagConflict::Skip;
+                else if (consumeIdent(QStringLiteral("move")))
+                    step->tagConflict = Step::TagConflict::Move;
+                else
+                    return fail(peek().line, QObject::tr("on_conflict 后只能写 fail、skip 或 move"));
+            } else if (peekIdent(QStringLiteral("on_fail"))) {
+                if (!parseOnFail(&step->continueOnFail))
+                    return false;
+            } else {
+                break;
+            }
+        }
+        const bool tagging = !step->tagsAdd.isEmpty() || !step->tagsRemove.isEmpty() || !step->tagRemovePrefix.isEmpty()
+                             || !step->tagsSet.isEmpty() || clear;
+        if (action == QLatin1String("tag") && !tagging)
+            return fail(line, QObject::tr("file tag 至少要写 add、remove、remove_prefix、set 或 clear 中的一项"));
+        if (action != QLatin1String("tag") && tagging)
+            return fail(line, QObject::tr("add、remove、remove_prefix、set、clear 只用于 file tag"));
+        if (clear && !step->tagsSet.isEmpty())
+            return fail(line, QObject::tr("clear(清空全部标签)不能与 set 同时使用"));
+        const bool needsTo = action == QLatin1String("move") || action == QLatin1String("rename")
+                             || action == QLatin1String("import") || action == QLatin1String("upload");
+        if (needsTo && !hasTo)
+            return fail(line, action == QLatin1String("rename") ? QObject::tr("file rename 须写 to \"新名称\"")
+                                                                 : QObject::tr("file %1 须写 to \"目标文件夹\"(顶层写 to \"\")").arg(action));
+        if (action == QLatin1String("rename") && step->fileTo.isEmpty())
+            return fail(line, QObject::tr("新名称不能为空"));
+        if (action == QLatin1String("upload") && step->fileTo.isEmpty())
+            return fail(line, QObject::tr("file upload 须写要上传到的在线文件夹"));
+        if (sync && step->fileTo.isEmpty())
+            return fail(line, QObject::tr("file sync 须写要同步的文件夹"));
+        if (!needsTo && !sync && hasTo)
+            return fail(line, QObject::tr("to 只用于 move、rename、import、upload"));
+        return sync || checkFileScope(*step);
+    }
+
     bool checkFileScope(const Step &step)
     {
         if (step.fileSubfolders && !step.fileScoped)
@@ -1127,6 +1224,11 @@ private:
                 return parseHttpStep(step, saveAs, second);
             if (consumeIdent(QStringLiteral("checksum")))
                 return parseChecksumStep(step, saveAs, second);
+            if (consumeIdent(QStringLiteral("file"))) {
+                if (!second.isEmpty())
+                    return fail(peek().line, QObject::tr("file 语句只能赋值给一个变量"));
+                return parseFileStep(step, saveAs);
+            }
             if (consumeIdent(QStringLiteral("script"))) {
                 if (!second.isEmpty())
                     return fail(peek().line, QObject::tr("script 语句只能赋值给一个变量"));
@@ -1263,53 +1365,8 @@ private:
             return parseBlock(step->repeatSteps);
         }
 
-        // file tag "${F}" [remove "旧"] [remove_prefix "CRC:"] [add "CRC:${CRC}"] [on_conflict fail|skip|move] [on_fail continue]
-        if (consumeIdent(QStringLiteral("file"))) {
-            step->type = Step::Type::File;
-            if (!readIdent(&step->fileAction, QObject::tr("文件操作(tag)")))
-                return false;
-            if (step->fileAction != QLatin1String("tag"))
-                return fail(peek().line, QObject::tr("文件操作目前只支持 tag"));
-            if (!readString(&step->file, QObject::tr("文件")))
-                return false;
-            for (;;) {
-                QString text;
-                bool handled = false;
-                if (!parseFileScopeOption(step, &handled))
-                    return false;
-                if (handled)
-                    continue;
-                if (consumeIdent(QStringLiteral("add"))) {
-                    if (!readString(&text, QObject::tr("要添加的标签")))
-                        return false;
-                    step->tagsAdd.append(text);
-                } else if (consumeIdent(QStringLiteral("remove"))) {
-                    if (!readString(&text, QObject::tr("要移除的标签")))
-                        return false;
-                    step->tagsRemove.append(text);
-                } else if (consumeIdent(QStringLiteral("remove_prefix"))) {
-                    if (!readString(&step->tagRemovePrefix, QObject::tr("要移除的标签前缀")))
-                        return false;
-                } else if (consumeIdent(QStringLiteral("on_conflict"))) {
-                    if (consumeIdent(QStringLiteral("fail")))
-                        step->tagConflict = Step::TagConflict::Fail;
-                    else if (consumeIdent(QStringLiteral("skip")))
-                        step->tagConflict = Step::TagConflict::Skip;
-                    else if (consumeIdent(QStringLiteral("move")))
-                        step->tagConflict = Step::TagConflict::Move;
-                    else
-                        return fail(peek().line, QObject::tr("on_conflict 后只能写 fail、skip 或 move"));
-                } else if (peekIdent(QStringLiteral("on_fail"))) {
-                    if (!parseOnFail(&step->continueOnFail))
-                        return false;
-                } else {
-                    break;
-                }
-            }
-            if (step->tagsAdd.isEmpty() && step->tagsRemove.isEmpty() && step->tagRemovePrefix.isEmpty())
-                return fail(peek().line, QObject::tr("file tag 至少要写 add、remove 或 remove_prefix 中的一项"));
-            return checkFileScope(*step);
-        }
+        if (consumeIdent(QStringLiteral("file")))
+            return parseFileStep(step, QString());
 
         if (consumeIdent(QStringLiteral("repeat"))) {
             step->type = Step::Type::Repeat;

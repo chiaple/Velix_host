@@ -47,6 +47,16 @@ const QSet<QString> &keywords()
         QStringLiteral("subfolders"), QStringLiteral("newest"),     QStringLiteral("oldest"),
         QStringLiteral("refresh"),   QStringLiteral("no_download"), QStringLiteral("sort"),
         QStringLiteral("name_desc"),
+        QStringLiteral("to"),
+        QStringLiteral("set"),
+        QStringLiteral("clear"),
+        QStringLiteral("rename"),
+        QStringLiteral("favorite"),
+        QStringLiteral("unfavorite"),
+        QStringLiteral("import"),
+        QStringLiteral("upload"),
+        QStringLiteral("sync"),
+        QStringLiteral("import_to"),
     };
     return words;
 }

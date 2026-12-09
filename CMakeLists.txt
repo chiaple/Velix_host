@@ -298,6 +298,7 @@ qt_add_library(velixcore STATIC
     src/automation/flowvalidator.cpp
     src/automation/flowrunner.h
     src/automation/flowrunner.cpp
+    src/automation/flowrunner_files.cpp
     src/automation/automationstore.h
     src/automation/automationstore.cpp
     src/automation/profilestore.h

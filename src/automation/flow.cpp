@@ -557,12 +557,28 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         break;
     }
     case Type::File: {
-        step.file = json.value("file").toString().trimmed();
-        if (step.file.isEmpty())
-            return fail(QObject::tr("缺少要处理的文件 file(文件区中文件的名称、标签，或循环变量 ${F})"));
         step.fileAction = json.value("action").toString(QStringLiteral("tag"));
-        if (step.fileAction != QLatin1String("tag"))
-            return fail(QObject::tr("action 目前只支持 tag(标签操作)"));
+        if (!Step::fileActions().contains(step.fileAction))
+            return fail(QObject::tr("action 只能是 %1").arg(Step::fileActions().join(QStringLiteral("、"))));
+        const QString action = step.fileAction;
+        step.file = json.value("file").toString().trimmed();
+        if (step.file.isEmpty() && action != QLatin1String("sync"))
+            return fail(QObject::tr("缺少要处理的文件 file(文件区中文件的名称、标签，或循环变量 ${F})"));
+        step.fileTo = json.value("to").toString().trimmed();
+        const bool needsTo = action == QLatin1String("move") || action == QLatin1String("rename")
+                             || action == QLatin1String("import") || action == QLatin1String("upload")
+                             || action == QLatin1String("sync");
+        if (needsTo && !json.contains("to"))
+            return fail(action == QLatin1String("rename") ? QObject::tr("rename 须写新名称 to")
+                                                          : QObject::tr("%1 须写目标文件夹 to").arg(action));
+        if (action == QLatin1String("rename") && step.fileTo.isEmpty())
+            return fail(QObject::tr("新名称 to 不能为空"));
+        if ((action == QLatin1String("upload") || action == QLatin1String("sync")) && step.fileTo.isEmpty())
+            return fail(QObject::tr("目标文件夹 to 不能为空"));
+        if (json.contains("importTo")) {
+            step.hasFileImportTo = true;
+            step.fileImportTo = json.value("importTo").toString().trimmed();
+        }
         const auto strings = [&](const char *key, QStringList *out) {
             const QJsonValue v = json.value(QLatin1String(key));
             if (v.isString()) {
@@ -580,13 +596,16 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             }
             return true;
         };
-        if (!strings("add", &step.tagsAdd) || !strings("remove", &step.tagsRemove))
-            return fail(QObject::tr("add、remove 应为标签文字或标签列表"));
+        if (!strings("add", &step.tagsAdd) || !strings("remove", &step.tagsRemove) || !strings("set", &step.tagsSet))
+            return fail(QObject::tr("add、remove、set 应为标签文字或标签列表"));
         step.tagRemovePrefix = json.value("removePrefix").toString().trimmed();
-        if (!readFileScope(json, step, &detail))
+        if (action == QLatin1String("tag") && step.tagsAdd.isEmpty() && step.tagsRemove.isEmpty()
+            && step.tagRemovePrefix.isEmpty() && !json.contains("set"))
+            return fail(QObject::tr("至少要写一项：add(添加标签)、remove(移除标签)、removePrefix(移除此前缀开头的标签)或 set(覆盖全部标签)"));
+        if (action == QLatin1String("sync"))
+            step.fileSubfolders = json.value("subfolders").toBool(false);  // 同步时是「连同子文件夹」，不是查找范围
+        else if (!readFileScope(json, step, &detail))
             return fail(detail);
-        if (step.tagsAdd.isEmpty() && step.tagsRemove.isEmpty() && step.tagRemovePrefix.isEmpty())
-            return fail(QObject::tr("至少要写一项：add(添加标签)、remove(移除标签)或 removePrefix(移除此前缀开头的标签)"));
         const QString conflict = json.value("onConflict").toString(QStringLiteral("fail"));
         if (conflict == QLatin1String("fail"))
             step.tagConflict = Step::TagConflict::Fail;
@@ -596,6 +615,9 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             step.tagConflict = Step::TagConflict::Move;
         else
             return fail(QObject::tr("onConflict 只能是 fail(报错)、skip(跳过该标签)或 move(从原文件转移到此文件)"));
+        step.saveAs = json.value("saveAs").toString().trimmed();
+        if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
+            return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
         const QString onFail = json.value("onFail").toString(QStringLiteral("fail"));
         if (onFail != QLatin1String("fail") && onFail != QLatin1String("continue"))
             return fail(QObject::tr("onFail 只能是 fail 或 continue"));
@@ -696,6 +718,13 @@ QStringList Step::forEachVariables() const
             forEachAs + QStringLiteral("_INDEX"),
             forEachAs + QStringLiteral("_EXT"),
             forEachAs + QStringLiteral("_MTIME")};
+}
+
+QStringList Step::fileActions()
+{
+    return {QStringLiteral("tag"),       QStringLiteral("move"),   QStringLiteral("rename"),
+            QStringLiteral("favorite"),  QStringLiteral("unfavorite"), QStringLiteral("remove"),
+            QStringLiteral("import"),    QStringLiteral("upload"), QStringLiteral("sync")};
 }
 
 FileStore::Scope Step::fileScope(const QString &expandedFolder) const
@@ -913,8 +942,18 @@ QJsonObject Step::toJson() const
         break;
     }
     case Type::File: {
-        json.insert("file", file);
+        if (!file.isEmpty() || fileAction != QLatin1String("sync"))
+            json.insert("file", file);
         json.insert("action", fileAction);
+        if (!fileTo.isEmpty() || fileAction == QLatin1String("move") || fileAction == QLatin1String("import"))
+            json.insert("to", fileTo);
+        if (hasFileImportTo)
+            json.insert("importTo", fileImportTo);
+        if (!tagsSet.isEmpty() || (fileAction == QLatin1String("tag") && tagsAdd.isEmpty() && tagsRemove.isEmpty()
+                                   && tagRemovePrefix.isEmpty()))
+            json.insert("set", QJsonArray::fromStringList(tagsSet));
+        if (!saveAs.isEmpty())
+            json.insert("saveAs", saveAs);
         if (!tagsAdd.isEmpty())
             json.insert("add", QJsonArray::fromStringList(tagsAdd));
         if (!tagsRemove.isEmpty())

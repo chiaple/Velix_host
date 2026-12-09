@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QHash>
@@ -44,6 +46,7 @@ class QNetworkReply;
 class CommandStore;
 class FileStore;
 class RemoteFileOps;
+class FileAreaOps;
 class RemoteFolderSync;
 
 namespace Automation {
@@ -160,6 +163,8 @@ signals:
     void stepChanged(const QString &path);
     void runningChanged(bool running);
     void finished(Automation::FlowRunner::Result result, const QString &message);
+    // 流程往在线文件夹里上传、复制了文件：文件区重新读这个文件夹，新文件显示出来
+    void onlineFolderChanged(const QString &folder);
 
 private:
     // 正在执行的一串步骤：流程的 steps，或者 if 的某个分支
@@ -291,8 +296,19 @@ private:
     // 遍历文件夹：列出匹配的文件；出错返回 false
     bool listFolder(const Step &step, QList<FolderItem> *items, QString *error) const;
     void assignFolderItem(const Step &step, const FolderItem &item, int index);
-    // 文件操作(标签)：成功返回 true，失败 error 写原因
+    // 文件操作(flowrunner_files.cpp)：同步做完 / 异步开始了返回 true，失败 error 写原因。
+    // 异步的(改真实文件名、复制进关联目录、上传)由 waitFileOp 等它做完再往下
     bool runFileStep(const Step &step, QString *error);
+    bool runTagStep(const Step &step, int index, QString *error);
+    bool importFile(const Step &step, const QString &key, const QString &to, QString *error);
+    bool uploadFile(const Step &step, const QString &key, const QString &to, QString *error);
+    bool importLoose(const QString &path, const QString &folder, QString *error);
+    int findFileForStep(const Step &step, const QString &key, QString *error);
+    QString localPathOf(const QString &path) const;
+    void waitFileOp(const Step &step, const std::function<void(const std::function<void(const QString &)> &)> &start,
+                    const std::function<void()> &onSuccess);
+    FileAreaOps *areaOps();
+    FileAreaOps *m_areaOps = nullptr;
     // 按步骤的查找范围找文件区里的文件(#13)。找不到返回 -1，error 写原因
     int resolveFile(const Step &step, QString *error) const;
     // 使用文件前的准备(#13)：刷新在线 / 关联本机目录的文件夹、下载没有本机副本的在线文件。

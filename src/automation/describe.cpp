@@ -554,7 +554,39 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
     }
     case Step::Type::File: {
         // 「「${F}」 · 移除 CRC: 开头的 · 添加 CRC:${CRC} · 冲突时转移」
-        QStringList parts{QObject::tr("「%1」").arg(step.file) + describeFileScope(step)};
+        const QString &action = step.fileAction;
+        const QString target = QObject::tr("「%1」").arg(step.file) + describeFileScope(step);
+        const QString folderName = step.fileTo.isEmpty() ? QObject::tr("顶层") : QObject::tr("「%1」").arg(step.fileTo);
+        QStringList parts;
+        if (action == QLatin1String("sync")) {
+            parts.append(QObject::tr("同步文件夹「%1」").arg(step.fileTo)
+                         + (step.fileSubfolders ? QObject::tr("(含子文件夹)") : QString()));
+        } else if (action == QLatin1String("move")) {
+            parts.append(QObject::tr("将%1移到%2").arg(target, folderName));
+        } else if (action == QLatin1String("rename")) {
+            parts.append(QObject::tr("将%1改名为「%2」").arg(target, step.fileTo));
+        } else if (action == QLatin1String("favorite")) {
+            parts.append(QObject::tr("收藏%1").arg(target));
+        } else if (action == QLatin1String("unfavorite")) {
+            parts.append(QObject::tr("取消收藏%1").arg(target));
+        } else if (action == QLatin1String("remove")) {
+            parts.append(QObject::tr("从文件区移除%1").arg(target));
+        } else if (action == QLatin1String("import")) {
+            parts.append(QObject::tr("将%1导入到%2").arg(target, folderName));
+        } else if (action == QLatin1String("upload")) {
+            parts.append(QObject::tr("将%1上传到「%2」").arg(target, step.fileTo));
+        } else {
+            parts.append(target);
+        }
+        if (action == QLatin1String("tag") && step.tagsSet.isEmpty() && step.tagsAdd.isEmpty() && step.tagsRemove.isEmpty()
+            && step.tagRemovePrefix.isEmpty())
+            parts.append(QObject::tr("清空全部标签"));
+        if (!step.tagsSet.isEmpty())
+            parts.append(QObject::tr("标签设为 %1").arg(step.tagsSet.join(QStringLiteral("、"))));
+        if (step.hasFileImportTo)
+            parts.append(QObject::tr("不在文件区时先导入到「%1」").arg(step.fileImportTo));
+        if (!step.saveAs.isEmpty())
+            parts.append(QObject::tr("编号存入 ${%1}").arg(step.saveAs));
         if (!step.tagsRemove.isEmpty())
             parts.append(QObject::tr("移除标签 %1").arg(step.tagsRemove.join(QStringLiteral("、"))));
         if (!step.tagRemovePrefix.isEmpty())

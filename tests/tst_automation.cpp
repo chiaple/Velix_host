@@ -371,6 +371,7 @@ private slots:
     void forEachFolder();
     void fileScopeAndSort();
     void fileTagStep();
+    void fileOperationSteps();
     void varDeclarations();
     void flowNeedsDeviceCheck();
 };
@@ -4453,6 +4454,134 @@ void TestAutomation::fileTagStep()
     QVERIFY(flow.steps[0].tagConflict == Step::TagConflict::Move && flow.steps[0].continueOnFail);
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file tag \"a\"\n}\n"), &flow, &error, &line));
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file delete \"a\"\n}\n"), &flow, &error, &line));
+}
+
+// 文件操作的其他种类(#13 阶段 4、5)：三种文件各守规矩——导入的文件只改记录，关联文件夹里的改真实文件
+void TestAutomation::fileOperationSteps()
+{
+    QTemporaryDir dir;
+    const auto write = [&](const QString &rel) {
+        QDir().mkpath(QFileInfo(dir.filePath(rel)).absolutePath());
+        QFile f(dir.filePath(rel));
+        f.open(QIODevice::WriteOnly);
+        f.write("x");
+        return dir.filePath(rel);
+    };
+    write("linked/a.bin");
+    const QString outside = write("out/new.bin");
+    const QString loosePath = write("loose/l.bin");
+    FileStore files;
+    files.addFolder("普通");
+    files.addFolder("已校验");
+    files.addFolder("关联");
+    files.setFolderLocalPath("关联", dir.filePath("linked"));
+    files.syncLinkedFolder("关联");
+    FileEntry loose;
+    loose.name = "l.bin";
+    loose.path = loosePath;
+    loose.folder = "普通";
+    const QString looseId = files.add(loose);
+    const auto entryOf = [&](const QString &id) { return files.at(files.indexOf(id)); };
+
+    FlowRunner runner;
+    runner.setFileStore(&files);
+    runner.setRecordFolder(dir.filePath("out"));
+    runner.setVariables(Variables{{"NEW", outside}, {"ID", ""}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Fav", "steps": [{"type": "file", "action": "favorite", "file": "l.bin"}]},
+        {"id": "Move", "steps": [{"type": "file", "action": "move", "file": "l.bin", "to": "已校验"}]},
+        {"id": "MoveIntoLinked", "steps": [{"type": "file", "action": "move", "file": "l.bin", "to": "关联"}]},
+        {"id": "MoveLinked", "steps": [{"type": "file", "action": "move", "file": "a.bin", "to": "普通"}]},
+        {"id": "RenameLoose", "steps": [{"type": "file", "action": "rename", "file": "l.bin", "to": "固件"}]},
+        {"id": "RenameLinked", "steps": [{"type": "file", "action": "rename", "file": "a.bin", "to": "b"}]},
+        {"id": "RemoveLinked", "steps": [{"type": "file", "action": "remove", "file": "b.bin"}]},
+        {"id": "Clear", "steps": [{"type": "file", "action": "tag", "file": "固件", "add": "A"},
+                                  {"type": "file", "action": "tag", "file": "固件", "set": []}]},
+        {"id": "ImportLoose", "steps": [{"type": "file", "action": "import", "file": "new.bin", "to": "普通", "saveAs": "ID"},
+                                        {"type": "file", "action": "tag", "file": "${ID}", "add": "新"}]},
+        {"id": "ImportLinked", "steps": [{"type": "file", "action": "import", "file": "${NEW}", "to": "关联"}]},
+        {"id": "TagOutside", "steps": [{"type": "file", "file": "${NEW}", "add": "X", "importTo": "普通"}]},
+        {"id": "TagOutsideNoImport", "steps": [{"type": "file", "file": "${NEW}", "add": "X"}]},
+        {"id": "Sync", "steps": [{"type": "file", "action": "sync", "to": "关联"}]},
+        {"id": "UploadNotOnline", "steps": [{"type": "file", "action": "upload", "file": "new.bin", "to": "普通"}]},
+        {"id": "RemoveLoose", "steps": [{"type": "file", "action": "remove", "file": "固件"}]}])json"));
+
+    QCOMPARE(runFlow(runner, "Fav"), FlowRunner::Result::Success);
+    QVERIFY(entryOf(looseId).favorite);
+    QCOMPARE(runFlow(runner, "Move"), FlowRunner::Result::Success);
+    QCOMPARE(entryOf(looseId).folder, QStringLiteral("已校验"));
+    QCOMPARE(runFlow(runner, "MoveIntoLinked"), FlowRunner::Result::Failed);  // 导入的文件不进关联文件夹
+    QCOMPARE(entryOf(looseId).folder, QStringLiteral("已校验"));
+    QCOMPARE(runFlow(runner, "MoveLinked"), FlowRunner::Result::Failed);  // 关联文件夹里的是真实文件，不能挪
+    QCOMPARE(runFlow(runner, "RenameLoose"), FlowRunner::Result::Success);
+    QCOMPARE(entryOf(looseId).name, QStringLiteral("固件"));
+    QVERIFY(QFile::exists(loosePath));  // 原文件不动
+    QCOMPARE(runFlow(runner, "RenameLinked"), FlowRunner::Result::Success);  // 真实文件改名，保留扩展名
+    QVERIFY(QFile::exists(dir.filePath("linked/b.bin")) && !QFile::exists(dir.filePath("linked/a.bin")));
+    QCOMPARE(runFlow(runner, "RemoveLinked"), FlowRunner::Result::Failed);  // 流程里不删真实文件
+    QVERIFY(QFile::exists(dir.filePath("linked/b.bin")));
+    QCOMPARE(runFlow(runner, "Clear"), FlowRunner::Result::Success);
+    QVERIFY(entryOf(looseId).tags.isEmpty());
+
+    QStringList log;
+    QCOMPARE(runFlow(runner, "TagOutsideNoImport", &log), FlowRunner::Result::Failed);
+    QCOMPARE(runFlow(runner, "ImportLoose"), FlowRunner::Result::Success);  // 相对路径按测试记录文件夹
+    const int imported = files.indexOfLocalPath(outside);
+    QVERIFY(imported >= 0);
+    QCOMPARE(files.at(imported).folder, QStringLiteral("普通"));
+    QVERIFY(files.at(imported).tags.contains("新"));
+    QCOMPARE(runFlow(runner, "TagOutside"), FlowRunner::Result::Success);  // 已在文件区，不重复导入
+    QVERIFY(files.at(imported).tags.contains("X"));
+    QCOMPARE(runFlow(runner, "ImportLinked"), FlowRunner::Result::Success);  // 复制进关联目录
+    QVERIFY(QFile::exists(dir.filePath("linked/new.bin")));
+    QVERIFY(QFile::exists(outside));
+    write("linked/c.bin");
+    QCOMPARE(runFlow(runner, "Sync"), FlowRunner::Result::Success);
+    bool synced = false;
+    for (int i = 0; i < files.count(); ++i)
+        synced = synced || (files.at(i).folder == "关联" && QFileInfo(files.at(i).path).fileName() == "c.bin");
+    QVERIFY(synced);
+    QCOMPARE(runFlow(runner, "UploadNotOnline"), FlowRunner::Result::Failed);
+    QCOMPARE(runFlow(runner, "RemoveLoose"), FlowRunner::Result::Success);
+    QCOMPARE(files.indexOf(looseId), -1);
+    QVERIFY(QFile::exists(loosePath));
+
+    // 代码视图来回
+    Flow flow;
+    QString error;
+    int line = 0;
+    const QString code = QStringLiteral("flow F {\n"
+                                        "    ID = file import \"out/a.bin\" to \"普通\"\n"
+                                        "    file move \"${ID}\" to \"\"\n"
+                                        "    file rename \"${ID}\" to \"app_${VER}\"\n"
+                                        "    file favorite \"${ID}\"\n"
+                                        "    file tag \"${ID}\" clear\n"
+                                        "    file tag \"D:/x.bin\" import_to \"普通\" set \"A\" add \"B\"\n"
+                                        "    file upload \"log.csv\" to \"云/日志\"\n"
+                                        "    file sync \"云\" subfolders\n"
+                                        "    file remove \"${ID}\" on_fail continue\n"
+                                        "}\n");
+    QVERIFY2(FlowCode::parse(code, &flow, &error, &line), qPrintable(error));
+    QCOMPARE(int(flow.steps.size()), 9);
+    QCOMPARE(flow.steps[0].saveAs, QStringLiteral("ID"));
+    QCOMPARE(flow.steps[0].fileTo, QStringLiteral("普通"));
+    QVERIFY(flow.steps[1].fileTo.isEmpty());
+    QCOMPARE(flow.steps[5].fileImportTo, QStringLiteral("普通"));
+    QCOMPARE(flow.steps[5].tagsSet, QStringList{"A"});
+    QVERIFY(flow.steps[7].fileSubfolders && flow.steps[7].fileTo == QStringLiteral("云"));
+    QCOMPARE(FlowCode::format(flow).trimmed(), code.trimmed());
+    // JSON 来回
+    for (const Step &step : flow.steps) {
+        Step again;
+        QVERIFY2(Step::fromJson(step.toJson(), again, "x", &error), qPrintable(error));
+        QCOMPARE(again.toJson(), step.toJson());
+    }
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file rename \"a\"\n}\n"), &flow, &error, &line));
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file move \"a\" add \"x\"\n}\n"), &flow, &error, &line));
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file favorite \"a\" to \"b\"\n}\n"), &flow, &error, &line));
+    Step step;
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "file"}, {"action", "upload"}, {"file", "a"}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "file"}, {"action", "sync"}}, step, "x", &error));
 }
 
 // 代码视图里的 var：声明方案变量，保存时写进 "variables"，打开时按方案变量填回来

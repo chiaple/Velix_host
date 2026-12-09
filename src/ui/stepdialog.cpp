@@ -38,6 +38,7 @@
 #include "ui/matcheditor.h"
 #include "ui/soundplayer.h"
 #include "ui/filescopeeditor.h"
+#include <QHash>
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
 #include "ui/variablebutton.h"
@@ -102,6 +103,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     , m_buttons(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this))
 {
     setWindowTitle(tr("%1步骤").arg(Automation::stepTypeTitle(step.type)));
+    m_files = files;
     m_variables = variables;
     m_id->setPlaceholderText(tr("可选；填写后将显示在运行日志中，例如「等握手」"));
     m_id->setMinimumWidth(340);  // 对话框跟着内容定大小，给输入框一个最小宽度，免得提示文字被截掉
@@ -803,7 +805,24 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         break;
     }
     case Step::Type::File: {
-        // 要处理的文件：循环变量(${F})、文件区里的文件名，也可以手写标签或 ${变量}
+        // 操作种类(#13)：标签、移动、改名、收藏、移除只改文件区；导入、上传、同步动到真实文件
+        m_fileAction = new QComboBox(this);
+        m_fileAction->setObjectName(QStringLiteral("fileAction"));
+        const QList<QPair<QString, QString>> actions = {
+            {QStringLiteral("tag"), tr("标签：添加、移除或覆盖")},
+            {QStringLiteral("move"), tr("移到文件区中的其他文件夹")},
+            {QStringLiteral("rename"), tr("改名")},
+            {QStringLiteral("favorite"), tr("收藏")},
+            {QStringLiteral("unfavorite"), tr("取消收藏")},
+            {QStringLiteral("remove"), tr("从文件区移除")},
+            {QStringLiteral("import"), tr("将电脑上的文件导入到文件区")},
+            {QStringLiteral("upload"), tr("上传到在线文件夹")},
+            {QStringLiteral("sync"), tr("同步文件夹(重新读取在线文件夹、关联目录)")},
+        };
+        for (const auto &[key, text] : actions)
+            m_fileAction->addItem(text, key);
+        m_fileAction->setCurrentIndex(std::max(0, m_fileAction->findData(step.fileAction)));
+        // 要处理的文件：循环变量(${F})、文件区里的文件名，也可以手写标签、${变量}或电脑上的路径
         m_fileTarget = new QComboBox(this);
         m_fileTarget->setObjectName(QStringLiteral("fileTarget"));
         m_fileTarget->setEditable(true);
@@ -812,6 +831,25 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         for (int i = 0; files && i < files->count(); ++i)
             m_fileTarget->addItem(files->at(i).name);
         m_fileTarget->setCurrentText(step.file);
+        m_fileTargetRow = new QWidget(this);
+        auto *targetLayout = new QHBoxLayout(m_fileTargetRow);
+        targetLayout->setContentsMargins(0, 0, 0, 0);
+        targetLayout->addWidget(m_fileTarget, 1);
+        auto *browseTarget = new QToolButton(m_fileTargetRow);
+        browseTarget->setText(tr("选择…"));
+        browseTarget->setToolTip(tr("选择电脑上的文件"));
+        connect(browseTarget, &QToolButton::clicked, this, [this] {
+            const QString path = QFileDialog::getOpenFileName(this, tr("选择文件"), m_fileTarget->currentText());
+            if (!path.isEmpty())
+                m_fileTarget->setCurrentText(path);
+        });
+        targetLayout->addWidget(browseTarget);
+        m_fileToFolder = new FolderCombo(files, variableNames, this);
+        m_fileToFolder->setObjectName(QStringLiteral("fileToFolder"));
+        m_fileToFolder->setFolder(step.fileAction == QLatin1String("rename") ? QString() : step.fileTo);
+        m_fileToName = new QLineEdit(step.fileAction == QLatin1String("rename") ? step.fileTo : QString(), this);
+        m_fileToName->setObjectName(QStringLiteral("fileToName"));
+        m_fileToName->setPlaceholderText(tr("例如 app_${VER}；真实文件不写扩展名时保留原扩展名"));
         const auto tagEdit = [this](const QStringList &tags, const QString &name, const QString &placeholder) {
             auto *edit = new QLineEdit(tags.join(QStringLiteral(", ")), this);
             edit->setObjectName(name);
@@ -819,6 +857,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             connect(edit, &QLineEdit::textChanged, this, &StepDialog::refresh);
             return edit;
         };
+        m_tagsSet = tagEdit(step.tagsSet, QStringLiteral("tagsSet"), tr("可选；填写后先清除全部标签，再设为这些标签"));
         m_tagsAdd = tagEdit(step.tagsAdd, QStringLiteral("tagsAdd"), tr("例如 CRC:${CRC}；多个用逗号分隔"));
         m_tagsRemove = tagEdit(step.tagsRemove, QStringLiteral("tagsRemove"), tr("可选；多个用逗号分隔"));
         m_tagPrefix = new QLineEdit(step.tagRemovePrefix, this);
@@ -831,26 +870,54 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_tagConflict->addItem(tr("从原文件转移到此文件"));
         m_tagConflict->setCurrentIndex(int(step.tagConflict));
         m_tagConflict->setToolTip(tr("同一标签只能标在一个文件上；要添加的标签已在其他文件上时的处理方式"));
+        // 文件是电脑上还不在文件区里的：先导入到普通文件夹再操作
+        m_fileImportRow = new QWidget(this);
+        auto *importLayout = new QHBoxLayout(m_fileImportRow);
+        importLayout->setContentsMargins(0, 0, 0, 0);
+        m_fileImport = new QCheckBox(tr("先导入到"), m_fileImportRow);
+        m_fileImport->setObjectName(QStringLiteral("fileImport"));
+        m_fileImport->setChecked(step.hasFileImportTo);
+        m_fileImportTo = new FolderCombo(files, variableNames, m_fileImportRow);
+        m_fileImportTo->setFolder(step.fileImportTo);
+        importLayout->addWidget(m_fileImport);
+        importLayout->addWidget(m_fileImportTo, 1);
+        m_fileSaveAs = new QLineEdit(step.saveAs, this);
+        m_fileSaveAs->setObjectName(QStringLiteral("fileSaveAs"));
+        m_fileSaveAs->setPlaceholderText(tr("可选；存入文件区中的文件编号，后续步骤可用 ${变量} 指定此文件"));
+        m_fileSyncSub = new QCheckBox(tr("包含子文件夹"), this);
+        m_fileSyncSub->setChecked(step.fileSubfolders);
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("流程失败"));
         m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
-        auto *note = new QLabel(tr("先移除标签，再添加标签。文件可写文件区中文件的名称、标签，或「遍历文件夹」循环中的 ${F}"), this);
-        note->setProperty("role", "commandContent");
-        note->setWordWrap(true);
-        HelpText::attach(note);
+        m_fileNote = new QLabel(this);
+        m_fileNote->setProperty("role", "commandContent");
+        m_fileNote->setWordWrap(true);
+        HelpText::attach(m_fileNote);
         m_fileScope = new FileScopeEditor(files, variableNames, this);
         m_fileScope->setStep(step);
         connect(m_fileScope, &FileScopeEditor::changed, this, &StepDialog::refresh);
-        m_form->addRow(tr("文件"), m_fileTarget);
+        m_form->addRow(tr("操作"), m_fileAction);
+        m_form->addRow(tr("文件"), m_fileTargetRow);
         m_form->addRow(tr("查找范围"), m_fileScope);
+        m_form->addRow(tr("目标文件夹"), m_fileToFolder);
+        m_form->addRow(tr("新名称"), m_fileToName);
+        m_form->addRow(tr("覆盖标签"), m_tagsSet);
         m_form->addRow(tr("移除标签"), m_tagsRemove);
         m_form->addRow(tr("移除前缀"), m_tagPrefix);
         m_form->addRow(tr("添加标签"), m_tagsAdd);
         m_form->addRow(tr("标签冲突时"), m_tagConflict);
+        m_form->addRow(tr("不在文件区时"), m_fileImportRow);
+        m_form->addRow(tr("子文件夹"), m_fileSyncSub);
+        m_form->addRow(tr("保存编号到变量"), m_fileSaveAs);
         m_form->addRow(tr("失败处理"), m_onFail);
-        m_form->addRow(note);
+        m_form->addRow(m_fileNote);
+        connect(m_fileAction, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         connect(m_fileTarget, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
+        connect(m_fileToFolder, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
+        connect(m_fileToName, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_fileImport, &QCheckBox::toggled, this, &StepDialog::refresh);
+        connect(m_fileSaveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
         connect(m_tagPrefix, &QLineEdit::textChanged, this, &StepDialog::refresh);
         connect(m_tagConflict, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         break;
@@ -1308,19 +1375,42 @@ QJsonObject StepDialog::buildJson() const
             }
             return list;
         };
-        json.insert("file", m_fileTarget->currentText().trimmed());
-        json.insert("action", "tag");
-        for (const char *key : {"add", "remove", "removePrefix"})
+        const QString action = m_fileAction->currentData().toString();
+        for (const char *key : {"file", "to", "add", "remove", "removePrefix", "set", "importTo", "saveAs", "onConflict",
+                                "folder", "subfolders", "pick", "refresh", "download"})
             json.remove(QLatin1String(key));
-        if (const QJsonArray add = tags(m_tagsAdd); !add.isEmpty())
-            json.insert("add", add);
-        if (const QJsonArray remove = tags(m_tagsRemove); !remove.isEmpty())
-            json.insert("remove", remove);
-        if (!m_tagPrefix->text().trimmed().isEmpty())
-            json.insert("removePrefix", m_tagPrefix->text().trimmed());
-        static const char *const conflicts[] = {"fail", "skip", "move"};
-        json.insert("onConflict", QLatin1String(conflicts[m_tagConflict->currentIndex()]));
-        m_fileScope->writeJson(json);
+        json.insert("action", action);
+        if (action == QLatin1String("sync")) {
+            json.insert("to", m_fileToFolder->folder());
+            if (m_fileSyncSub->isChecked())
+                json.insert("subfolders", true);
+        } else {
+            json.insert("file", m_fileTarget->currentText().trimmed());
+            m_fileScope->writeJson(json);
+        }
+        if (action == QLatin1String("rename"))
+            json.insert("to", m_fileToName->text().trimmed());
+        else if (action == QLatin1String("move") || action == QLatin1String("import") || action == QLatin1String("upload"))
+            json.insert("to", m_fileToFolder->folder());
+        const bool metaOnly = action == QLatin1String("tag") || action == QLatin1String("move")
+                              || action == QLatin1String("rename") || action == QLatin1String("favorite")
+                              || action == QLatin1String("unfavorite");
+        if (metaOnly && m_fileImport->isChecked())
+            json.insert("importTo", m_fileImportTo->folder());
+        if (!m_fileSaveAs->text().trimmed().isEmpty() && action != QLatin1String("sync") && action != QLatin1String("upload"))
+            json.insert("saveAs", m_fileSaveAs->text().trimmed());
+        if (action == QLatin1String("tag")) {
+            if (const QJsonArray set = tags(m_tagsSet); !set.isEmpty())
+                json.insert("set", set);
+            if (const QJsonArray add = tags(m_tagsAdd); !add.isEmpty())
+                json.insert("add", add);
+            if (const QJsonArray remove = tags(m_tagsRemove); !remove.isEmpty())
+                json.insert("remove", remove);
+            if (!m_tagPrefix->text().trimmed().isEmpty())
+                json.insert("removePrefix", m_tagPrefix->text().trimmed());
+            static const char *const conflicts[] = {"fail", "skip", "move"};
+            json.insert("onConflict", QLatin1String(conflicts[m_tagConflict->currentIndex()]));
+        }
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
     }
@@ -1419,6 +1509,69 @@ void StepDialog::fillSounds(const QString &select)
     m_sound->setCurrentIndex(qMax(0, m_sound->findData(select)));
 }
 
+// 文件操作：按操作种类显示对应的行，检查必填项和三种文件的规则(导入的文件不能移进关联 / 在线文件夹)
+QString StepDialog::refreshFileStep(const QString &previousError)
+{
+    const QString action = m_fileAction->currentData().toString();
+    const auto is = [&action](const char *name) { return action == QLatin1String(name); };
+    const bool tag = is("tag");
+    const bool sync = is("sync");
+    const bool metaOnly = tag || is("move") || is("rename") || is("favorite") || is("unfavorite");
+    m_form->setRowVisible(m_fileTargetRow, !sync);
+    m_form->setRowVisible(m_fileScope, !sync && !is("import"));
+    m_form->setRowVisible(m_fileToFolder, is("move") || is("import") || is("upload") || sync);
+    m_form->setRowVisible(m_fileToName, is("rename"));
+    for (QWidget *w : {static_cast<QWidget *>(m_tagsSet), static_cast<QWidget *>(m_tagsRemove),
+                       static_cast<QWidget *>(m_tagPrefix), static_cast<QWidget *>(m_tagsAdd),
+                       static_cast<QWidget *>(m_tagConflict)})
+        m_form->setRowVisible(w, tag);
+    m_form->setRowVisible(m_fileImportRow, metaOnly);
+    m_fileImportTo->setEnabled(m_fileImport->isChecked());
+    m_form->setRowVisible(m_fileSyncSub, sync);
+    m_form->setRowVisible(m_fileSaveAs, !sync && !is("upload"));
+    if (auto *label = qobject_cast<QLabel *>(m_form->labelForField(m_fileToFolder)))
+        label->setText(sync ? tr("要同步的文件夹") : is("upload") ? tr("在线文件夹") : tr("目标文件夹"));
+    static const QHash<QString, const char *> notes = {
+        {QStringLiteral("tag"), QT_TR_NOOP("先覆盖或移除标签，再添加标签。文件可写文件区中文件的名称、标签，或「遍历文件夹」循环中的 ${F}")},
+        {QStringLiteral("move"), QT_TR_NOOP("只移动导入的文件，且不能移入关联文件夹、在线文件夹(其中是真实文件)。目标文件夹留空表示顶层")},
+        {QStringLiteral("rename"), QT_TR_NOOP("导入的文件只改文件区中显示的名称；关联文件夹、在线文件夹中的文件会改电脑上或在线位置的真实文件名")},
+        {QStringLiteral("favorite"), QT_TR_NOOP("收藏的文件在文件区和视频控件中带星标并排在前面")},
+        {QStringLiteral("unfavorite"), QT_TR_NOOP("取消收藏，不影响文件本身")},
+        {QStringLiteral("remove"), QT_TR_NOOP("只移除导入的文件，电脑上的原文件不受影响；关联文件夹、在线文件夹中的真实文件不在流程中删除")},
+        {QStringLiteral("import"), QT_TR_NOOP("导入到普通文件夹只登记路径；导入到关联文件夹会复制进该目录，导入到在线文件夹会上传。相对路径按测试记录文件夹")},
+        {QStringLiteral("upload"), QT_TR_NOOP("文件可写电脑上的路径(相对路径按测试记录文件夹，如「记录到表格」生成的 CSV)或文件区中的文件；在线位置有同名文件时覆盖")},
+        {QStringLiteral("sync"), QT_TR_NOOP("在线文件夹重新读取在线位置，关联文件夹按电脑上的目录同步；普通文件夹无需同步")},
+    };
+    m_fileNote->setText(tr(notes.value(action, "")));
+    if (!previousError.isEmpty())
+        return previousError;
+    const QString to = m_fileToFolder->folder();
+    if (!sync && m_fileTarget->currentText().trimmed().isEmpty())
+        return tr("请选择或填写要处理的文件");
+    if (tag && m_tagsSet->text().trimmed().isEmpty() && m_tagsAdd->text().trimmed().isEmpty()
+        && m_tagsRemove->text().trimmed().isEmpty() && m_tagPrefix->text().trimmed().isEmpty())
+        return tr("请至少填写一项：覆盖标签、添加标签、移除标签或移除前缀");
+    if (is("rename") && m_fileToName->text().trimmed().isEmpty())
+        return tr("请填写新名称");
+    if ((sync || is("upload")) && to.isEmpty())
+        return sync ? tr("请选择要同步的文件夹") : tr("请选择要上传到的在线文件夹");
+    const bool literal = !to.contains(QStringLiteral("${"));
+    if (m_files && literal) {
+        if (is("move") && m_files->isSourceFolder(to))
+            return tr("「%1」是关联文件夹或在线文件夹，导入的文件不能移入").arg(to);
+        if (is("upload") && !m_files->isOnlineFolder(to))
+            return tr("「%1」不是在线文件夹").arg(to);
+    }
+    const QString importTo = m_fileImportTo->folder();
+    if (metaOnly && m_fileImport->isChecked() && m_files && !importTo.contains(QStringLiteral("${"))
+        && m_files->isSourceFolder(importTo))
+        return tr("「先导入到」只能选普通文件夹；要放进关联文件夹、在线文件夹请改用「导入」");
+    const QString saveAs = m_fileSaveAs->text().trimmed();
+    if (!saveAs.isEmpty() && !Automation::isValidVariableName(saveAs))
+        return tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(saveAs);
+    return QString();
+}
+
 void StepDialog::refresh()
 {
     QString error;
@@ -1438,13 +1591,8 @@ void StepDialog::refresh()
     }
     if (m_step.type == Step::Type::Call && m_flow->count() == 0)
         error = tr("暂无可调用的其他流程，请先新建");
-    if (m_step.type == Step::Type::File && error.isEmpty()) {
-        if (m_fileTarget->currentText().trimmed().isEmpty())
-            error = tr("请选择或填写要处理的文件");
-        else if (m_tagsAdd->text().trimmed().isEmpty() && m_tagsRemove->text().trimmed().isEmpty()
-                 && m_tagPrefix->text().trimmed().isEmpty())
-            error = tr("请至少填写一项：添加标签、移除标签或移除前缀");
-    }
+    if (m_step.type == Step::Type::File)
+        error = refreshFileStep(error);
     if (m_step.type == Step::Type::Checksum) {
         const int source = m_checksumSource->currentIndex();
         m_form->setRowVisible(m_fileBy, source == 0);
