@@ -36,6 +36,10 @@ QString describeCheck(const Extract &extract, const Condition &condition);
 QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files,
                              const Variables &variables = {});
 
+// 流程(连同它调用的子流程)要不要连着设备：有发送、等待回复、传输文件、通道发送步骤才要；
+// 只做计算校验、文件标签、运行程序、HTTP 这类本机操作的不用连接也能运行
+bool flowNeedsDevice(const QList<Flow> &flows, const QString &flowId);
+
 // 步骤的全部条件(组合条件用「并且」/「或者」连起来)。valueOf 给出变量现在的值时，判断变量的条件写成「变量 N(3) …」
 QString describeChecks(const Step &step, const std::function<QString(const QString &)> &valueOf = {});
 // 触发规则(按行 / 通道)的全部条件。plain：卡片上的人话(describeCheckPlain)，否则是精确写法(describeCheck)

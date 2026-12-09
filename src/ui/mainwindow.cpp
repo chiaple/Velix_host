@@ -1418,6 +1418,9 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
     if (!flow)
         return;
     const QString flowName = flow->name;
+    // 只做本机操作(计算校验、文件标签……)的流程不用连接设备
+    if (!offline && !activeSource() && !Automation::flowNeedsDevice(m_automation->flows(), flowId))
+        offline = true;
     if (!activeSource() && !offline) {
         m_console->appendAutomation(tr("未连接，没有运行流程「%1」").arg(flowName));
         statusBar()->showMessage(tr("先连接设备(或者连接方式选「测试数据」再连接)再运行流程"), 3000);

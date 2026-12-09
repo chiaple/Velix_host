@@ -563,4 +563,41 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
     return QString();
 }
 
+bool flowNeedsDevice(const QList<Flow> &flows, const QString &flowId)
+{
+    QSet<QString> visited;
+    std::function<bool(const QString &)> flowNeeds;
+    std::function<bool(const std::vector<Step> &)> stepsNeed = [&](const std::vector<Step> &steps) {
+        for (const Step &step : steps) {
+            switch (step.type) {
+            case Step::Type::Send:
+            case Step::Type::Wait:
+            case Step::Type::Transfer:
+            case Step::Type::ChannelSend:
+                return true;
+            case Step::Type::Call:
+                if (flowNeeds(step.flow))
+                    return true;
+                break;
+            default:
+                break;
+            }
+            if (stepsNeed(step.thenSteps) || stepsNeed(step.elseSteps) || stepsNeed(step.repeatSteps))
+                return true;
+        }
+        return false;
+    };
+    flowNeeds = [&](const QString &id) {
+        if (visited.contains(id))
+            return false;
+        visited.insert(id);
+        for (const Flow &flow : flows) {
+            if (flow.id == id)
+                return stepsNeed(flow.steps) || stepsNeed(flow.cleanup);
+        }
+        return false;
+    };
+    return flowNeeds(flowId);
+}
+
 } // namespace Automation

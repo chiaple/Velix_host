@@ -371,6 +371,7 @@ private slots:
     void forEachFolder();
     void fileTagStep();
     void varDeclarations();
+    void flowNeedsDeviceCheck();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -4425,6 +4426,26 @@ void TestAutomation::varDeclarations()
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    var A = \"CRC-99\" choices(checksum_models)\n}\n"), &flow, &error, &line));
     QVERIFY(!live.load(QJsonObject{{"variables", QJsonObject{{"X", QJsonObject{{"value", ""}, {"choicesFrom", "colors"}}}}}},
                        nullptr, &errors));
+}
+
+// 不用连接设备就能运行的流程：没有发送、等待、传输、通道发送(子流程里也没有)
+void TestAutomation::flowNeedsDeviceCheck()
+{
+    const QList<Flow> flows = makeFlows(R"json([
+        {"id": "Local", "steps": [{"type": "repeat", "forEach": {"dir": "/tmp"}, "steps": [
+            {"type": "checksum", "path": "${F}"}, {"type": "log", "message": "x"}]}]},
+        {"id": "CallsLocal", "steps": [{"type": "call", "flow": "Local"}]},
+        {"id": "Sends", "steps": [{"type": "if", "condition": {"op": "exists"}, "then": [{"type": "send", "data": "A"}]}]},
+        {"id": "CallsSends", "steps": [{"type": "call", "flow": "Sends"}]},
+        {"id": "CleanupWaits", "steps": [{"type": "log", "message": "a"}],
+         "cleanup": [{"type": "wait", "match": "OK", "timeoutMs": 100}]},
+        {"id": "Self", "steps": [{"type": "call", "flow": "Self"}]}])json");
+    QVERIFY(!flowNeedsDevice(flows, "Local"));
+    QVERIFY(!flowNeedsDevice(flows, "CallsLocal"));
+    QVERIFY(flowNeedsDevice(flows, "Sends"));
+    QVERIFY(flowNeedsDevice(flows, "CallsSends"));
+    QVERIFY(flowNeedsDevice(flows, "CleanupWaits"));
+    QVERIFY(!flowNeedsDevice(flows, "Self"));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)
