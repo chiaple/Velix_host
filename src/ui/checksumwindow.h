@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class ChecksumBatch;
+class ChecksumSettingsEditor;
 class FileStore;
 class QCheckBox;
 class QComboBox;
@@ -54,12 +55,7 @@ private:
     void loadSettings();
     void saveSettings();
 
-    void applyPreset(int index);
-    void parametersEdited();
-    void outputEdited();
     void settingsChanged();
-    void updateParameterFields();
-    void updateSpecSummary();
 
     void rebuildTable();
     void updateRow(int row);
@@ -78,24 +74,8 @@ private:
     FileStore *m_files;
     ChecksumBatch *m_batch;
     Checksum::Settings m_settings;
-    bool m_updating = false;
-
-    QComboBox *m_model = nullptr;
-    QSpinBox *m_width = nullptr;
-    QLineEdit *m_poly = nullptr;
-    QLineEdit *m_init = nullptr;
-    QLineEdit *m_xorOut = nullptr;
-    QCheckBox *m_refIn = nullptr;
-    QCheckBox *m_refOut = nullptr;
-    QLabel *m_summary = nullptr;
-    QLineEdit *m_start = nullptr;
-    QLineEdit *m_end = nullptr;
-    QLineEdit *m_excludeTail = nullptr;
-    QLabel *m_rangeError = nullptr;
-    QComboBox *m_base = nullptr;
-    QComboBox *m_order = nullptr;
-    QCheckBox *m_prefix = nullptr;
-    QCheckBox *m_uppercase = nullptr;
+    bool m_updating = false;  // 填表时不当成用户改了期望值
+    ChecksumSettingsEditor *m_editor = nullptr;
 
     QTabWidget *m_tabs = nullptr;
     QTableWidget *m_table = nullptr;

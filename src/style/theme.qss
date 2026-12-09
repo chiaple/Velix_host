@@ -1166,9 +1166,12 @@ QLabel[role="checksumMatch"] { font-weight: 600; }
 QLabel[role="checksumMatch"][state="match"] { color: @success; }
 QLabel[role="checksumMatch"][state="mismatch"] { color: @danger; }
 QLabel[role="checksumMatch"][state="invalid"] { color: @warning; }
-QWidget#checksumWindow QLineEdit[error="true"] { border-color: @danger; }
-QWidget#checksumWindow QLabel[role="note"] { margin-bottom: 0px; }
-QWidget#checksumWindow QLabel[role="note"][error="true"] { color: @danger; }
+QWidget#checksumWindow QLineEdit[error="true"],
+QWidget#checksumSettings QLineEdit[error="true"] { border-color: @danger; }
+QWidget#checksumWindow QLabel[role="note"],
+QWidget#checksumSettings QLabel[role="note"] { margin-bottom: 0px; }
+QWidget#checksumWindow QLabel[role="note"][error="true"],
+QWidget#checksumSettings QLabel[role="note"][error="true"] { color: @danger; }
 
 
 /* ---------- 时间轴滑块 ---------- */

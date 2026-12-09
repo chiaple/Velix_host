@@ -600,6 +600,8 @@ qt_add_executable(appVelixHost
     src/ui/breadcrumb.cpp
     src/ui/checksumwindow.h
     src/ui/checksumwindow.cpp
+    src/ui/checksumsettingseditor.h
+    src/ui/checksumsettingseditor.cpp
     src/ui/thumbnailcache.h
     src/ui/thumbnailcache.cpp
     src/ui/theme.cpp
@@ -1245,6 +1247,7 @@ qt_add_executable(tst_automationui tests/tst_automationui.cpp
     src/ui/flowcodehighlighter.cpp src/ui/flowcodehighlighter.h
     src/ui/matcheditor.cpp src/ui/matcheditor.h
     src/ui/checkgroupeditor.cpp src/ui/checkgroupeditor.h
+    src/ui/checksumsettingseditor.cpp src/ui/checksumsettingseditor.h
     src/ui/transferoptionseditor.cpp src/ui/transferoptionseditor.h
     src/ui/variablebutton.cpp src/ui/variablebutton.h
     src/ui/soundplayer.cpp src/ui/soundplayer.h
@@ -1307,6 +1310,7 @@ add_test(NAME tst_stallwatch COMMAND tst_stallwatch)
 # 校验计算器窗口(#12)
 qt_add_executable(tst_checksumwindow tests/tst_checksumwindow.cpp
     src/ui/checksumwindow.cpp src/ui/checksumwindow.h
+    src/ui/checksumsettingseditor.cpp src/ui/checksumsettingseditor.h
     src/ui/theme.cpp src/ui/theme.h)
 target_link_libraries(tst_checksumwindow PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Svg)
 qt_add_resources(tst_checksumwindow "test_checksum_colors" PREFIX "/" BASE src FILES src/style/colors.json)
