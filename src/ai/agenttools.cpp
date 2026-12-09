@@ -323,7 +323,10 @@ QList<ToolSpec> defaultTools()
         },
         {
             QStringLiteral("send_command"),
-            QStringLiteral("Send a text/hex command directly to the connected device, or trigger a saved command by command_id."),
+            QStringLiteral("Send a text/hex command directly to the connected device, or trigger a saved command by command_id. "
+                           "On a Modbus connection the text is a Modbus command: 'W name value', 'W 40101 5', 'W 00001 1,0,1', "
+                           "'W16 @2 40001 1.5 float32 cdab' (function code, slave, type, word order optional), "
+                           "'R 30001 2' (one-off read; the result line is 'MODBUS READ target values'), 'RAW 03 00 00 00 02' (raw PDU)."),
             makeSchema({
                 {QStringLiteral("command_id"), stringProp(QStringLiteral("Optional saved Command ID to send directly"))},
                 {QStringLiteral("data"), stringProp(QStringLiteral("Text or hex bytes (e.g. 'AT' or 'AA 55 01')"))},

@@ -7,6 +7,7 @@
 
 #include "comm/datasource.h"
 #include "comm/modbus.h"
+#include "comm/modbuscommand.h"
 #include "comm/serialoptions.h"
 
 class QTimer;
@@ -34,11 +35,11 @@ struct ModbusConfig
 // 连上时先发一行 "#CH 名字[单位],…" 和 "#DT 间隔"，所以通道名、单位、横轴时间都不用另外设置。
 // 读不到的点这一帧是空值(NaN)，出错 / 恢复时在命令行提示一次。
 //
-// 命令行、指令、按钮发的文字当写命令：
-//   W 名字 值     按这个点的类型写(16 位用 06，32 位用 16，线圈用 05)
-//   W 地址 值     不在读取列表里的也能写：40101 这种写保持寄存器(06)，00005 这种写线圈(05)；
-//                 只写数字编号(W 99 5)是从 0 开始的保持寄存器编号。寄存器的值是 0~65535 或 -32768~32767
-// 写命令插在两次读之间发，写完在命令行提示结果，同时发 writeResult 给自动化(流程的「等待」、规则能等到它)
+// 命令行、指令、按钮、流程发的文字当 Modbus 命令(写法见 comm/modbuscommand.h)：
+//   W 名字 值 / W 40101 5 / W16 @2 0x0100 1.5 float32 / W 00001 1,0,1   写
+//   R 30001 / R03 @2 40001 4                                             单次读
+//   RAW 03 00 00 00 02                                                   原始 PDU
+// 命令插在两次读之间发，做完在命令行提示结果，同时发 writeResult 给自动化(流程的「等待」、规则能等到它)
 class ModbusSource : public DataSource
 {
     Q_OBJECT
@@ -60,9 +61,11 @@ public:
     void openWithTransport(const ModbusConfig &config, DataSource *transport);
 
 signals:
-    // 写的结果，固定格式的一行，交给自动化(跟设备发来的文字行一样，流程「等待」、规则都能用)：
+    // 命令的结果，固定格式的一行，交给自动化(跟设备发来的文字行一样，流程「等待」、规则都能用)：
     //   MODBUS OK 40101 5            写成了(目标是命令里写的名字或地址，后面是值)
-    //   MODBUS FAIL 40101 5 原因     没写成：超时、异常码、只读、看不懂的命令……
+    //   MODBUS READ 30001 12.5 13    读到了(读几个就几个值)
+    //   MODBUS RAW 03 04 00 01 00 02 原始帧的应答 PDU
+    //   MODBUS FAIL 40101 5 原因     没做成：超时、异常码、只读、看不懂的命令……
     void writeResult(const QString &line);
 
 private:
@@ -70,10 +73,9 @@ private:
     {
         QByteArray pdu;
         quint8 function = 0;
-        int block = -1;     // 读：第几段；写：-1
-        QString what;       // 写：提示里用的说明
-        QString target;     // 写：命令里写的名字或地址(给 writeResult)
-        QString value;      // 写：命令里写的值
+        quint8 slave = 1;
+        int block = -1;  // 轮询：第几段；命令：-1
+        Modbus::CommandRequest command;  // 命令(写、单次读、原始帧)
     };
 
     void attach(DataSource *transport);

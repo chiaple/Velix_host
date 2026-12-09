@@ -9,6 +9,7 @@
 
 #include "comm/checksum.h"
 #include "comm/modbus.h"
+#include "comm/modbuscommand.h"
 #include "comm/modbussource.h"
 
 using namespace Modbus;
@@ -59,6 +60,12 @@ public:
             pdu.append(char(bits.size()));
             pdu.append(bits);
         } else {
+            if (function == 16)
+                for (int i = 0; i < count; ++i)
+                    holding[address + i] = quint16((quint8(frame[7 + 2 * i]) << 8) | quint8(frame[8 + 2 * i]));
+            if (function == 15)
+                for (int i = 0; i < count; ++i)
+                    coils[address + i] = (quint8(frame[7 + i / 8]) >> (i % 8)) & 1;
             if (function == 6)
                 holding[address] = quint16(count);
             if (function == 5)
@@ -118,6 +125,8 @@ class TestModbus : public QObject
 
 private slots:
     void buildsFrames();
+    void parsesCommands();
+    void sourceRunsCommands();
     void rangePointsLikeModscan();
     void parsesResponses();
     void plansBlocks();
@@ -309,7 +318,7 @@ void TestModbus::sourceWritesAndReportsErrors()
     QVERIFY(results.last().at(0).toString().startsWith(QStringLiteral("MODBUS FAIL W 40101 1.5 ")));
     // 看不懂的、只读的
     source.write("hello");
-    QVERIFY(notices.last().at(0).toString().contains(QStringLiteral("看不懂")));
+    QVERIFY(notices.last().at(0).toString().contains(QStringLiteral("无法识别")));
 
     // 设备不回：提示一次超时，值是空的
     device.silent = true;
@@ -358,4 +367,86 @@ void TestModbus::rangePointsLikeModscan()
 }
 
 QTEST_GUILESS_MAIN(TestModbus)
+// 命令解析(#15)：功能码、站号、地址写法、类型、多值、原始帧
+void TestModbus::parsesCommands()
+{
+    const QList<Point> points = config().points;
+    CommandRequest r;
+    QString error;
+    const auto parse = [&](const char *line) { return parseCommand(QString::fromUtf8(line), points, &r, &error); };
+    QVERIFY(parse("W 转速 1200"));
+    QCOMPARE(r.function, quint8(6));
+    QVERIFY(parse("W16 转速 1200"));  // 强制 16
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("10 00 00 00 01 02 04 b0"));
+    QVERIFY(parse("W @3 40101 1,2,3"));  // 多值 -> 16，独立站号
+    QCOMPARE(r.function, quint8(16));
+    QCOMPARE(r.slave, 3);
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("10 00 64 00 03 06 00 01 00 02 00 03"));
+    QVERIFY(parse("W 0x0100 0x1234"));  // 十六进制地址和值
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("06 01 00 12 34"));
+    QVERIFY(parse("W 40001 1.5 float32 cdab"));
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("10 00 00 00 02 04 00 00 3f c0"));
+    QVERIFY(parse("W 00001 1,0,1"));  // 多个线圈 -> 15
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("0f 00 00 00 03 01 05"));
+    QVERIFY(parse("W15 运行 1"));
+    QCOMPARE(r.function, quint8(15));
+    QVERIFY(parse("W05 5 1"));  // 编号 + 功能码 05 = 第 5 号线圈
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("05 00 05 ff 00"));
+    QVERIFY(parse("R 30001 2"));
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("04 00 00 00 02"));
+    QVERIFY(parse("R03 @2 0x10 2 float32"));
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("03 00 10 00 04"));
+    QVERIFY(parse("R 温度"));
+    QCOMPARE(decodeRead(r, QByteArray::fromHex("ff 85")), QStringList{QStringLiteral("-12.3")});
+    QVERIFY(parse("R 40001 2 hex"));
+    QCOMPARE(decodeRead(r, QByteArray::fromHex("00 0a ab cd")), (QStringList{QStringLiteral("0x000A"), QStringLiteral("0xABCD")}));
+    QVERIFY(parse("RAW 03 00 00 00 02"));
+    QCOMPARE(r.kind, CommandRequest::Kind::Raw);
+    QCOMPARE(r.function, quint8(3));
+
+    QVERIFY(!parse("W 30001 5"));        // 输入寄存器只读
+    QVERIFY(!parse("W06 40001 1,2"));    // 06 只能一个
+    QVERIFY(!parse("W05 40001 1"));      // 地址和功能码不符
+    QVERIFY(!parse("W 40001 70000"));    // 超出 uint16
+    QVERIFY(!parse("W 40001 1.5"));      // 按地址写整数类型不能有小数
+    QVERIFY(!parse("R @0 40001"));       // 广播不能读
+    QVERIFY(!parse("R 40001 200"));      // 超过 125 个寄存器
+    QVERIFY(!parse("W @300 40001 1"));
+    QVERIFY(!parse("RAW 0"));
+    QVERIFY(!parse("W 不存在 1"));
+    QVERIFY(parse("W 40001 -5"));       // 负数按 int16
+    QCOMPARE(r.pdu.toHex(' '), QByteArray("06 00 00 ff fb"));
+}
+
+void TestModbus::sourceRunsCommands()
+{
+    FakeDevice device;
+    device.holding = {{4, 0x3fc0}, {5, 0x0000}, {6, 7}};
+    ModbusSource source;
+    QSignalSpy results(&source, &ModbusSource::writeResult);
+    source.openWithTransport(config(), &device);
+
+    source.write("R 40005 float32\n");
+    QTRY_VERIFY_WITH_TIMEOUT(!results.isEmpty() && results.last().at(0).toString().startsWith("MODBUS READ"), 2000);
+    QCOMPARE(results.last().at(0).toString(), QStringLiteral("MODBUS READ 40005 1.5"));
+    source.write("R 40007 hex\n");
+    QTRY_COMPARE_WITH_TIMEOUT(results.last().at(0).toString(), QStringLiteral("MODBUS READ 40007 0x0007"), 2000);
+    source.write("W 00011 1,1\n");
+    QTRY_VERIFY_WITH_TIMEOUT(device.coils.value(10) && device.coils.value(11), 2000);
+    source.write("W @7 40021 1,2\n");
+    QTRY_VERIFY_WITH_TIMEOUT(device.holding.value(21) == 2, 2000);
+    bool sawSlave7 = false;
+    for (const QByteArray &frame : std::as_const(device.requests))
+        sawSlave7 = sawSlave7 || (quint8(frame[0]) == 7 && quint8(frame[1]) == 16);
+    QVERIFY(sawSlave7);
+    QTRY_COMPARE_WITH_TIMEOUT(results.last().at(0).toString(), QStringLiteral("MODBUS OK 40021 1,2"), 2000);
+    source.write("RAW 03 00 06 00 01\n");
+    QTRY_COMPARE_WITH_TIMEOUT(results.last().at(0).toString(), QStringLiteral("MODBUS RAW 03 02 00 07"), 2000);
+    // 广播：不等应答
+    const int count = int(results.size());
+    source.write("W @0 40031 9\n");
+    QTRY_VERIFY_WITH_TIMEOUT(results.size() > count, 2000);
+    QCOMPARE(results.last().at(0).toString(), QStringLiteral("MODBUS OK 40031 9"));
+}
+
 #include "tst_modbus.moc"

@@ -64,6 +64,7 @@ Response fromPdu(QByteArrayView pdu, quint8 expectFunction, qsizetype consumed)
         return response;
     }
     response.result = Parse::Ok;
+    response.pdu = pdu.toByteArray();
     response.data = isWrite(expectFunction) ? pdu.sliced(1).toByteArray() : pdu.sliced(2).toByteArray();
     return response;
 }
@@ -193,6 +194,21 @@ QByteArray writeSingleRegister(int address, quint16 value)
     pdu.append(char(6));
     appendU16(pdu, quint16(address));
     appendU16(pdu, value);
+    return pdu;
+}
+
+QByteArray writeMultipleCoils(int address, const QList<bool> &values)
+{
+    QByteArray pdu;
+    pdu.append(char(15));
+    appendU16(pdu, quint16(address));
+    appendU16(pdu, quint16(values.size()));
+    QByteArray bits((values.size() + 7) / 8, '\0');
+    for (int i = 0; i < values.size(); ++i)
+        if (values.at(i))
+            bits[i / 8] = char(quint8(bits[i / 8]) | (1 << (i % 8)));
+    pdu.append(char(bits.size()));
+    pdu.append(bits);
     return pdu;
 }
 

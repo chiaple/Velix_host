@@ -70,6 +70,7 @@ QByteArray readRequest(Function function, int start, int count);  // PDU：功�
 QByteArray writeSingleRegister(int address, quint16 value);         // 06
 QByteArray writeMultipleRegisters(int address, const QList<quint16> &values);  // 16
 QByteArray writeSingleCoil(int address, bool on);                    // 05
+QByteArray writeMultipleCoils(int address, const QList<bool> &values);  // 15
 QByteArray rtuFrame(quint8 slave, const QByteArray &pdu);             // 站号 + PDU + CRC16(低字节在前)
 QByteArray tcpFrame(quint16 transaction, quint8 unit, const QByteArray &pdu);  // MBAP 头 + PDU
 
@@ -85,6 +86,7 @@ struct Response
     Parse result = Parse::Incomplete;
     qsizetype consumed = 0;  // 处理掉了多少字节
     QByteArray data;
+    QByteArray pdu;  // 整条应答 PDU(功能码开始)，原始帧收发时原样给出
     int exceptionCode = 0;
 };
 // expectFunction：请求的功能码。读请求的应答带字节数；写请求的应答是固定 4 字节回显

@@ -209,6 +209,7 @@ void ModbusSource::next()
         Request request;
         request.pdu = Modbus::readRequest(block.function, block.start, block.count);
         request.function = quint8(block.function);
+        request.slave = m_config.slave;
         request.block = m_nextBlock++;
         send(request);
         return;
@@ -236,10 +237,18 @@ void ModbusSource::send(const Request &request)
     m_buffer.clear();
     QByteArray frame;
     if (m_config.mode == ModbusConfig::Mode::Tcp)
-        frame = Modbus::tcpFrame(++m_transaction, m_config.slave, request.pdu);
+        frame = Modbus::tcpFrame(++m_transaction, request.slave, request.pdu);
     else
-        frame = Modbus::rtuFrame(m_config.slave, request.pdu);
+        frame = Modbus::rtuFrame(request.slave, request.pdu);
     m_transport->write(frame);
+    if (request.slave == 0 && request.block < 0) {  // 广播：设备不应答，发出去就算完
+        QTimer::singleShot(0, this, [this] {
+            Modbus::Response ok;
+            ok.result = Modbus::Parse::Ok;
+            finish(&ok);
+        });
+        return;
+    }
     m_timeout->start(m_config.timeoutMs);
 }
 
@@ -251,7 +260,7 @@ void ModbusSource::onBytes(const QByteArray &data)
     while (!m_buffer.isEmpty()) {
         const Modbus::Response response = m_config.mode == ModbusConfig::Mode::Tcp
                                               ? Modbus::parseTcp(m_buffer, m_transaction, m_pending.function)
-                                              : Modbus::parseRtu(m_buffer, m_config.slave, m_pending.function);
+                                              : Modbus::parseRtu(m_buffer, m_pending.slave, m_pending.function);
         if (response.result == Modbus::Parse::Incomplete)
             return;
         m_buffer.remove(0, response.consumed);
@@ -283,16 +292,29 @@ void ModbusSource::finish(const Modbus::Response *response)
             reportBlock(request.block, QString());
         }
     } else {
-        const QString head = QStringLiteral("%1 %2").arg(request.target, request.value);
-        if (!response) {
-            emit notice(tr("Modbus 写入 %1：没有应答(超时 %2 ms)").arg(request.what).arg(m_config.timeoutMs));
-            emit writeResult(QStringLiteral("MODBUS FAIL %1 %2").arg(head, tr("超时")));
-        } else if (response->result == Modbus::Parse::Exception) {
-            const QString reason = Modbus::exceptionText(response->exceptionCode);
-            emit notice(tr("Modbus 写入 %1 失败：%2").arg(request.what, reason));
-            emit writeResult(QStringLiteral("MODBUS FAIL %1 %2").arg(head, reason));
+        const Modbus::CommandRequest &command = request.command;
+        using Kind = Modbus::CommandRequest::Kind;
+        const QString head = command.kind == Kind::Write ? QStringLiteral("%1 %2").arg(command.target, command.value)
+                                                          : command.target;
+        const QString verb = command.kind == Kind::Write ? tr("写入") : command.kind == Kind::Read ? tr("读") : tr("发送");
+        QString reason;
+        if (!response)
+            reason = tr("没有应答(超时 %1 ms)").arg(m_config.timeoutMs);
+        else if (response->result == Modbus::Parse::Exception)
+            reason = Modbus::exceptionText(response->exceptionCode);
+        if (!reason.isEmpty()) {
+            emit notice(tr("Modbus %1 %2 失败：%3").arg(verb, command.what, reason));
+            emit writeResult(QStringLiteral("MODBUS FAIL %1 %2").arg(head, response ? reason : tr("超时")));
+        } else if (command.kind == Kind::Read) {
+            const QStringList values = Modbus::decodeRead(command, response->data);
+            emit notice(tr("Modbus 读 %1 = %2").arg(command.what, values.join(QStringLiteral(", "))));
+            emit writeResult(QStringLiteral("MODBUS READ %1 %2").arg(command.target, values.join(QLatin1Char(' '))));
+        } else if (command.kind == Kind::Raw) {
+            const QString hex = QString::fromLatin1(response->pdu.toHex(' ').toUpper());
+            emit notice(tr("Modbus %1 的应答：%2").arg(command.what, hex));
+            emit writeResult(QStringLiteral("MODBUS RAW %1").arg(hex));
         } else {
-            emit notice(tr("Modbus 已写入 %1").arg(request.what));
+            emit notice(request.slave == 0 ? tr("Modbus 已广播 %1").arg(command.what) : tr("Modbus 已写入 %1").arg(command.what));
             emit writeResult(QStringLiteral("MODBUS OK %1").arg(head));
         }
     }
@@ -337,71 +359,14 @@ qint64 ModbusSource::write(const QByteArray &data)
 
 bool ModbusSource::queueWrite(const QString &line, QString *error)
 {
-    static const QRegularExpression pattern(QStringLiteral("^[Ww]\\s+(.+?)\\s+(\\S+)$"));
-    const QRegularExpressionMatch match = pattern.match(line);
-    bool numberOk = false;
-    const double value = match.hasMatch() ? match.captured(2).toDouble(&numberOk) : 0;
-    if (!match.hasMatch() || !numberOk) {
-        *error = tr("Modbus 连接发的文字当写命令：「W 名字 值」或「W 地址 值」(写保持寄存器)。「%1」看不懂").arg(line);
+    Modbus::CommandRequest command;
+    if (!Modbus::parseCommand(line, m_config.points, &command, error))
         return false;
-    }
-    const QString target = match.captured(1).trimmed();
     Request request;
-    request.target = target;
-    request.value = match.captured(2);
-    for (const Modbus::Point &point : std::as_const(m_config.points)) {
-        if (point.name.trimmed() != target)
-            continue;
-        if (point.function == Modbus::Function::Coils) {
-            request.pdu = Modbus::writeSingleCoil(point.address, value != 0);
-            request.function = 5;
-        } else if (point.function == Modbus::Function::HoldingRegisters) {
-            const QList<quint16> registers = Modbus::encode(point, value);
-            if (registers.size() == 1) {
-                request.pdu = Modbus::writeSingleRegister(point.address, registers.first());
-                request.function = 6;
-            } else {
-                request.pdu = Modbus::writeMultipleRegisters(point.address, registers);
-                request.function = 16;
-            }
-        } else {
-            *error = tr("「%1」是%2，只能读不能写").arg(target, Modbus::functionName(point.function));
-            return false;
-        }
-        request.what = tr("%1 = %2").arg(target, match.captured(2));
-        m_writes.append(request);
-        return true;
-    }
-    // 不是哪个点的名字：按地址写一个(不用先加进读取列表)。地址两种写法：
-    //   Modscan 写法：5 ~ 6 位数字，4 开头是保持寄存器(40001 = 第 0 号)，0 开头是线圈(00001 = 第 0 号)
-    //   直接写编号：从 0 开始的保持寄存器编号(以前就是这样，W 99 5 写第 99 号)
-    bool addressOk = false;
-    int address = target.toInt(&addressOk);
-    bool coil = false;
-    if (addressOk && (target.size() == 5 || target.size() == 6)
-        && (target.startsWith(QLatin1Char('4')) || target.startsWith(QLatin1Char('0')))) {
-        coil = target.startsWith(QLatin1Char('0'));
-        address = target.mid(1).toInt() - 1;
-    }
-    if (!addressOk || address < 0 || address > 65535) {
-        *error = tr("Modbus：没有叫「%1」的点，也不是地址(保持寄存器写 40001 这种，线圈写 00001 这种)").arg(target);
-        return false;
-    }
-    if (coil) {
-        request.pdu = Modbus::writeSingleCoil(address, value != 0);
-        request.function = 5;
-        request.what = tr("线圈 %1 = %2").arg(target, value != 0 ? QStringLiteral("1") : QStringLiteral("0"));
-        m_writes.append(request);
-        return true;
-    }
-    if (value < -32768 || value > 65535 || value != std::floor(value)) {
-        *error = tr("Modbus：按地址写一个寄存器，值要是 -32768~65535 的整数(小数、32 位的值先在「寄存器…」里加个点再按名字写)");
-        return false;
-    }
-    request.pdu = Modbus::writeSingleRegister(address, quint16(qint32(value) & 0xFFFF));
-    request.function = 6;
-    request.what = tr("保持寄存器 %1 = %2").arg(Modbus::modscanName(Modbus::Function::HoldingRegisters, address))
-                       .arg(match.captured(2));
+    request.pdu = command.pdu;
+    request.function = command.function;
+    request.slave = command.slave >= 0 ? quint8(command.slave) : m_config.slave;
+    request.command = command;
     m_writes.append(request);
     return true;
 }
