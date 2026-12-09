@@ -593,6 +593,29 @@ void TestAutomationUi::flowCodeSaveAndFormat()
     QCOMPARE(int(saved.steps.size()), 1);
     QCOMPARE(saved.steps.at(0).message, QStringLiteral("done"));
     QCOMPARE(dialog.result(), int(QDialog::Accepted));
+
+    // 已有的流程：编号不能改
+    FlowDialog locked(flow, {flow}, nullptr, nullptr, {}, [&](const Flow &f) { saved = f; ++applyCount; return QStringList(); });
+    locked.findChild<QPushButton *>(QStringLiteral("flowCodeTab"))->click();
+    locked.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"))->setPlainText(QStringLiteral("flow Other {\n    log \"a\"\n}\n"));
+    locked.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+    QCOMPARE(applyCount, 1);
+
+    // 新建的流程(还没保存过)：可以在代码视图里改编号，但不能和已有流程重名
+    Flow fresh;
+    fresh.id = QStringLiteral("flow1");
+    FlowDialog created(fresh, {flow}, nullptr, nullptr, {}, [&](const Flow &f) { saved = f; ++applyCount; return QStringList(); });
+    created.findChild<QPushButton *>(QStringLiteral("flowCodeTab"))->click();
+    auto *freshEditor = created.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
+    auto *freshSave = created.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+    freshEditor->setPlainText(QStringLiteral("flow Main {\n    log \"a\"\n}\n"));
+    freshSave->click();
+    QCOMPARE(applyCount, 1);
+    QCOMPARE(freshEditor->errorLine(), 1);
+    freshEditor->setPlainText(QStringLiteral("flow FolderCrcTag \"文件夹校验\" {\n    log \"a\"\n}\n"));
+    freshSave->click();
+    QCOMPARE(applyCount, 2);
+    QCOMPARE(saved.id, QStringLiteral("FolderCrcTag"));
 }
 
 // 代码视图高亮：substring 开头那个字符属于哪一类(不上色返回 -1)

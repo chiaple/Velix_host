@@ -72,5 +72,7 @@ private:
     QVBoxLayout *m_listLayout;
     CodeEditor *m_codeEditor;
     QLabel *m_error;
+    QLabel *m_idLabel = nullptr;
+    bool m_idLocked = true;  // 已保存过的流程：规则、子流程按编号引用它，编号不能改
     QTimer *m_checkTimer;  // 代码视图停止输入后延时检查
 };

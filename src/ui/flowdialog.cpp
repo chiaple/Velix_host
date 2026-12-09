@@ -1,6 +1,7 @@
 #include "ui/flowdialog.h"
 #include "ui/revealhover.h"
 
+#include <algorithm>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QFormLayout>
@@ -130,9 +131,13 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     resize(740, 640);
 
     m_name->setPlaceholderText(tr("例如 上电检查"));
+    // 新建的流程还没被引用，可以在代码视图里改编号；已有的流程编号固定
+    m_idLocked = std::any_of(allFlows.cbegin(), allFlows.cend(), [&](const Flow &f) { return f.id == flow.id; });
     auto *idLabel = new QLabel(tr("编号 %1").arg(flow.id), this);
+    m_idLabel = idLabel;
     idLabel->setProperty("role", "commandContent");
-    idLabel->setToolTip(tr("规则和子流程调用按编号查找此流程，因此编号保持不变；名称可自由修改"));
+    idLabel->setToolTip(m_idLocked ? tr("规则和子流程调用按编号查找此流程，因此编号保持不变；名称可自由修改")
+                                   : tr("新流程的编号可在代码视图的 flow 后修改；保存后编号保持不变"));
 
     m_visualTab->setObjectName(QStringLiteral("flowVisualTab"));
     m_visualTab->setProperty("size", "small");
@@ -435,9 +440,20 @@ bool FlowDialog::checkCode(Flow *parsed)
     int errLine = 0;
     bool ok = Automation::FlowCode::parse(m_codeEditor->toPlainText(), &result, &err, &errLine);
     if (ok && result.id != m_flow.id) {
-        ok = false;
-        errLine = 1;
-        err = tr("流程编号须保持为「%1」（规则和子流程按编号引用它）").arg(m_flow.id);
+        if (m_idLocked) {
+            ok = false;
+            errLine = 1;
+            err = tr("流程编号须保持为「%1」（规则和子流程按编号引用它）").arg(m_flow.id);
+        } else {
+            for (const Flow &other : std::as_const(m_allFlows)) {
+                if (other.id == result.id) {
+                    ok = false;
+                    errLine = 1;
+                    err = tr("流程编号「%1」已被流程「%2」使用，请换一个编号").arg(result.id, other.name);
+                    break;
+                }
+            }
+        }
     }
     m_codeEditor->setErrorLine(ok ? 0 : errLine);
     m_error->setText(err);
@@ -455,6 +471,7 @@ bool FlowDialog::syncFromCode()
         return false;
     m_flow = std::move(parsed);
     m_name->setText(m_flow.name);
+    m_idLabel->setText(tr("编号 %1").arg(m_flow.id));
     rebuild();
     return true;
 }
