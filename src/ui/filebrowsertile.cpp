@@ -253,8 +253,11 @@ void FileBrowserTile::refresh()
         const QFileInfo info(entry.path);
         const bool local = info.exists();
         QString meta;
+        const bool modified = local && !entry.remote.isEmpty() && !entry.remoteGone && entry.localCopyModified();
         if (entry.remoteGone && local)
             meta = tr("云端已删除");
+        else if (modified)
+            meta = tr("本机已修改");
         else if (local)
             meta = QLocale().formattedDataSize(info.size(), 1, QLocale::DataSizeTraditionalFormat);
         else if (!entry.remote.isEmpty())
@@ -279,6 +282,7 @@ void FileBrowserTile::refresh()
         }
         item->setData(kSaveRole, entry.remote.isEmpty() ? NotOnline
                                  : entry.remoteGone && local ? RemoteGone
+                                 : modified                  ? Modified
                                  : local                     ? Saved
                                                              : Unsaved);
         QString tip = entry.fileName().isEmpty() ? entry.name : entry.fileName();
@@ -352,7 +356,7 @@ void FileBrowserTile::saveAction(const QString &id, int state)
         emit saveRequested(id);
     } else if (state == Saved) {
         emit releaseRequested(id);
-    } else if (state == RemoteGone) {
+    } else if (state == RemoteGone || state == Modified) {
         emit uploadBackRequested(id);
     }
 }

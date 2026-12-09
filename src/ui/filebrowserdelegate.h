@@ -11,7 +11,7 @@ class FileBrowserDelegate : public QStyledItemDelegate
 public:
     enum class View { Grid, List };
     // 在线文件的状态：0 不是在线文件，1 没保存到本机(云)，2 已保存(绿色勾)，3 云端已删除、本机改过(上传)
-    enum Save { NotOnline = 0, Unsaved = 1, Saved = 2, RemoteGone = 3 };
+    enum Save { NotOnline = 0, Unsaved = 1, Saved = 2, RemoteGone = 3, Modified = 4 };  // Modified：本机副本改过，可同步到在线位置
 
     static constexpr int kIdRole = Qt::UserRole;
     static constexpr int kFolderRole = Qt::UserRole + 1;

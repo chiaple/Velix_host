@@ -27,6 +27,7 @@ public:
     static constexpr Save Unsaved = Save::Unsaved;
     static constexpr Save Saved = Save::Saved;
     static constexpr Save RemoteGone = Save::RemoteGone;
+    static constexpr Save Modified = Save::Modified;
 
     FileBrowserTile(const QString &title, FileStore *files, QWidget *parent = nullptr);
     QString typeName() const override { return QStringLiteral("filebrowser"); }

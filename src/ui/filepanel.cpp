@@ -1,4 +1,5 @@
 #include "ui/filepanel.h"
+#include "data/remotefileops.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -30,6 +31,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QFileSystemWatcher>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QTimer>
@@ -79,6 +81,9 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
     , m_remote(new RemoteConnectionStore(QString(), this))
+    , m_ops(new RemoteFileOps(store, m_remote, this))
+    , m_watcher(new QFileSystemWatcher(this))
+    , m_syncTimer(new QTimer(this))
     , m_up(new QToolButton(this))
     , m_path(new Breadcrumb(this))
     , m_folderSave(new QToolButton(this))
@@ -343,6 +348,20 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &FilePanel::scheduleRefresh);
     connect(ThumbnailCache::instance(), &ThumbnailCache::ready, m_items->viewport(), [this] { m_items->viewport()->update(); });
     connect(m_store, &FileStore::changed, this, &FilePanel::scheduleRefresh);
+    // 在线文件的本机副本被改了：列表标「本机已修改」；开了自动同步就等文件写完(停 1.5 秒)再上传
+    m_syncTimer->setSingleShot(true);
+    m_syncTimer->setInterval(1500);
+    connect(m_store, &FileStore::changed, this, &FilePanel::updateWatchedCopies);
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, this, &FilePanel::localCopyChanged);
+    connect(m_syncTimer, &QTimer::timeout, this, [this] {
+        const QSet<QString> ids = std::exchange(m_pendingSync, {});
+        for (const QString &id : ids) {
+            const int at = m_store->indexOf(id);
+            if (at >= 0 && m_store->at(at).localCopyModified() && !m_store->at(at).remoteGone)
+                uploadBack(id, true);
+        }
+    });
+    updateWatchedCopies();
 
     connect(m_store, &FileStore::progressChanged, this, [this](const QString &id) {
         if (!m_store->hasProgress(id)) {
@@ -597,9 +616,12 @@ void FilePanel::refresh()
             const bool local = info.isFile();
             const RemoteRef remote = RemoteRef::parse(entry.remote);
             const bool remoteGone = entry.remoteGone && local;
+            const bool modified = !remoteGone && local && remote.isValid() && entry.localCopyModified();
             QString meta;
             if (remoteGone)
                 meta = tr("云端已删除");
+            else if (modified)
+                meta = m_updating.contains(entry.id) ? tr("正在同步…") : tr("本机已修改");
             else if (local)
                 meta = QLocale().formattedDataSize(info.size(), 1, QLocale::DataSizeTraditionalFormat);
             else if (remote.isValid())
@@ -627,6 +649,7 @@ void FilePanel::refresh()
             item->setData(FileBrowserDelegate::kSaveRole,
                           !remote.isValid() ? Save::NotOnline
                           : remoteGone      ? Save::RemoteGone
+                          : modified        ? Save::Modified
                           : local           ? Save::Saved
                                             : Save::Unsaved);
 
@@ -637,6 +660,8 @@ void FilePanel::refresh()
                        + tr("修改时间 %1").arg(info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
             if (remoteGone)
                 tip += QLatin1Char('\n') + tr("此文件已在云端删除，但本机副本在下载后修改过，可上传回云端或移除");
+            else if (modified)
+                tip += QLatin1Char('\n') + tr("本机副本在下载后修改过，点击右侧图标或右键「同步到在线位置」覆盖在线文件");
             else if (!local && remote.isValid())
                 tip += QLatin1Char('\n') + tr("视频可直接在线播放；发送、传输或打开需先保存到本机");
             if (remote.isValid()) {
@@ -705,7 +730,7 @@ void FilePanel::saveAction(const QString &id, int state)
         updateFromRemote(id);
     } else if (state == Save::Saved) {
         releaseLocalCopy(id);
-    } else if (state == Save::RemoteGone) {
+    } else if (state == Save::RemoteGone || state == Save::Modified) {
         uploadBack(id);
     }
 }
@@ -735,6 +760,18 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
             connect(menu->addAction(tr("停止保存")), &QAction::triggered, this, [this, folder] { saveFolderLocally(folder); });
         } else {
             const FolderSaveState state = folderSaveState(folder);
+            int modifiedCount = 0;
+            const QString prefix = folder + QLatin1Char('/');
+            for (int i = 0; i < m_store->count(); ++i) {
+                const FileEntry &e = m_store->at(i);
+                if ((e.folder == folder || e.folder.startsWith(prefix)) && RemoteRef::parse(e.remote).isValid()
+                    && !e.remoteGone && e.localCopyModified())
+                    ++modifiedCount;
+            }
+            if (modifiedCount > 0) {
+                QAction *syncAll = menu->addAction(tr("同步本机修改到在线位置(%1)").arg(modifiedCount));
+                connect(syncAll, &QAction::triggered, this, [this, folder] { syncFolderToRemote(folder); });
+            }
             if (state.online > 0 && state.saved == state.online) {
                 connect(menu->addAction(tr("释放本机副本")), &QAction::triggered, this,
                         [this, folder] { releaseFolderLocally(folder); });
@@ -743,6 +780,23 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
                         [this, folder] { saveFolderLocally(folder); });
             }
         }
+    }
+    if (online) {
+        QAction *autoSync = menu->addAction(tr("本机修改后自动同步到在线位置"));
+        autoSync->setCheckable(true);
+        autoSync->setChecked(autoSyncEnabled());
+        autoSync->setToolTip(tr("在线文件的本机副本被修改并保存后，自动上传覆盖在线文件(对所有在线文件夹生效)"));
+        connect(autoSync, &QAction::toggled, this, [this](bool on) {
+            QSettings().setValue(QStringLiteral("files/autoSyncRemote"), on);
+            if (on) {
+                for (int i = 0; i < m_store->count(); ++i) {
+                    const FileEntry &e = m_store->at(i);
+                    if (RemoteRef::parse(e.remote).isValid() && !e.remoteGone && e.localCopyModified())
+                        m_pendingSync.insert(e.id);
+                }
+                m_syncTimer->start();
+            }
+        });
     }
     const bool onlineRoot = online
                             && (FileStore::folderParent(folder).isEmpty()
@@ -795,6 +849,23 @@ void FilePanel::fillFileMenu(QMenu *menu, const QString &id)
         QAction *upload = menu->addAction(tr("上传回云端"));
         upload->setEnabled(!m_updating.contains(id));
         connect(upload, &QAction::triggered, this, [this, id] { uploadBack(id); });
+    } else if (online && local && entry.localCopyModified()) {
+        // 本机副本改过：同步到在线位置，或者放弃修改重新下载
+        QAction *upload = menu->addAction(tr("同步到在线位置"));
+        upload->setObjectName(QStringLiteral("syncToRemote"));
+        upload->setEnabled(!m_updating.contains(id));
+        connect(upload, &QAction::triggered, this, [this, id] { uploadBack(id); });
+        QAction *revert = menu->addAction(tr("放弃本机修改…"));
+        revert->setEnabled(!m_updating.contains(id));
+        connect(revert, &QAction::triggered, this, [this, id] {
+            const int at = m_store->indexOf(id);
+            if (at < 0)
+                return;
+            if (QMessageBox::question(this, tr("放弃本机修改"),
+                                      tr("重新从在线位置下载「%1」，覆盖本机副本中的修改？").arg(m_store->at(at).name))
+                == QMessageBox::Yes)
+                updateFromRemote(id);
+        });
     } else if (online) {
         QAction *save = menu->addAction(local ? tr("释放本机副本") : tr("保存到本机"));
         save->setEnabled(!m_updating.contains(id));
@@ -2172,44 +2243,80 @@ void FilePanel::releaseLocalCopy(const QString &id)
     m_store->update(index, released);
 }
 
-void FilePanel::uploadBack(const QString &id)
+void FilePanel::uploadBack(const QString &id, bool quiet)
 {
-    const int index = m_store->indexOf(id);
-    if (index < 0 || m_updating.contains(id))
+    if (m_store->indexOf(id) < 0 || m_updating.contains(id))
         return;
-    const FileEntry entry = m_store->at(index);
-    const RemoteRef ref = RemoteRef::parse(entry.remote);
-    const auto connection = m_remote->find(ref.connectionId);
-    if (!connection) {
-        QMessageBox::warning(this, tr("无法上传"), tr("此文件所属的在线位置连接已删除。"));
-        return;
-    }
-    RemoteFs *fs = RemoteFs::create(*connection, m_remote->password(connection->id), this);
-    if (!fs) {
-        QMessageBox::warning(this, tr("无法上传"),
-                             tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
-        return;
-    }
-    connect(fs, &RemoteFs::credentialsChanged, m_remote,
-            [this, cid = connection->id](const QString &secret) { m_remote->updatePassword(cid, secret); });
     m_updating.insert(id);
-    showMessage(tr("正在上传…"), false);
-    connect(fs, &RemoteFs::uploaded, this, [this, fs, id](const QString &, const QString &error) {
-        fs->deleteLater();
+    if (!quiet)
+        showMessage(tr("正在上传…"), false);
+    scheduleRefresh();
+    m_ops->upload(id, [this, id, quiet](const QString &error) {
         m_updating.remove(id);
+        scheduleRefresh();
         const int at = m_store->indexOf(id);
-        if (error.isEmpty() && at >= 0) {
-            FileEntry done = m_store->at(at);
-            done.remoteGone = false;
-            done.markSaved();
-            m_store->update(at, done);
-        } else {
-            scheduleRefresh();
-        }
-        if (!error.isEmpty())
+        const QString name = at >= 0 ? m_store->at(at).name : id;
+        if (error.isEmpty())
+            showMessage(tr("已同步「%1」到在线位置").arg(name), false);
+        else if (quiet)
+            showMessage(tr("「%1」同步到在线位置失败：%2").arg(name, error), true);
+        else
             QMessageBox::warning(this, tr("无法上传"), tr("上传失败：%1").arg(error));
     });
-    fs->upload(entry.path, ref.path);
+}
+
+void FilePanel::syncFolderToRemote(const QString &folder)
+{
+    const QString prefix = folder + QLatin1Char('/');
+    for (int i = 0; i < m_store->count(); ++i) {
+        const FileEntry &e = m_store->at(i);
+        if ((e.folder == folder || e.folder.startsWith(prefix)) && RemoteRef::parse(e.remote).isValid() && !e.remoteGone
+            && e.localCopyModified())
+            uploadBack(e.id, true);
+    }
+}
+
+bool FilePanel::autoSyncEnabled()
+{
+    return QSettings().value(QStringLiteral("files/autoSyncRemote"), false).toBool();
+}
+
+void FilePanel::updateWatchedCopies()
+{
+    QStringList wanted;
+    for (int i = 0; i < m_store->count() && wanted.size() < 2000; ++i) {
+        const FileEntry &e = m_store->at(i);
+        if (RemoteRef::parse(e.remote).isValid() && QFileInfo(e.path).isFile())
+            wanted.append(e.path);
+    }
+    const QStringList watched = m_watcher->files();
+    QStringList stale;
+    for (const QString &path : watched)
+        if (!wanted.contains(path)) stale.append(path);
+    if (!stale.isEmpty())
+        m_watcher->removePaths(stale);
+    QStringList fresh;
+    for (const QString &path : std::as_const(wanted))
+        if (!watched.contains(path)) fresh.append(path);
+    if (!fresh.isEmpty())
+        m_watcher->addPaths(fresh);
+}
+
+void FilePanel::localCopyChanged(const QString &path)
+{
+    // 有的编辑器保存时先删再建：文件还在就重新盯上
+    if (QFileInfo(path).isFile() && !m_watcher->files().contains(path))
+        m_watcher->addPath(path);
+    scheduleRefresh();
+    if (!autoSyncEnabled())
+        return;
+    for (int i = 0; i < m_store->count(); ++i) {
+        const FileEntry &e = m_store->at(i);
+        if (e.path == path && RemoteRef::parse(e.remote).isValid() && !e.remoteGone)
+            m_pendingSync.insert(e.id);
+    }
+    if (!m_pendingSync.isEmpty())
+        m_syncTimer->start();
 }
 
 void FilePanel::remove(const QString &id)

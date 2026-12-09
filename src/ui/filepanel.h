@@ -23,6 +23,8 @@ class QTimer;
 class QToolButton;
 class Breadcrumb;
 class FileStore;
+class QFileSystemWatcher;
+class RemoteFileOps;
 class RemoteFolderSync;
 struct FileEntry;
 class RemoteConnectionStore;
@@ -68,6 +70,8 @@ public:
     void saveToLocal(const QString &id) { updateFromRemote(id); }
     void releaseLocal(const QString &id) { releaseLocalCopy(id); }
     void uploadToCloud(const QString &id) { uploadBack(id); }
+    // 在线文件的上传 / 下载(流程步骤也用这一个，同一文件不会同时上传两次)
+    RemoteFileOps *remoteOps() const { return m_ops; }
 
 signals:
     void sendRequested(const QString &fileId);
@@ -112,7 +116,11 @@ private:
     void saveFolderLocally(const QString &folder);
     void saveNextInFolder(const QString &folder);
     void releaseFolderLocally(const QString &folder);
-    void uploadBack(const QString &id);
+    void uploadBack(const QString &id, bool quiet = false);
+    void syncFolderToRemote(const QString &folder);
+    void updateWatchedCopies();
+    void localCopyChanged(const QString &path);
+    static bool autoSyncEnabled();
     void disconnectRemoteFolder(const QString &folder);
     void cancelRemoteSyncs(const QString &folder);
     void saveAction(const QString &id, int state);
@@ -137,6 +145,11 @@ private:
 
     FileStore *m_store;
     RemoteConnectionStore *m_remote;
+    RemoteFileOps *m_ops;
+    // 在线文件的本机副本：被改了就刷新列表(标「本机已修改」)，开了自动同步就上传
+    QFileSystemWatcher *m_watcher;
+    QTimer *m_syncTimer;
+    QSet<QString> m_pendingSync;
     View m_view = View::Grid;
     QString m_folder;
     bool m_favoritesOnly = false;

@@ -15,6 +15,7 @@
 #include "comm/ftpremote.h"
 #include "comm/remotefs.h"
 #include "comm/smbremote.h"
+#include "data/remotefileops.h"
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
 #include "data/remotefoldersync.h"
@@ -128,6 +129,7 @@ private slots:
     void joinPaths();
     void smbHelpers();
     void localDirRemote();
+    void syncModifiedCopyBack();
     void remoteFolderScanAndApply();
     void remoteFolderLiveRefresh();
     void folderRemoteFollowsFolder();
@@ -415,6 +417,66 @@ void TestRemoteFs::localDirRemote()
     QVERIFY2(remote.read("/固件/app.bin", 1, 10, &data, &total, &error), qPrintable(error));
     QCOMPARE(data, QByteArray("EW"));
     QCOMPARE(total, qint64(3));
+}
+
+// #10：在线文件的本机副本改过 → 上传覆盖在线文件，之后不再算「本机已修改」；下载、上传任意文件也走同一套
+void TestRemoteFs::syncModifiedCopyBack()
+{
+    FakeDav dav;
+    QTemporaryDir dir;
+    RemoteConnectionStore connections(dir.filePath("s.ini"));
+    const QString cid = connections.save({QString(), "webdav", "测试", dav.url(), "user", QString()}, "pass");
+
+    QFile copy(dir.filePath("说明 1.txt"));
+    QVERIFY(copy.open(QIODevice::WriteOnly));
+    copy.write("hello world");
+    copy.close();
+    FileStore files;
+    FileEntry entry;
+    entry.name = "说明";
+    entry.path = copy.fileName();
+    entry.remote = RemoteRef{cid, "/说明 1.txt"}.toString();
+    entry.markSaved();
+    const QString id = files.add(entry);
+    QVERIFY(!files.at(0).localCopyModified());
+
+    // 改本机副本(修改时间往后挪，免得同一毫秒里看不出来)
+    QVERIFY(copy.open(QIODevice::WriteOnly));
+    copy.write("changed!");
+    copy.flush();
+    QVERIFY(copy.setFileTime(QDateTime::currentDateTime().addSecs(5), QFileDevice::FileModificationTime));
+    copy.close();
+    QVERIFY(files.at(0).localCopyModified());
+
+    RemoteFileOps ops(&files, &connections);
+    QString result = "pending";
+    ops.upload(id, [&](const QString &error) { result = error; });
+    QVERIFY(ops.busy(id));
+    QTRY_VERIFY(result != "pending");
+    QVERIFY2(result.isEmpty(), qPrintable(result));
+    QCOMPARE(dav.lastMethod, QByteArray("PUT"));
+    QCOMPARE(dav.lastBody, QByteArray("changed!"));
+    QVERIFY(!files.at(0).localCopyModified());
+    QVERIFY(!ops.busy(id));
+
+    // 上传任意文件到在线文件夹；目标文件夹不存在时报错
+    result = "pending";
+    ops.uploadFile(copy.fileName(), RemoteRef{cid, "/"}.toString(), [&](const QString &error) { result = error; });
+    QTRY_VERIFY(result != "pending");
+    QVERIFY2(result.isEmpty(), qPrintable(result));
+    QCOMPARE(QUrl::fromPercentEncoding(dav.lastPath), QStringLiteral("/dav/说明 1.txt"));
+    result = "pending";
+    ops.uploadFile(copy.fileName(), RemoteRef{cid, "/没有"}.toString(), [&](const QString &error) { result = error; });
+    QTRY_VERIFY(result != "pending");
+    QVERIFY(!result.isEmpty());
+
+    // 不是在线文件、连接删了：直接报错
+    FileEntry plain;
+    plain.name = "本机";
+    plain.path = copy.fileName();
+    const QString plainId = files.add(plain);
+    ops.upload(plainId, [&](const QString &error) { result = error; });
+    QVERIFY(!result.isEmpty());
 }
 
 void TestRemoteFs::realServer()

@@ -316,6 +316,8 @@ qt_add_library(velixcore STATIC
     src/data/remoteconnections.cpp
     src/data/remotefoldersync.h
     src/data/remotefoldersync.cpp
+    src/data/remotefileops.h
+    src/data/remotefileops.cpp
     src/comm/remotefs.h
     src/comm/remotefs.cpp
     src/comm/ftpremote.h

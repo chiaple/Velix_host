@@ -218,7 +218,7 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     };
     auto saveColorFor = [](int state, bool over) {
         return state == Saved      ? QStringLiteral("success")
-             : state == RemoteGone ? QStringLiteral("accent")
+             : state == RemoteGone || state == Modified ? QStringLiteral("accent")
              : over                ? QStringLiteral("text")
                                    : QStringLiteral("mutedText");
     };
