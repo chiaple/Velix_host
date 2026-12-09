@@ -1,6 +1,7 @@
 // 自动化相关对话框的界面测试：按 objectName 找到控件，像用户一样改，再看对话框交出来的配置对不对。
 // 引擎的检查在 tst_automation 里测；这里只测界面有没有把填的内容正确地拼成配置
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QToolButton>
 #include <QDialogButtonBox>
@@ -33,6 +34,7 @@ class TestAutomationUi : public QObject
 private slots:
     void checksumStepForm();
     void forEachAndFileTagForm();
+    void fileScopeForm();
     void flowCodeHighlight();
     void transferByTagVariable();
     void transferLegacyOptions();
@@ -784,6 +786,66 @@ void TestAutomationUi::checksumStepForm()
 }
 
 // 遍历文件夹(循环第 4 种方式)和文件标签步骤的表单(#13)
+// 查找范围(#13)：限定文件夹 + 通配符 + 取最新；遍历的排序、刷新
+void TestAutomationUi::fileScopeForm()
+{
+    FileStore files;
+    const QString online = files.addFolder(QStringLiteral("NAS"));
+    files.setFolderRemote(online, QStringLiteral("c1:/fw"));
+    FileEntry entry;
+    entry.name = QStringLiteral("a.bin");
+    entry.folder = QStringLiteral("固件");
+    entry.path = QStringLiteral("/tmp/a.bin");
+    files.add(entry);
+
+    Step transfer;
+    transfer.type = Step::Type::Transfer;
+    transfer.file = QStringLiteral("a.bin");
+    StepDialog dialog(transfer, {}, {}, nullptr, &files, {});
+    dialog.show();
+    auto *file = dialog.findChild<QComboBox *>(QStringLiteral("transferFile"));
+    auto *scoped = dialog.findChild<QCheckBox *>(QStringLiteral("fileScoped"));
+    auto *folder = dialog.findChild<QComboBox *>(QStringLiteral("fileFolder"));
+    auto *newest = dialog.findChild<QCheckBox *>(QStringLiteral("fileNewest"));
+    auto *refresh = dialog.findChild<QCheckBox *>(QStringLiteral("fileRefresh"));
+    QVERIFY(file && scoped && folder && newest && refresh);
+    QVERIFY(!folder->isEnabled());
+    QVERIFY(folder->findText(QStringLiteral("NAS")) >= 0);
+    QCOMPARE(folder->itemData(folder->findText(QStringLiteral("NAS")), Qt::ToolTipRole).toString(),
+             QStringLiteral("在线文件夹"));  // 在线文件夹带图标和提示
+    scoped->setChecked(true);
+    QVERIFY(folder->isEnabled());
+    folder->setCurrentText(QStringLiteral("NAS/"));
+    file->setCurrentText(QStringLiteral("*.bin"));
+    newest->setChecked(true);
+    refresh->setChecked(true);
+    QVERIFY(okButton(&dialog)->isEnabled());
+    Step result = dialog.step();
+    QVERIFY(result.fileScoped && result.fileNewest && result.fileRefresh && result.fileDownload);
+    QCOMPARE(result.fileFolder, QStringLiteral("NAS"));
+    QCOMPARE(result.file, QStringLiteral("*.bin"));
+
+    // 再打开：回填
+    StepDialog again(result, {}, {}, nullptr, &files, {});
+    QVERIFY(again.findChild<QCheckBox *>(QStringLiteral("fileScoped"))->isChecked());
+    QCOMPARE(again.step().toJson(), result.toJson());
+
+    Step repeat;
+    repeat.type = Step::Type::Repeat;
+    repeat.forEach = true;
+    repeat.forEachFolder = QStringLiteral("NAS");
+    repeat.forEachSort = QStringLiteral("newest");
+    repeat.fileRefresh = true;
+    StepDialog each(repeat, {}, {}, nullptr, &files, {});
+    auto *sort = each.findChild<QComboBox *>(QStringLiteral("eachSort"));
+    QVERIFY(sort && each.findChild<QCheckBox *>(QStringLiteral("eachRefresh"))->isChecked());
+    QCOMPARE(sort->currentData().toString(), QStringLiteral("newest"));
+    sort->setCurrentIndex(2);
+    result = each.step();
+    QCOMPARE(result.forEachSort, QStringLiteral("oldest"));
+    QVERIFY(result.fileRefresh);
+}
+
 void TestAutomationUi::forEachAndFileTagForm()
 {
     FileStore files;

@@ -30,6 +30,9 @@
 #include "automation/recordfile.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
+#include "data/remoteconnections.h"
+#include "data/remotefileops.h"
+#include "data/remotefoldersync.h"
 #include "data/hexvalue.h"
 #include "data/scriptwatchdog.h"
 
@@ -378,6 +381,9 @@ QString FlowRunner::monitorText() const
     case Waiting::Checksum:
         parts << tr("计算校验，已 %1 s").arg(seconds(waited));
         break;
+    case Waiting::Prepare:
+        parts << tr("准备文件(刷新在线文件夹 / 下载)，已 %1 s").arg(seconds(waited));
+        break;
     case Waiting::External:
         parts << (m_process ? tr("等待程序运行结束") : tr("等服务器回复")) << tr("已等 %1 s%2").arg(seconds(waited), limit);
         break;
@@ -623,6 +629,8 @@ void FlowRunner::execute(const Step &step)
         emit logMessage(expand(step.message), step.level);
         return;
     case Step::Type::Repeat:
+        if (step.forEach && prepareFiles(step))
+            return;
         if (step.forEach) {
             QList<FolderItem> items;
             QString error;
@@ -735,9 +743,13 @@ void FlowRunner::execute(const Step &step)
         startExternal(step);
         return;
     case Step::Type::Checksum:
+        if (step.checksumSource == Step::ChecksumSource::File && prepareFiles(step))
+            return;
         startChecksum(step);
         return;
     case Step::Type::File: {
+        if (prepareFiles(step))
+            return;
         QString error;
         if (!runFileStep(step, &error)) {
             if (step.continueOnFail)
@@ -811,15 +823,32 @@ void FlowRunner::execute(const Step &step)
         m_stack.append(std::move(child));
         return;
     }
-    case Step::Type::Transfer:
+    case Step::Type::Transfer: {
+        if (prepareFiles(step))
+            return;
+        // 限定了文件夹、写了通配符或取最新：这里先找好，按文件编号交给主窗口
+        QString key = expand(step.file);
+        FileStore::Match by = step.fileBy;
+        if (step.fileScoped || step.fileNewest || FileStore::isWildcard(key)) {
+            QString error;
+            const int index = resolveFile(step, &error);
+            if (index < 0) {
+                failFileStep(step, tr("传输文件失败：%1").arg(error));
+                return;
+            }
+            emit logMessage(tr("找到文件「%1」").arg(m_files->at(index).name));
+            key = m_files->at(index).id;
+            by = FileStore::Match::Any;
+        }
         // 先标成"在等传输"再发信号：主窗口可能当场就失败(没连接、文件不在了)并马上调 transferFinished
         m_waitStep = &step;
         m_waiting = Waiting::Transfer;
         m_waitClock.start();
         m_waitLimitMs = 0;
-        emit transferRequested(expand(step.file), step.ownTransferOptions,
-                               step.ownTransferOptions ? step.transferOptions.toJson() : QJsonObject(), step.fileBy);
+        emit transferRequested(key, step.ownTransferOptions,
+                               step.ownTransferOptions ? step.transferOptions.toJson() : QJsonObject(), by);
         return;
+    }
     }
 }
 
@@ -1043,6 +1072,7 @@ void FlowRunner::startExternal(const Step &step)
 void FlowRunner::cancelExternal()
 {
     cancelChecksum();
+    cancelPreparation();
     if (m_process) {
         m_process->disconnect(this);
         m_process->kill();
@@ -1100,12 +1130,10 @@ void FlowRunner::startChecksum(const Step &step)
         path = expand(step.checksumInput);
         what = QFileInfo(path).fileName();
     } else {
-        const QString key = expand(step.file);
         QString error;
-        const int index = m_files ? m_files->find(key, step.fileBy, &error) : -1;
+        const int index = resolveFile(step, &error);
         if (index < 0) {
-            checksumFinished(step, false, 0, 0, QString(),
-                             m_files ? error : tr("文件区不可用，无法查找「%1」").arg(key));
+            checksumFinished(step, false, 0, 0, QString(), error);
             return;
         }
         const FileEntry &entry = m_files->at(index);
@@ -1113,7 +1141,7 @@ void FlowRunner::startChecksum(const Step &step)
         what = entry.name;
         if (!entry.remote.isEmpty() && !QFileInfo::exists(path)) {
             checksumFinished(step, false, 0, 0, QString(),
-                             tr("「%1」是在线文件，本机还没有副本，请先在文件区「保存到本机」").arg(entry.name));
+                             tr("「%1」是在线文件，本机还没有副本，请先在文件区「保存到本机」或开启「自动下载」").arg(entry.name));
             return;
         }
     }
@@ -1171,7 +1199,8 @@ bool FlowRunner::listFolder(const Step &step, QList<FolderItem> *items, QString 
         while (it.hasNext() && items->size() < kMaxForEachFiles) {
             const QFileInfo file(it.next());
             if (accepted(file.fileName()))
-                items->append({file.absoluteFilePath(), file.fileName(), file.absoluteFilePath(), file.size()});
+                items->append({file.absoluteFilePath(), file.fileName(), file.absoluteFilePath(), file.size(),
+                               file.lastModified()});
         }
     } else {
         if (!m_files) {
@@ -1191,13 +1220,27 @@ bool FlowRunner::listFolder(const Step &step, QList<FolderItem> *items, QString 
             if (!inside || !accepted(entry.fileName().isEmpty() ? entry.name : entry.fileName()))
                 continue;
             const QFileInfo file(entry.path);
-            items->append({entry.id, entry.name, entry.path, file.exists() ? file.size() : -1});
+            const bool exists = !entry.path.isEmpty() && file.isFile();
+            items->append({entry.id, entry.name, entry.path, exists ? file.size() : -1,
+                           exists ? file.lastModified() : QDateTime()});
         }
     }
-    // 按名称自然顺序(第2段在第10段前面)，同名按路径
-    std::sort(items->begin(), items->end(), [](const FolderItem &a, const FolderItem &b) {
-        const int byName = FileStore::naturalCompare(a.name, b.name);
-        return byName != 0 ? byName < 0 : FileStore::naturalCompare(a.path, b.path) < 0;
+    // 默认按名称自然顺序(第2段在第10段前面)，同名按路径；也可以按修改时间(没有本机副本的算最旧)
+    const auto byName = [](const FolderItem &a, const FolderItem &b) {
+        const int c = FileStore::naturalCompare(a.name, b.name);
+        return c != 0 ? c < 0 : FileStore::naturalCompare(a.path, b.path) < 0;
+    };
+    const QString sort = step.forEachSort;
+    std::stable_sort(items->begin(), items->end(), [&](const FolderItem &a, const FolderItem &b) {
+        if (sort == QLatin1String("name_desc"))
+            return byName(b, a);
+        if (sort == QLatin1String("oldest") || sort == QLatin1String("newest")) {
+            const qint64 ta = a.modified.isValid() ? a.modified.toMSecsSinceEpoch() : std::numeric_limits<qint64>::min();
+            const qint64 tb = b.modified.isValid() ? b.modified.toMSecsSinceEpoch() : std::numeric_limits<qint64>::min();
+            if (ta != tb)
+                return sort == QLatin1String("oldest") ? ta < tb : ta > tb;
+        }
+        return byName(a, b);
     });
     return true;
 }
@@ -1210,6 +1253,172 @@ void FlowRunner::assignFolderItem(const Step &step, const FolderItem &item, int 
     assign(names.at(2), item.path);
     assign(names.at(3), item.size >= 0 ? QString::number(item.size) : QString());
     assign(names.at(4), QString::number(index));
+    const QString fileName = QFileInfo(item.path.isEmpty() ? item.name : item.path).fileName();
+    assign(names.at(5), QFileInfo(fileName).suffix());
+    assign(names.at(6), item.modified.isValid() ? item.modified.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) : QString());
+}
+
+int FlowRunner::resolveFile(const Step &step, QString *error) const
+{
+    const QString key = expand(step.file).trimmed();
+    if (!m_files) {
+        *error = tr("文件区不可用，无法查找「%1」").arg(key);
+        return -1;
+    }
+    const FileStore::Scope scope = step.fileScope(expand(step.fileFolder));
+    if (scope.scoped && !scope.folder.isEmpty() && !m_files->folders().contains(scope.folder)) {
+        *error = tr("文件区中没有文件夹「%1」").arg(scope.folder);
+        return -1;
+    }
+    return m_files->find(key, step.fileBy, scope, error);
+}
+
+bool FlowRunner::prepareFiles(const Step &step)
+{
+    if (m_preparedStep == &step) {  // 刚准备好、重新执行这一步
+        m_preparedStep = nullptr;
+        return false;
+    }
+    if (!m_files)
+        return false;
+    // 1. 刷新：关联本机目录当场同步；在线文件夹在后台读(连同子文件夹时逐层读)
+    if (step.fileRefresh) {
+        const QString raw = step.forEach ? step.forEachFolder : (step.fileScoped ? step.fileFolder : QString());
+        QString folder = expand(raw).trimmed();
+        while (folder.endsWith(QLatin1Char('/')))
+            folder.chop(1);
+        const bool recursive = step.forEach ? step.forEachRecursive : step.fileSubfolders;
+        if (!folder.isEmpty() && m_files->isLinkedFolder(folder)) {
+            const FileStore::LocalSyncResult r = m_files->syncLinkedFolder(folder);
+            if (!r.error.isEmpty())
+                emit logMessage(tr("刷新文件夹「%1」失败：%2").arg(folder, r.error), QStringLiteral("warning"));
+            else
+                emit logMessage(tr("已刷新文件夹「%1」(新增 %2 个，移除 %3 个)").arg(folder).arg(r.added).arg(r.removed));
+        } else if (!folder.isEmpty() && m_files->isOnlineFolder(folder)) {
+            if (!m_ops) {
+                emit logMessage(tr("无法刷新在线文件夹「%1」：在线位置不可用").arg(folder), QStringLiteral("warning"));
+            } else {
+                QStringList queue{folder};
+                if (recursive) {
+                    for (const QString &f : m_files->folders())
+                        if (f.startsWith(folder + QLatin1Char('/')) && !m_files->folderRemote(f).isEmpty())
+                            queue.append(f);
+                }
+                m_waiting = Waiting::Prepare;
+                m_waitClock.start();
+                m_waitLimitMs = 0;
+                ++m_prepareGeneration;
+                refreshNextFolder(step, queue, 0);
+                return true;
+            }
+        }
+    }
+    // 2. 下载没有本机副本的在线文件
+    return startDownload(step);
+}
+
+void FlowRunner::refreshNextFolder(const Step &step, QStringList queue, int visited)
+{
+    constexpr int kMaxFolders = 200;
+    if (queue.isEmpty() || visited >= kMaxFolders) {
+        if (!startDownload(step))
+            preparationDone(step, QString());
+        return;
+    }
+    const QString folder = queue.takeFirst();
+    const RemoteRef ref = RemoteRef::parse(m_files->folderRemote(folder));
+    if (!ref.isValid()) {
+        refreshNextFolder(step, queue, visited);
+        return;
+    }
+    QString error;
+    RemoteFolderSync *sync = RemoteFolderSync::create(m_ops->connections(), ref, m_files, folder, this, &error, true);
+    if (!sync) {
+        preparationDone(step, tr("刷新在线文件夹「%1」失败：%2").arg(folder, error));
+        return;
+    }
+    emit logMessage(tr("正在刷新在线文件夹「%1」…").arg(folder));
+    m_prepareSync = sync;
+    const quint64 generation = m_prepareGeneration;
+    const bool recursive = step.forEach ? step.forEachRecursive : step.fileSubfolders;
+    connect(sync, &RemoteFolderSync::done, this,
+            [this, &step, queue, visited, folder, generation, recursive](int added, const QString &error, bool) mutable {
+        if (generation != m_prepareGeneration || m_waiting != Waiting::Prepare)
+            return;
+        m_prepareSync = nullptr;
+        if (!error.isEmpty()) {
+            preparationDone(step, tr("刷新在线文件夹「%1」失败：%2").arg(folder, error));
+            return;
+        }
+        if (added > 0)
+            emit logMessage(tr("在线文件夹「%1」新增 %2 个文件").arg(folder).arg(added));
+        if (recursive) {  // 刚读出来的子文件夹也读一遍
+            for (const QString &f : m_files->folders())
+                if (FileStore::folderParent(f) == folder && !m_files->folderRemote(f).isEmpty() && !queue.contains(f))
+                    queue.append(f);
+        }
+        refreshNextFolder(step, queue, visited + 1);
+    });
+    sync->start();
+}
+
+bool FlowRunner::startDownload(const Step &step)
+{
+    if (!step.fileDownload || !m_ops || step.type == Step::Type::Repeat)
+        return false;
+    QString error;
+    const int index = resolveFile(step, &error);
+    if (index < 0)
+        return false;  // 找不到留给步骤本身报错
+    const FileEntry &entry = m_files->at(index);
+    if (entry.remote.isEmpty() || QFileInfo(entry.path).isFile())
+        return false;
+    emit logMessage(tr("正在下载在线文件「%1」…").arg(entry.name));
+    if (m_waiting != Waiting::Prepare) {
+        m_waiting = Waiting::Prepare;
+        m_waitClock.start();
+        m_waitLimitMs = 0;
+        ++m_prepareGeneration;
+    }
+    const quint64 generation = m_prepareGeneration;
+    const QString name = entry.name;
+    m_ops->download(entry.id, [this, &step, generation, name](const QString &error) {
+        if (generation != m_prepareGeneration || m_waiting != Waiting::Prepare)
+            return;
+        preparationDone(step, error.isEmpty() ? QString() : tr("下载在线文件「%1」失败：%2").arg(name, error));
+    });
+    return true;
+}
+
+void FlowRunner::preparationDone(const Step &step, const QString &error)
+{
+    m_waiting = Waiting::None;
+    m_prepareSync = nullptr;
+    if (!error.isEmpty()) {
+        failFileStep(step, error);
+    } else {
+        m_preparedStep = &step;
+        execute(step);
+    }
+    advance();
+}
+
+void FlowRunner::failFileStep(const Step &step, const QString &error)
+{
+    if (step.continueOnFail)
+        emit logMessage(tr("%1，按配置继续往下").arg(error), QStringLiteral("warning"));
+    else
+        finishFrame(Result::Failed, error);
+}
+
+void FlowRunner::cancelPreparation()
+{
+    ++m_prepareGeneration;
+    m_preparedStep = nullptr;
+    if (m_prepareSync) {
+        m_prepareSync->cancel();
+        m_prepareSync = nullptr;
+    }
 }
 
 bool FlowRunner::runFileStep(const Step &step, QString *error)
@@ -1220,8 +1429,8 @@ bool FlowRunner::runFileStep(const Step &step, QString *error)
         return false;
     }
     QString findError;
-    int index = m_files->find(key, FileStore::Match::Any, &findError);
-    if (index < 0) {
+    int index = resolveFile(step, &findError);
+    if (index < 0 && !step.fileScoped) {
         // 也认本机路径(遍历电脑上文件夹时 ${F} 是路径)：文件区里登记了这个路径就算它
         const QString wanted = QFileInfo(key).absoluteFilePath();
         for (int i = 0; i < m_files->count() && index < 0; ++i) {

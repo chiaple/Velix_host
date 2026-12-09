@@ -37,6 +37,7 @@
 #include "ui/checksumsettingseditor.h"
 #include "ui/matcheditor.h"
 #include "ui/soundplayer.h"
+#include "ui/filescopeeditor.h"
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
 #include "ui/variablebutton.h"
@@ -327,28 +328,10 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_eachSource->addItem(tr("文件区的文件夹"));
         m_eachSource->addItem(tr("电脑上的文件夹"));
         m_eachSource->setCurrentIndex(step.forEachDisk ? 1 : 0);
-        m_eachFolder = new QComboBox(this);
+        // 统一的文件夹选择：文件区文件夹(在线、关联本机目录带图标) + ${变量}
+        m_eachFolder = new FolderCombo(files, variableNames, this);
         m_eachFolder->setObjectName(QStringLiteral("eachFolder"));
-        m_eachFolder->setEditable(true);  // 也可以写 ${变量}
-        for (const QString &folder : files ? files->folders() : QStringList()) {
-            if (folder.isEmpty())
-                continue;
-            // 关联本机目录的、在线的文件夹带角标(运行前关联目录会先同步一遍)
-            if (files->isLinkedFolder(folder)) {
-                m_eachFolder->addItem(Theme::icon(QStringLiteral("link"), QStringLiteral("iconText"), 14), folder);
-                m_eachFolder->setItemData(m_eachFolder->count() - 1,
-                                          tr("关联本机目录：%1").arg(QDir::toNativeSeparators(files->folderLocalPath(folder))),
-                                          Qt::ToolTipRole);
-            } else if (files->isOnlineFolder(folder)) {
-                m_eachFolder->addItem(Theme::icon(QStringLiteral("cloud"), QStringLiteral("iconText"), 14), folder);
-            } else {
-                m_eachFolder->addItem(folder);
-            }
-        }
-        for (const QString &name : variableNames)
-            m_eachFolder->addItem(QStringLiteral("${%1}").arg(name));
         m_eachFolder->setCurrentText(step.forEachDisk ? QString() : step.forEachFolder);
-        m_eachFolder->lineEdit()->setPlaceholderText(tr("留空表示「未分类」"));
         m_eachDir = new QLineEdit(step.forEachDisk ? step.forEachFolder : QString(), this);
         m_eachDir->setObjectName(QStringLiteral("eachDir"));
         m_eachDir->setPlaceholderText(tr("例如 ${BUILD_DIR}/output"));
@@ -366,6 +349,16 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_eachFilter->setPlaceholderText(tr("例如 *.bin;*.hex，留空表示全部文件"));
         m_eachRecursive = new QCheckBox(tr("包含子文件夹"), this);
         m_eachRecursive->setChecked(step.forEachRecursive);
+        m_eachSort = new QComboBox(this);
+        m_eachSort->setObjectName(QStringLiteral("eachSort"));
+        m_eachSort->addItem(tr("按名称"), QStringLiteral("name"));
+        m_eachSort->addItem(tr("按名称倒序"), QStringLiteral("name_desc"));
+        m_eachSort->addItem(tr("按修改时间(先旧后新)"), QStringLiteral("oldest"));
+        m_eachSort->addItem(tr("按修改时间(先新后旧)"), QStringLiteral("newest"));
+        m_eachSort->setCurrentIndex(qMax(0, m_eachSort->findData(step.forEachSort)));
+        m_eachRefresh = new QCheckBox(tr("遍历前刷新文件夹(在线文件夹、关联本机目录)"), this);
+        m_eachRefresh->setObjectName(QStringLiteral("eachRefresh"));
+        m_eachRefresh->setChecked(step.fileRefresh);
         m_eachAs = new QLineEdit(step.forEachAs, this);
         m_eachAs->setObjectName(QStringLiteral("eachAs"));
         m_eachNote = new QLabel(this);
@@ -388,6 +381,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_form->addRow(tr("文件夹路径"), m_eachDirRow);
         m_form->addRow(tr("文件名过滤"), m_eachFilter);
         m_form->addRow(QString(), m_eachRecursive);
+        m_form->addRow(tr("排序"), m_eachSort);
+        m_form->addRow(QString(), m_eachRefresh);
         m_form->addRow(tr("当前文件变量"), m_eachAs);
         m_form->addRow(m_eachNote);
         connect(m_eachSource, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
@@ -395,6 +390,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         for (QLineEdit *edit : {m_eachDir, m_eachFilter, m_eachAs})
             connect(edit, &QLineEdit::textChanged, this, &StepDialog::refresh);
         connect(m_eachRecursive, &QCheckBox::toggled, this, &StepDialog::refresh);
+        connect(m_eachRefresh, &QCheckBox::toggled, this, &StepDialog::refresh);
+        connect(m_eachSort, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         addCheckSource();
         m_form->addRow(m_match);
         addMoreChecks(true);
@@ -842,7 +839,11 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         note->setProperty("role", "commandContent");
         note->setWordWrap(true);
         HelpText::attach(note);
+        m_fileScope = new FileScopeEditor(files, variableNames, this);
+        m_fileScope->setStep(step);
+        connect(m_fileScope, &FileScopeEditor::changed, this, &StepDialog::refresh);
         m_form->addRow(tr("文件"), m_fileTarget);
+        m_form->addRow(tr("查找范围"), m_fileScope);
         m_form->addRow(tr("移除标签"), m_tagsRemove);
         m_form->addRow(tr("移除前缀"), m_tagPrefix);
         m_form->addRow(tr("添加标签"), m_tagsAdd);
@@ -907,6 +908,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_form->addRow(tr("输入来源"), m_checksumSource);
         m_form->addRow(tr("查找方式"), m_fileBy);
         m_form->addRow(tr("匹配值"), m_file);
+        m_form->addRow(tr("查找范围"), m_fileScope);
         m_form->addRow(tr("路径"), m_checksumPathRow);
         m_form->addRow(tr("数据"), m_checksumDataRow);
         m_form->addRow(m_checksumSettings);
@@ -948,6 +950,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
 
         m_form->addRow(tr("查找方式"), m_fileBy);
         m_form->addRow(tr("匹配值"), m_file);
+        m_form->addRow(tr("查找范围"), m_fileScope);
         m_form->addRow(m_transfer);
         m_form->addRow(tr("失败处理"), m_onFail);
         m_form->addRow(note);
@@ -997,6 +1000,14 @@ void StepDialog::buildFilePicker(const Step &step, const FileStore *files, const
     m_fileBy->setToolTip(tr("固件按 CRC 设置标签时选择「标签」，再选择存放 CRC 的变量：修改变量即可切换要传输的固件"));
     m_file = new QComboBox(this);
     m_file->setObjectName(QStringLiteral("transferFile"));
+    m_file->setEditable(true);  // 限定文件夹时可以手写通配符(*.bin)
+    QStringList names;
+    for (auto it = variables.cbegin(); it != variables.cend(); ++it)
+        names.append(it.key());
+    m_fileScope = new FileScopeEditor(files, names, this);
+    m_fileScope->setStep(step);
+    connect(m_fileScope, &FileScopeEditor::changed, this, &StepDialog::refresh);
+    connect(m_file, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
     // 按什么找换了：重新列出能选的(文件名 / 标签，后面跟着变量)，能留着的选择留着
     const Automation::Variables stepVariables = variables;
     auto fill = [this, files, stepVariables](const QString &selected) {
@@ -1024,9 +1035,18 @@ void StepDialog::buildFilePicker(const Step &step, const FileStore *files, const
     };
     fill(step.file);
     connect(m_fileBy, &QComboBox::currentIndexChanged, this, [this, fill] {
-        fill(m_file->currentData().toString());
+        fill(fileKey());
         refresh();
     });
+}
+
+QString StepDialog::fileKey() const
+{
+    // 选的是列表里的项：取它的数据(变量项显示的是说明文字)；手写的(通配符、新名字)原样
+    const int index = m_file->findText(m_file->currentText());
+    if (index >= 0 && !m_file->itemData(index).toString().isEmpty())
+        return m_file->itemData(index).toString();
+    return m_file->currentText().trimmed();
 }
 
 QJsonObject StepDialog::buildJson() const
@@ -1127,6 +1147,10 @@ QJsonObject StepDialog::buildJson() const
                 each.insert("filter", m_eachFilter->text().trimmed());
             if (m_eachRecursive->isChecked())
                 each.insert("recursive", true);
+            if (m_eachSort->currentData().toString() != QLatin1String("name"))
+                each.insert("sort", m_eachSort->currentData().toString());
+            if (!disk && m_eachRefresh->isChecked())
+                each.insert("refresh", true);
             each.insert("as", m_eachAs->text().trimmed());
             json.insert("forEach", each);
             break;
@@ -1296,17 +1320,19 @@ QJsonObject StepDialog::buildJson() const
             json.insert("removePrefix", m_tagPrefix->text().trimmed());
         static const char *const conflicts[] = {"fail", "skip", "move"};
         json.insert("onConflict", QLatin1String(conflicts[m_tagConflict->currentIndex()]));
+        m_fileScope->writeJson(json);
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
     }
     case Step::Type::Checksum: {
         for (const char *key : {"file", "fileBy", "path", "hex", "text", "model", "spec", "range", "output", "expect",
-                                "saveAs", "sizeAs"})
+                                "saveAs", "sizeAs", "folder", "subfolders", "pick", "refresh", "download"})
             json.remove(QLatin1String(key));
         switch (m_checksumSource->currentIndex()) {
         case 0:
-            json.insert("file", m_file->currentData().toString());
+            json.insert("file", fileKey());
             json.insert("fileBy", FileStore::matchKey(FileStore::Match(m_fileBy->currentData().toInt())));
+            m_fileScope->writeJson(json);
             break;
         case 1: json.insert("path", m_checksumPath->text().trimmed()); break;
         case 2: json.insert("hex", m_checksumData->text()); break;
@@ -1331,7 +1357,8 @@ QJsonObject StepDialog::buildJson() const
         break;
     }
     case Step::Type::Transfer:
-        json.insert("file", m_file->currentData().toString());
+        json.insert("file", fileKey());
+        m_fileScope->writeJson(json);
         // 按什么找总是写明(name / tag)
         json.insert("fileBy", FileStore::matchKey(FileStore::Match(m_fileBy->currentData().toInt())));
         json.insert("transfer", m_transfer->value().toJson());
@@ -1422,6 +1449,7 @@ void StepDialog::refresh()
         const int source = m_checksumSource->currentIndex();
         m_form->setRowVisible(m_fileBy, source == 0);
         m_form->setRowVisible(m_file, source == 0);
+        m_form->setRowVisible(m_fileScope, source == 0);
         m_form->setRowVisible(m_checksumPathRow, source == 1);
         m_form->setRowVisible(m_checksumDataRow, source >= 2);
         m_checksumData->setPlaceholderText(source == 2 ? tr("例如 AA 55 ${CMD} ${DATA}") : tr("例如 ${SN}"));
@@ -1452,11 +1480,14 @@ void StepDialog::refresh()
         m_form->setRowVisible(m_eachDirRow, each && disk);
         m_form->setRowVisible(m_eachFilter, each);
         m_form->setRowVisible(m_eachRecursive, each);
+        m_form->setRowVisible(m_eachSort, each);
+        m_form->setRowVisible(m_eachRefresh, each && !disk);
         m_form->setRowVisible(m_eachAs, each);
         m_form->setRowVisible(m_eachNote, each);
         const QString as = m_eachAs->text().trimmed();
         m_eachNote->setText(tr("每个文件执行一遍循环体，当前文件存入变量：${%1} 文件(文件区为文件编号，电脑上为完整路径)、"
-                               "${%1_NAME} 名称、${%1_PATH} 本机路径、${%1_SIZE} 字节数、${%1_INDEX} 序号")
+                               "${%1_NAME} 名称、${%1_PATH} 本机路径、${%1_SIZE} 字节数、${%1_INDEX} 序号、"
+                               "${%1_EXT} 扩展名、${%1_MTIME} 修改时间")
                                 .arg(as.isEmpty() ? QStringLiteral("F") : as));
         if (each && disk && m_eachDir->text().trimmed().isEmpty())
             error = tr("请填写或选择电脑上的文件夹");

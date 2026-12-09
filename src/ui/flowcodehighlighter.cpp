@@ -44,6 +44,9 @@ const QSet<QString> &keywords()
         QStringLiteral("on_conflict"), QStringLiteral("skip"),      QStringLiteral("move"),
         QStringLiteral("ask"),       QStringLiteral("label"),       QStringLiteral("choices"),
         QStringLiteral("checksum_models"), QStringLiteral("file_folders"),
+        QStringLiteral("subfolders"), QStringLiteral("newest"),     QStringLiteral("oldest"),
+        QStringLiteral("refresh"),   QStringLiteral("no_download"), QStringLiteral("sort"),
+        QStringLiteral("name_desc"),
     };
     return words;
 }

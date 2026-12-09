@@ -113,13 +113,16 @@ struct Step
     // forEachDisk：false 是文件区的文件夹(「主控/Flash」，空 = 未分类)，true 是电脑上的文件夹；都可以带 ${变量}。
     // forEachFilter：文件名通配符，多个用 ; 或空格隔开(*.bin;*.hex)，空 = 全部。
     // 每一遍给变量赋值(forEachAs 默认 F)：F 文件编号(文件区)或完整路径(电脑上)、F_NAME 名称、F_PATH 本机路径、
-    // F_SIZE 字节数、F_INDEX 第几个(从 1 数)
+    // F_SIZE 字节数、F_INDEX 第几个(从 1 数)、F_EXT 扩展名(不带点)、F_MTIME 修改时间(yyyy-MM-dd HH:mm:ss)。
+    // forEachSort：name(按名称，默认)、name_desc、oldest(先旧后新)、newest(先新后旧)。
+    // 文件区的在线 / 关联本机目录文件夹可以先刷新(fileRefresh，同上)
     bool forEach = false;
     bool forEachDisk = false;
     QString forEachFolder;
     QString forEachFilter;
     bool forEachRecursive = false;
     QString forEachAs = QStringLiteral("F");
+    QString forEachSort = QStringLiteral("name");
     QStringList forEachVariables() const;  // 遍历时赋值的变量名
 
     // Set：赋的值，可以带 ${别的变量}；Return：可选返回值（供调用方 saveAs 接收）
@@ -152,6 +155,16 @@ struct Step
     // Transfer
     QString file;                     // 文件区里文件的编号、名字或标签
     FileStore::Match fileBy = FileStore::Match::Any;  // 只按名字 / 只按标签找；不写两种都找
+    // Transfer、Checksum(文件区的文件)、File 的查找范围(#13)：fileScoped 时只在 fileFolder(可带 ${变量}，空 = 未分类)里找，
+    // fileSubfolders 连同子文件夹；file 可以写通配符(*.bin)；fileNewest 匹配到多个时取修改时间最新的。
+    // fileRefresh：使用前先刷新在线 / 关联本机目录的文件夹；fileDownload：在线文件本机没有副本时先下载(默认开)
+    bool fileScoped = false;
+    QString fileFolder;
+    bool fileSubfolders = false;
+    bool fileNewest = false;
+    bool fileRefresh = false;
+    bool fileDownload = true;
+    FileStore::Scope fileScope(const QString &expandedFolder) const;
     bool ownTransferOptions = false;  // false：用文件区里给这个文件设好的传输方式
     TransferOptions transferOptions;  // ownTransferOptions 为 true 时用这个
 

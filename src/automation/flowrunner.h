@@ -6,6 +6,8 @@
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
+#include <QPointer>
+#include <QDateTime>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -41,6 +43,8 @@ class QNetworkAccessManager;
 class QNetworkReply;
 class CommandStore;
 class FileStore;
+class RemoteFileOps;
+class RemoteFolderSync;
 
 namespace Automation {
 
@@ -81,6 +85,8 @@ public:
     // 「计算校验」步骤按名字 / 标签找文件区里的文件时从这里查(只读路径，文件内容在后台线程读)
     // 「文件操作」步骤改文件区里文件的标签、循环遍历文件区的文件夹也从这里查
     void setFileStore(FileStore *files) { m_files = files; }
+    // 在线文件的下载、在线文件夹的刷新(#13)。不设就不自动下载 / 刷新(本机没有副本的在线文件按失败处理)
+    void setRemoteOps(RemoteFileOps *ops) { m_ops = ops; }
     // 遍历文件夹一次最多取多少个文件(选错成整个硬盘也不至于卡住)
     static constexpr int kMaxForEachFiles = 10000;
     // 运行中变量现在的值(界面显示、测试用)
@@ -164,6 +170,7 @@ private:
         QString name;
         QString path;
         qint64 size = -1;  // 本机没有时 -1
+        QDateTime modified;  // 本机没有时无效
     };
     struct Block
     {
@@ -194,7 +201,7 @@ private:
         QString cleanupMessage;
     };
     // External：等程序跑完 / HTTP 回来；Checksum：等后台线程算完文件的校验
-    enum class Waiting { None, Line, Delay, Transfer, User, External, Checksum };
+    enum class Waiting { None, Line, Delay, Transfer, User, External, Checksum, Prepare };
 
     void enterScope(Frame &frame, const Flow &flow, const QHash<QString, QString> &args);
     bool isScoped(const QString &name) const;
@@ -286,6 +293,20 @@ private:
     void assignFolderItem(const Step &step, const FolderItem &item, int index);
     // 文件操作(标签)：成功返回 true，失败 error 写原因
     bool runFileStep(const Step &step, QString *error);
+    // 按步骤的查找范围找文件区里的文件(#13)。找不到返回 -1，error 写原因
+    int resolveFile(const Step &step, QString *error) const;
+    // 使用文件前的准备(#13)：刷新在线 / 关联本机目录的文件夹、下载没有本机副本的在线文件。
+    // 要等(异步)时返回 true，准备好后重新执行这一步；不用等返回 false，当场接着执行
+    RemoteFileOps *m_ops = nullptr;
+    const Step *m_preparedStep = nullptr;
+    quint64 m_prepareGeneration = 0;
+    QPointer<RemoteFolderSync> m_prepareSync;
+    bool prepareFiles(const Step &step);
+    void refreshNextFolder(const Step &step, QStringList queue, int visited);
+    bool startDownload(const Step &step);
+    void preparationDone(const Step &step, const QString &error);
+    void failFileStep(const Step &step, const QString &error);
+    void cancelPreparation();
     QThreadPool *m_checksumPool = nullptr;  // 用到时才建；析构时等它结束
     std::shared_ptr<std::atomic_bool> m_checksumCancel;
     quint64 m_checksumGeneration = 0;

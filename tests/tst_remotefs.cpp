@@ -7,7 +7,9 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QStandardPaths>
 #include <QTimeZone>
 #include <QTimer>
@@ -19,6 +21,7 @@
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
 #include "data/remotefoldersync.h"
+#include "automation/flowrunner.h"
 
 namespace {
 
@@ -130,6 +133,7 @@ private slots:
     void smbHelpers();
     void localDirRemote();
     void syncModifiedCopyBack();
+    void flowRefreshesAndDownloads();
     void remoteFolderScanAndApply();
     void remoteFolderLiveRefresh();
     void folderRemoteFollowsFolder();
@@ -477,6 +481,55 @@ void TestRemoteFs::syncModifiedCopyBack()
     const QString plainId = files.add(plain);
     ops.upload(plainId, [&](const QString &error) { result = error; });
     QVERIFY(!result.isEmpty());
+}
+
+// #13：流程用到在线文件夹里的文件——先刷新在线文件夹，再把没有本机副本的文件下载下来，然后计算校验
+void TestRemoteFs::flowRefreshesAndDownloads()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    FakeDav dav;
+    QTemporaryDir dir;
+    RemoteConnectionStore connections(dir.filePath("s.ini"));
+    const QString cid = connections.save({QString(), "webdav", "测试", dav.url(), "user", QString()}, "pass");
+    QFile::remove(RemoteConnectionStore::cachePath(RemoteRef{cid, "/说明 1.txt"}));
+
+    FileStore files;
+    const QString folder = files.addFolder("在线");
+    files.setFolderRemote(folder, RemoteRef{cid, "/"}.toString());
+    RemoteFileOps ops(&files, &connections);
+
+    QString error;
+    Automation::Flow flow;
+    QJsonObject json{{"id", "F"}, {"steps", QJsonArray{
+        QJsonObject{{"type", "checksum"}, {"file", "说明*"}, {"folder", "在线"}, {"refresh", true}, {"model", "CRC-32"},
+                    {"saveAs", "C"}},
+        QJsonObject{{"type", "log"}, {"message", "crc=${C}"}}}}};
+    QVERIFY2(Automation::Flow::fromJson(json, flow, &error), qPrintable(error));
+    Automation::FlowRunner runner;
+    runner.setFileStore(&files);
+    runner.setRemoteOps(&ops);
+    runner.setFlows({flow});
+    QStringList log;
+    QObject::connect(&runner, &Automation::FlowRunner::logMessage, &runner, [&](const QString &text) { log.append(text); });
+    QSignalSpy finished(&runner, &Automation::FlowRunner::finished);
+    QVERIFY(runner.start("F"));
+    QVERIFY(finished.wait(10000));
+    QVERIFY2(finished.at(0).at(0).value<Automation::FlowRunner::Result>() == Automation::FlowRunner::Result::Success,
+             qPrintable(log.join('|')));
+    QVERIFY2(log.contains("crc=0D4A1185"), qPrintable(log.join('|')));
+    QCOMPARE(files.count(), 1);
+    QVERIFY(QFileInfo(files.at(0).path).isFile());  // 已下载到本机
+
+    // 关掉自动下载：本机没有副本就按失败处理
+    QFile::remove(files.at(0).path);
+    json["steps"] = QJsonArray{QJsonObject{{"type", "checksum"}, {"file", "说明*"}, {"folder", "在线"}, {"download", false},
+                                           {"model", "CRC-32"}}};
+    QVERIFY(Automation::Flow::fromJson(json, flow, &error));
+    runner.setFlows({flow});
+    finished.clear();
+    QVERIFY(runner.start("F"));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY(finished.at(0).at(0).value<Automation::FlowRunner::Result>() == Automation::FlowRunner::Result::Failed);
 }
 
 void TestRemoteFs::realServer()

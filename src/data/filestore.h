@@ -74,6 +74,19 @@ public:
     // match 是 Name / Tag 时只按名字 / 只按标签找(编号总是认)。
     // 找不到、或者有好几个文件同名 / 带同一个标签(不知道传哪个)，返回 -1，error 里写原因
     int find(const QString &key, Match match = Match::Any, QString *error = nullptr) const;
+    // 限定范围的查找(#13)：只在 folder(scoped 为 true 时；空 = 未分类)里找，subfolders 连同子文件夹。
+    // key 带 * 或 ? 时按通配符匹配名称或电脑上的文件名(标签也认)，空的等于 *。
+    // 匹配到好几个时：newest 为 true 取电脑上修改时间最新的那个(没有本机副本的算最旧)，否则报错
+    struct Scope
+    {
+        bool scoped = false;
+        QString folder;
+        bool subfolders = false;
+        bool newest = false;
+    };
+    int find(const QString &key, Match match, const Scope &scope, QString *error = nullptr) const;
+    bool inScope(const FileEntry &file, const Scope &scope) const;
+    static bool isWildcard(const QString &key);
     // 所有文件用到的标签，去掉重复，按第一次出现的顺序
     QStringList allTags() const;
     // 哪个文件带着这个标签(不看编号是 exceptId 的那个，编辑文件时排除它自己)。没有返回 -1。

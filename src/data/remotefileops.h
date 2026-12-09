@@ -26,6 +26,7 @@ public:
     RemoteFileOps(FileStore *files, RemoteConnectionStore *connections, QObject *parent = nullptr);
 
     bool busy(const QString &fileId) const { return m_jobs.contains(fileId); }
+    RemoteConnectionStore *connections() const { return m_connections; }
     void upload(const QString &fileId, Done done);
     void download(const QString &fileId, Done done);
     // remoteDir 是 "<连接编号>:<在线目录>"(文件区在线文件夹的 folderRemote)

@@ -642,6 +642,42 @@ private:
         return true;
     }
 
+    // 文件查找范围(#13)：in "文件夹" [subfolders] [newest] [refresh] [no_download]，任意顺序。
+    // 认出一项 *handled 为 true；出错返回 false
+    bool parseFileScopeOption(Step *step, bool *handled)
+    {
+        *handled = true;
+        if (consumeIdent(QStringLiteral("in"))) {
+            step->fileScoped = true;
+            return readString(&step->fileFolder, QObject::tr("文件夹"));
+        }
+        if (consumeIdent(QStringLiteral("subfolders"))) {
+            step->fileSubfolders = true;
+            return true;
+        }
+        if (consumeIdent(QStringLiteral("newest"))) {
+            step->fileNewest = true;
+            return true;
+        }
+        if (consumeIdent(QStringLiteral("refresh"))) {
+            step->fileRefresh = true;
+            return true;
+        }
+        if (consumeIdent(QStringLiteral("no_download"))) {
+            step->fileDownload = false;
+            return true;
+        }
+        *handled = false;
+        return true;
+    }
+
+    bool checkFileScope(const Step &step)
+    {
+        if (step.fileSubfolders && !step.fileScoped)
+            return fail(peek().line, QObject::tr("subfolders 须与 in \"文件夹\" 一起使用"));
+        return true;
+    }
+
     bool parseOnFail(bool *continueOnFail)
     {
         if (!consumeIdent(QStringLiteral("on_fail")))
@@ -764,7 +800,13 @@ private:
             return false;
         json.insert(source, input);
         QJsonObject output;
+        Step scope;
         for (;;) {
+            bool handled = false;
+            if (source == QLatin1String("file") && !parseFileScopeOption(&scope, &handled))
+                return false;
+            if (handled)
+                continue;
             if (consumeIdent(QStringLiteral("model"))) {
                 QString model;
                 if (!readString(&model, QObject::tr("校验模型")))
@@ -822,7 +864,13 @@ private:
             return fail(line, colon >= 0 && error.startsWith(QLatin1Char('(')) ? error.mid(colon + 1) : error);
         }
         step->id = id;
-        return true;
+        step->fileScoped = scope.fileScoped;
+        step->fileFolder = scope.fileFolder;
+        step->fileSubfolders = scope.fileSubfolders;
+        step->fileNewest = scope.fileNewest;
+        step->fileRefresh = scope.fileRefresh;
+        step->fileDownload = scope.fileDownload;
+        return checkFileScope(*step);
     }
 
     bool parseWaitStep(Step *step, const QString &saveAs)
@@ -1195,6 +1243,17 @@ private:
                         return false;
                 } else if (consumeIdent(QStringLiteral("recursive"))) {
                     step->forEachRecursive = true;
+                } else if (consumeIdent(QStringLiteral("sort"))) {
+                    if (!readIdent(&step->forEachSort, QObject::tr("排序方式")))
+                        return false;
+                    static const QStringList sorts{QStringLiteral("name"), QStringLiteral("name_desc"),
+                                                   QStringLiteral("oldest"), QStringLiteral("newest")};
+                    if (!sorts.contains(step->forEachSort))
+                        return fail(peek().line, QObject::tr("sort 后只能写 name、name_desc、oldest 或 newest"));
+                } else if (consumeIdent(QStringLiteral("refresh"))) {
+                    if (step->forEachDisk)
+                        return fail(peek().line, QObject::tr("refresh 只用于文件区的文件夹(folder)"));
+                    step->fileRefresh = true;
                 } else {
                     break;
                 }
@@ -1215,6 +1274,11 @@ private:
                 return false;
             for (;;) {
                 QString text;
+                bool handled = false;
+                if (!parseFileScopeOption(step, &handled))
+                    return false;
+                if (handled)
+                    continue;
                 if (consumeIdent(QStringLiteral("add"))) {
                     if (!readString(&text, QObject::tr("要添加的标签")))
                         return false;
@@ -1244,7 +1308,7 @@ private:
             }
             if (step->tagsAdd.isEmpty() && step->tagsRemove.isEmpty() && step->tagRemovePrefix.isEmpty())
                 return fail(peek().line, QObject::tr("file tag 至少要写 add、remove 或 remove_prefix 中的一项"));
-            return true;
+            return checkFileScope(*step);
         }
 
         if (consumeIdent(QStringLiteral("repeat"))) {
@@ -1317,6 +1381,12 @@ private:
             else if (consumeIdent(QStringLiteral("tag")))
                 step->fileBy = FileStore::Match::Tag;
             if (!readString(&step->file, QObject::tr("文件名或标签")))
+                return false;
+            for (bool handled = true; handled;) {
+                if (!parseFileScopeOption(step, &handled))
+                    return false;
+            }
+            if (!checkFileScope(*step))
                 return false;
             if (consumeIdent(QStringLiteral("with"))) {
                 step->ownTransferOptions = true;

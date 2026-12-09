@@ -30,6 +30,23 @@ QString quote(const QString &text)
     return out;
 }
 
+// 文件查找范围(#13)：in "文件夹" subfolders newest refresh no_download
+QString formatFileScope(const Step &step)
+{
+    QString text;
+    if (step.fileScoped)
+        text += QStringLiteral(" in ") + quote(step.fileFolder);
+    if (step.fileSubfolders)
+        text += QStringLiteral(" subfolders");
+    if (step.fileNewest)
+        text += QStringLiteral(" newest");
+    if (step.fileRefresh)
+        text += QStringLiteral(" refresh");
+    if (!step.fileDownload)
+        text += QStringLiteral(" no_download");
+    return text;
+}
+
 QString formatIdPrefix(const QString &id)
 {
     if (id.isEmpty())
@@ -243,6 +260,10 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
                     head += QStringLiteral(" filter ") + quote(step.forEachFilter);
                 if (step.forEachRecursive)
                     head += QStringLiteral(" recursive");
+                if (step.forEachSort != QLatin1String("name"))
+                    head += QStringLiteral(" sort ") + step.forEachSort;
+                if (step.fileRefresh)
+                    head += QStringLiteral(" refresh");
             } else if (step.whileMode) {
                 head += QStringLiteral("while ");
                 if (!step.expression.isEmpty()) {
@@ -323,7 +344,7 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
             QString line = prefix + QStringLiteral("transfer");
             if (step.fileBy != FileStore::Match::Any)
                 line += QLatin1Char(' ') + FileStore::matchKey(step.fileBy);
-            line += QLatin1Char(' ') + quote(step.file);
+            line += QLatin1Char(' ') + quote(step.file) + formatFileScope(step);
             if (step.ownTransferOptions)
                 line += QLatin1Char(' ') + formatTransferOptions(step.transferOptions);
             if (step.continueOnFail)
@@ -410,7 +431,7 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
         }
 
         case Step::Type::File: {
-            QString line = QStringLiteral("%1file %2 %3").arg(prefix, step.fileAction, quote(step.file));
+            QString line = QStringLiteral("%1file %2 %3").arg(prefix, step.fileAction, quote(step.file)) + formatFileScope(step);
             for (const QString &tag : step.tagsRemove)
                 line += QStringLiteral(" remove ") + quote(tag);
             if (!step.tagRemovePrefix.isEmpty())
@@ -441,7 +462,7 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
                 line += QStringLiteral("file ");
                 if (step.fileBy != FileStore::Match::Any)
                     line += FileStore::matchKey(step.fileBy) + QLatin1Char(' ');
-                line += quote(step.file);
+                line += quote(step.file) + formatFileScope(step);
                 break;
             case Step::ChecksumSource::Path: line += QStringLiteral("path ") + quote(step.checksumInput); break;
             case Step::ChecksumSource::Hex: line += QStringLiteral("hex ") + quote(step.checksumInput); break;

@@ -369,6 +369,7 @@ private slots:
     void extensionStep();
     void checksumStep();
     void forEachFolder();
+    void fileScopeAndSort();
     void fileTagStep();
     void varDeclarations();
     void flowNeedsDeviceCheck();
@@ -4179,6 +4180,122 @@ void TestAutomation::checksumStep()
 }
 
 // 遍历文件夹(#13)：文件区的文件夹 / 电脑上的文件夹，筛选、子文件夹、每次的变量、空文件夹
+// 限定文件夹查找、通配符、取最新(#13 阶段 1)；遍历排序与 F_EXT / F_MTIME(阶段 3)
+void TestAutomation::fileScopeAndSort()
+{
+    QTemporaryDir dir;
+    const QDateTime base = QDateTime::currentDateTime().addDays(-1);
+    auto make = [&](const QString &name, int minutes) {
+        QFile f(dir.filePath(name));
+        if (!f.open(QIODevice::WriteOnly))
+            qFatal("写不了文件");
+        f.write(name.toUtf8());
+        f.flush();
+        f.setFileTime(base.addSecs(minutes * 60), QFileDevice::FileModificationTime);
+        f.close();
+    };
+    make("v1.bin", 1);
+    make("v3.bin", 30);
+    make("v2.bin", 10);
+    make("x.hex", 5);
+    FileStore files;
+    auto addEntry = [&](const QString &name, const QString &folder) {
+        FileEntry entry;
+        entry.name = name;
+        entry.folder = folder;
+        entry.path = dir.filePath(name);
+        return files.add(entry);
+    };
+    addEntry("v1.bin", "固件/V1");
+    const QString v2 = addEntry("v2.bin", "固件/V2");
+    const QString v3 = addEntry("v3.bin", "固件/V2");
+    addEntry("x.hex", "固件");
+    addEntry("v2.bin", "别处");
+
+    // FileStore：范围、通配符、取最新
+    QString error;
+    FileStore::Scope scope{true, "固件/V2", false, false};
+    QCOMPARE(files.find("v2.bin", FileStore::Match::Any, scope, &error), files.indexOf(v2));
+    QCOMPARE(files.find("v2.bin", FileStore::Match::Any, &error), -1);  // 不限范围：两个同名
+    QCOMPARE(files.find("*.bin", FileStore::Match::Any, scope, &error), -1);
+    QVERIFY(error.contains("取最新"));
+    scope.newest = true;
+    QCOMPARE(files.find("*.bin", FileStore::Match::Any, scope, &error), files.indexOf(v3));
+    scope = {true, "固件", true, true};
+    QCOMPARE(files.find("*", FileStore::Match::Any, scope, &error), files.indexOf(v3));
+    scope = {true, "固件", false, false};
+    QCOMPARE(files.find("*.bin", FileStore::Match::Any, scope, &error), -1);
+    QVERIFY(error.contains("文件夹「固件」"));
+
+    FlowRunner runner;
+    runner.setFileStore(&files);
+    runner.setVariables(Variables{{"DIR", dir.path()}, {"VER", "V2"}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Crc", "steps": [{"type": "checksum", "file": "*.bin", "folder": "固件/${VER}", "pick": "newest",
+            "model": "CRC-32", "saveAs": "C"}, {"type": "log", "message": "crc ${C}"}]},
+        {"id": "Send", "steps": [{"type": "transfer", "file": "*.bin", "folder": "固件", "subfolders": true, "pick": "newest"}]},
+        {"id": "Miss", "steps": [{"type": "transfer", "file": "*.elf", "folder": "固件"}]},
+        {"id": "Newest", "steps": [{"type": "repeat", "forEach": {"dir": "${DIR}", "sort": "newest"}, "steps": [
+            {"type": "log", "message": "n ${F_INDEX} ${F_NAME} ${F_EXT} ${F_MTIME}"}]}]},
+        {"id": "Desc", "steps": [{"type": "repeat", "forEach": {"folder": "固件", "recursive": true, "sort": "name_desc",
+            "filter": "*.bin"}, "steps": [{"type": "log", "message": "d ${F_NAME}"}]}]},
+        {"id": "Tag", "steps": [{"type": "file", "action": "tag", "file": "v*.bin", "folder": "固件/V2", "pick": "newest",
+            "add": "最新"}]}])json"));
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Crc", &log), FlowRunner::Result::Success);
+    quint32 crc = 0;
+    QVERIFY(FileEntry::crc32OfFile(dir.filePath("v3.bin"), &crc));
+    QVERIFY2(log.join('|').contains(QString::number(crc, 16).toUpper()), qPrintable(log.join('|')));
+
+    QStringList requests;
+    QObject context;
+    QObject::connect(&runner, &FlowRunner::transferRequested, &context, [&](const QString &file) {
+        requests.append(file);
+        QTimer::singleShot(5, &context, [&runner] { runner.transferFinished(true, "ok"); });
+    });
+    QCOMPARE(runFlow(runner, "Send"), FlowRunner::Result::Success);
+    QCOMPARE(requests, QStringList{v3});  // 找好后按编号交给主窗口
+    QCOMPARE(runFlow(runner, "Miss"), FlowRunner::Result::Failed);
+    QCOMPARE(requests.size(), 1);
+
+    log.clear();
+    QCOMPARE(runFlow(runner, "Newest", &log), FlowRunner::Result::Success);
+    const QStringList n = log.filter(QRegularExpression("^n "));
+    QCOMPARE(n.size(), 4);
+    QVERIFY2(n.at(0).startsWith("n 1 v3.bin bin " + base.addSecs(1800).toString("yyyy-MM-dd HH:mm")), qPrintable(n.join('|')));
+    QVERIFY(n.at(3).startsWith("n 4 v1.bin bin"));
+    log.clear();
+    QCOMPARE(runFlow(runner, "Desc", &log), FlowRunner::Result::Success);
+    QCOMPARE(log.filter(QRegularExpression("^d ")), (QStringList{"d v3.bin", "d v2.bin", "d v1.bin"}));
+    QCOMPARE(runFlow(runner, "Tag"), FlowRunner::Result::Success);
+    QCOMPARE(files.at(files.indexOf(v3)).tags, QStringList{"最新"});
+
+    // JSON 往返与代码视图往返
+    const QString code = QStringLiteral(
+        "flow F {\n"
+        "    transfer \"*.bin\" in \"固件/${VER}\" subfolders newest refresh no_download\n"
+        "    C = checksum file \"*.hex\" in \"固件\" newest model \"CRC-32\"\n"
+        "    file tag \"${F}\" in \"固件\" add \"A\"\n"
+        "    foreach F in folder \"固件\" sort oldest refresh {\n"
+        "    }\n"
+        "}\n");
+    Flow flow;
+    int line = 0;
+    QVERIFY2(FlowCode::parse(code, &flow, &error, &line), qPrintable(error));
+    const Step &t = flow.steps.at(0);
+    QVERIFY(t.fileScoped && t.fileSubfolders && t.fileNewest && t.fileRefresh && !t.fileDownload);
+    QCOMPARE(t.fileFolder, QString("固件/${VER}"));
+    QVERIFY(flow.steps.at(1).fileScoped && flow.steps.at(1).fileNewest);
+    QCOMPARE(flow.steps.at(3).forEachSort, QString("oldest"));
+    QVERIFY(flow.steps.at(3).fileRefresh);
+    QCOMPARE(FlowCode::format(flow).trimmed(), code.trimmed());
+    Step back;
+    QVERIFY(Step::fromJson(t.toJson(), back, "x", &error));
+    QCOMPARE(back.toJson(), t.toJson());
+    QVERIFY(!FlowCode::parse("flow F {\n    transfer \"a\" subfolders\n}\n", &flow, &error, &line));
+    QVERIFY(!FlowCode::parse("flow F {\n    foreach F in dir \"x\" refresh {\n    }\n}\n", &flow, &error, &line));
+}
+
 void TestAutomation::forEachFolder()
 {
     QTemporaryDir dir;

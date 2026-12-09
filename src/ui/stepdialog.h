@@ -24,6 +24,7 @@ class FileStore;
 class MatchEditor;
 class SoundPlayer;
 class TransferOptionsEditor;
+class FileScopeEditor;
 
 // 修改流程里的一步。步骤类型在打开前就定了(添加时从菜单里选的)，这里只显示这种类型要填的项：
 //   发送：直接写内容(文本 / 十六进制、行尾)，或者选指令台里的指令
@@ -102,6 +103,8 @@ private:
     QHBoxLayout *m_eachDirRow = nullptr;
     QLineEdit *m_eachFilter = nullptr;
     QCheckBox *m_eachRecursive = nullptr;
+    QComboBox *m_eachSort = nullptr;
+    QCheckBox *m_eachRefresh = nullptr;
     QLineEdit *m_eachAs = nullptr;
     QLabel *m_eachNote = nullptr;
     // 文件操作(标签)
@@ -127,7 +130,9 @@ private:
     QList<QPair<QString, QLineEdit *>> m_callArgEdits;
     QComboBox *m_onFail = nullptr;   // 调用、传输
     QComboBox *m_file = nullptr;     // 传输
-    QComboBox *m_fileBy = nullptr;   // 传输：文件是变量时按什么找(名字和标签 / 只按标签 / 只按文件名)
+    QComboBox *m_fileBy = nullptr;
+    FileScopeEditor *m_fileScope = nullptr;  // 传输、校验、文件操作的查找范围(#13)
+    QString fileKey() const;  // 匹配值：选的是列表项取它的数据，手写的(通配符)原样   // 传输：文件是变量时按什么找(名字和标签 / 只按标签 / 只按文件名)
     TransferOptionsEditor *m_transfer = nullptr;
     QLineEdit *m_recordFile = nullptr;      // 记录到表格：写到哪个 CSV
     QPlainTextEdit *m_columns = nullptr;    // 每行一列「列名 = 值」

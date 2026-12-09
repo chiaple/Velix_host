@@ -152,6 +152,11 @@
         "id": {"type": "string"},
         "file": {"type": "string", "minLength": 1, "description": "file in the file area (id, name or tag), may contain ${var}"},
         "fileBy": {"enum": ["name", "tag"], "description": "with file: look up only by name / only by tag; omitted = both"},
+        "folder": {"type": "string", "description": "only look inside this file-area folder (empty = uncategorized), may contain ${var}; file may then use wildcards such as \"*.bin\""},
+        "subfolders": {"type": "boolean", "default": false, "description": "with folder: include its subfolders"},
+        "pick": {"enum": ["unique", "newest"], "default": "unique", "description": "several matches: fail (unique) or take the most recently modified (newest)"},
+        "refresh": {"type": "boolean", "default": false, "description": "re-read the online / linked local folder before looking up the file"},
+        "download": {"type": "boolean", "default": true, "description": "download an online file that has no local copy yet before using it"},
         "path": {"type": "string", "minLength": 1, "description": "file path on this computer, may contain ${var}"},
         "hex": {"type": "string", "description": "hex bytes such as \"AA 55 ${CMD}\", may contain ${var}"},
         "text": {"type": "string", "description": "text hashed as UTF-8, may contain ${var}"},
@@ -202,6 +207,11 @@
         "add": {"type": ["string", "array"], "items": {"type": "string", "minLength": 1}, "description": "tags to add, may contain ${var}"},
         "remove": {"type": ["string", "array"], "items": {"type": "string", "minLength": 1}, "description": "tags to remove, may contain ${var}"},
         "removePrefix": {"type": "string", "minLength": 1, "description": "remove every tag starting with this text (e.g. an old \"CRC:\" value)"},
+        "folder": {"type": "string", "description": "only look inside this file-area folder (empty = uncategorized), may contain ${var}; file may then use wildcards such as \"*.bin\""},
+        "subfolders": {"type": "boolean", "default": false, "description": "with folder: include its subfolders"},
+        "pick": {"enum": ["unique", "newest"], "default": "unique", "description": "several matches: fail (unique) or take the most recently modified (newest)"},
+        "refresh": {"type": "boolean", "default": false, "description": "re-read the online / linked local folder before looking up the file"},
+        "download": {"type": "boolean", "default": true, "description": "download an online file that has no local copy yet before using it"},
         "onConflict": {"enum": ["fail", "skip", "move"], "default": "fail", "description": "when another file already has a tag to add: fail the step, skip that tag, or move the tag to this file"},
         "onFail": {"enum": ["fail", "continue"], "default": "fail"}
       }
@@ -365,12 +375,14 @@
           "type": "object",
           "anyOf": [{"required": ["folder"]}, {"required": ["dir"]}],
           "additionalProperties": false,
-          "description": "run the body once per file of a folder (natural name order); not with times / until / while. Each pass sets F (file-area id, or the path for dir), F_NAME, F_PATH, F_SIZE and F_INDEX (from 1); an empty folder skips the body with a warning",
+          "description": "run the body once per file of a folder (natural name order unless sort); not with times / until / while. Each pass sets F (file-area id, or the path for dir), F_NAME, F_PATH, F_SIZE, F_INDEX (from 1), F_EXT (extension without dot) and F_MTIME (yyyy-MM-dd HH:mm:ss); an empty folder skips the body with a warning",
           "properties": {
             "folder": {"type": "string", "description": "file-area folder such as \"主控/Flash\" (empty = uncategorized), may contain ${var}"},
             "dir": {"type": "string", "minLength": 1, "description": "folder on this computer, may contain ${var}"},
             "filter": {"type": "string", "description": "wildcards separated by ; , or spaces, case-insensitive, e.g. \"*.bin;*.hex\""},
             "recursive": {"type": "boolean", "default": false, "description": "include subfolders"},
+            "sort": {"enum": ["name", "name_desc", "oldest", "newest"], "default": "name", "description": "order: natural name order, reversed, oldest first or newest first (by modification time)"},
+            "refresh": {"type": "boolean", "default": false, "description": "folder only: re-read the online / linked local folder first"},
             "as": {"$ref": "#/$defs/variableName", "default": "F", "description": "variable name prefix"}
           }
         },
@@ -475,6 +487,11 @@
         "id": {"type": "string"},
         "file": {"type": "string", "minLength": 1, "description": "name or tag of a file in the user's file area, or ${VARIABLE}"},
         "fileBy": {"enum": ["name", "tag"], "description": "omitted: name then tag (or the variable's fileBy)"},
+        "folder": {"type": "string", "description": "only look inside this file-area folder (empty = uncategorized), may contain ${var}; file may then use wildcards such as \"*.bin\""},
+        "subfolders": {"type": "boolean", "default": false, "description": "with folder: include its subfolders"},
+        "pick": {"enum": ["unique", "newest"], "default": "unique", "description": "several matches: fail (unique) or take the most recently modified (newest)"},
+        "refresh": {"type": "boolean", "default": false, "description": "re-read the online / linked local folder before looking up the file"},
+        "download": {"type": "boolean", "default": true, "description": "download an online file that has no local copy yet before using it"},
         "transfer": {"$ref": "#/$defs/transferOptions"},
         "onFail": {"enum": ["fail", "continue"], "default": "fail"}
       }

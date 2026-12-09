@@ -894,6 +894,7 @@ void MainWindow::setupCentralArea()
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);
     m_filePanel = new FilePanel(m_files, this);
+    m_runner->setRemoteOps(m_filePanel->remoteOps());  // 流程用到在线文件时自动下载、刷新在线文件夹(#13)
     m_console->setFileStore(m_files);
     m_console->setCommandStore(m_commands);
     auto *channelPanel = new ChannelPanel(m_store, m_functions, this);

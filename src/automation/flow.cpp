@@ -153,6 +153,47 @@ bool isValidLogLevel(const QString &level)
     return hex.match(level).hasMatch();
 }
 
+// 文件查找范围(#13)：folder / subfolders / pick / refresh / download
+static bool readFileScope(const QJsonObject &json, Step &step, QString *detail)
+{
+    if (json.contains("folder")) {
+        if (!json.value("folder").isString()) {
+            *detail = QObject::tr("folder 应为文件区的文件夹路径(空字符串表示未分类)");
+            return false;
+        }
+        step.fileScoped = true;
+        step.fileFolder = json.value("folder").toString().trimmed();
+    }
+    step.fileSubfolders = json.value("subfolders").toBool(false);
+    const QString pick = json.value("pick").toString();
+    if (!pick.isEmpty() && pick != QLatin1String("newest") && pick != QLatin1String("unique")) {
+        *detail = QObject::tr("pick 只能是 newest(匹配到多个时取最新)或 unique(只允许一个，默认)");
+        return false;
+    }
+    step.fileNewest = pick == QLatin1String("newest");
+    step.fileRefresh = json.value("refresh").toBool(false);
+    step.fileDownload = json.value("download").toBool(true);
+    if (step.fileSubfolders && !step.fileScoped) {
+        *detail = QObject::tr("subfolders 须与 folder 一起使用");
+        return false;
+    }
+    return true;
+}
+
+static void writeFileScope(const Step &step, QJsonObject &json)
+{
+    if (step.fileScoped)
+        json.insert("folder", step.fileFolder);
+    if (step.fileSubfolders)
+        json.insert("subfolders", true);
+    if (step.fileNewest)
+        json.insert("pick", "newest");
+    if (step.fileRefresh)
+        json.insert("refresh", true);
+    if (!step.fileDownload)
+        json.insert("download", false);
+}
+
 bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error)
 {
     const QJsonObject &json_ = json;  // readCheck 里的 json 可能是子对象，这个名字始终指整个步骤
@@ -301,6 +342,14 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             step.forEachFilter = each.value("filter").toString().trimmed();
             step.forEachRecursive = each.value("recursive").toBool(false);
             step.forEachAs = each.value("as").toString(QStringLiteral("F")).trimmed();
+            step.forEachSort = each.value("sort").toString(QStringLiteral("name"));
+            static const QStringList sorts{QStringLiteral("name"), QStringLiteral("name_desc"), QStringLiteral("oldest"),
+                                           QStringLiteral("newest")};
+            if (!sorts.contains(step.forEachSort))
+                return fail(QObject::tr("forEach.sort 只能是 name、name_desc、oldest 或 newest"));
+            step.fileRefresh = each.value("refresh").toBool(false);
+            if (step.fileRefresh && step.forEachDisk)
+                return fail(QObject::tr("forEach.refresh 只用于文件区的文件夹(folder)"));
             if (!isValidVariableName(step.forEachAs))
                 return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.forEachAs));
             if (!stepsFromJson(json.value("steps").toArray(), step.repeatSteps, where + QObject::tr(" → 循环 "), error))
@@ -494,6 +543,8 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return fail(QObject::tr("缺少要传输的文件 file(文件区中的文件)"));
         if (!FileStore::matchFromKey(json.value("fileBy").toString(), &step.fileBy))
             return fail(QObject::tr("fileBy 只能是 name(按名字找)或 tag(按标签找)，不写就两种都找"));
+        if (!readFileScope(json, step, &detail))
+            return fail(detail);
         if (json.contains("transfer")) {  // 老流程没写：用老版本在文件上设的(见 FileEntry::legacyOptions)
             step.ownTransferOptions = true;
             if (!TransferOptions::fromJson(json.value("transfer").toObject(), step.transferOptions, &detail))
@@ -532,6 +583,8 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         if (!strings("add", &step.tagsAdd) || !strings("remove", &step.tagsRemove))
             return fail(QObject::tr("add、remove 应为标签文字或标签列表"));
         step.tagRemovePrefix = json.value("removePrefix").toString().trimmed();
+        if (!readFileScope(json, step, &detail))
+            return fail(detail);
         if (step.tagsAdd.isEmpty() && step.tagsRemove.isEmpty() && step.tagRemovePrefix.isEmpty())
             return fail(QObject::tr("至少要写一项：add(添加标签)、remove(移除标签)或 removePrefix(移除此前缀开头的标签)"));
         const QString conflict = json.value("onConflict").toString(QStringLiteral("fail"));
@@ -568,6 +621,8 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                 return fail(QObject::tr("文件 file 不能为空"));
             if (!FileStore::matchFromKey(json.value("fileBy").toString(), &step.fileBy))
                 return fail(QObject::tr("fileBy 只能是 name(按名字找)或 tag(按标签找)，不写就两种都找"));
+            if (!readFileScope(json, step, &detail))
+                return fail(detail);
         } else {
             step.checksumInput = step.checksumSource == Step::ChecksumSource::Path ? input.trimmed() : input;
             if (step.checksumSource == Step::ChecksumSource::Path && step.checksumInput.isEmpty())
@@ -638,7 +693,22 @@ QStringList Step::forEachVariables() const
             forEachAs + QStringLiteral("_NAME"),
             forEachAs + QStringLiteral("_PATH"),
             forEachAs + QStringLiteral("_SIZE"),
-            forEachAs + QStringLiteral("_INDEX")};
+            forEachAs + QStringLiteral("_INDEX"),
+            forEachAs + QStringLiteral("_EXT"),
+            forEachAs + QStringLiteral("_MTIME")};
+}
+
+FileStore::Scope Step::fileScope(const QString &expandedFolder) const
+{
+    FileStore::Scope scope;
+    scope.scoped = fileScoped;
+    QString folder = expandedFolder.trimmed();
+    while (folder.endsWith(QLatin1Char('/')))
+        folder.chop(1);
+    scope.folder = folder;
+    scope.subfolders = fileSubfolders;
+    scope.newest = fileNewest;
+    return scope;
 }
 
 std::vector<Check> Step::checks() const
@@ -747,6 +817,10 @@ QJsonObject Step::toJson() const
                 each.insert("recursive", true);
             if (forEachAs != QLatin1String("F"))
                 each.insert("as", forEachAs);
+            if (forEachSort != QLatin1String("name"))
+                each.insert("sort", forEachSort);
+            if (fileRefresh)
+                each.insert("refresh", true);
             json.insert("forEach", each);
             json.insert("steps", stepsToJson(repeatSteps));
             break;
@@ -849,6 +923,7 @@ QJsonObject Step::toJson() const
             json.insert("removePrefix", tagRemovePrefix);
         if (tagConflict != TagConflict::Fail)
             json.insert("onConflict", tagConflict == TagConflict::Skip ? "skip" : "move");
+        writeFileScope(*this, json);
         if (continueOnFail)
             json.insert("onFail", "continue");
         break;
@@ -859,6 +934,8 @@ QJsonObject Step::toJson() const
         json.insert(QLatin1String(sourceKeys[int(checksumSource)]), fromFile ? file : checksumInput);
         if (fromFile && fileBy != FileStore::Match::Any)
             json.insert("fileBy", FileStore::matchKey(fileBy));
+        if (fromFile)
+            writeFileScope(*this, json);
         if (!checksum.preset.isEmpty())
             json.insert("model", checksum.preset);
         else
@@ -911,6 +988,7 @@ QJsonObject Step::toJson() const
         json.insert("file", file);
         if (fileBy != FileStore::Match::Any)
             json.insert("fileBy", FileStore::matchKey(fileBy));
+        writeFileScope(*this, json);
         if (ownTransferOptions)
             json.insert("transfer", transferOptions.toJson());
         if (continueOnFail)

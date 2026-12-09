@@ -256,17 +256,23 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
                 const bool usesFile = step.type == Step::Type::Transfer
                                       || (step.type == Step::Type::Checksum
                                           && step.checksumSource == Step::ChecksumSource::File);
-                if (usesFile && !step.file.isEmpty()) {
+                // 先刷新的(在线 / 关联目录)：运行前文件区里可能还没有，不查
+                if (usesFile && !step.file.isEmpty() && !step.fileRefresh) {
                     QString target = step.file;
                     if (!resolvable.isEmpty() && hasVariable(target))
                         target = expandVariables(target, resolvable, nullptr).trimmed();
-                    if (!hasVariable(target)) {
+                    QString folder = step.fileFolder;
+                    if (!resolvable.isEmpty() && hasVariable(folder))
+                        folder = expandVariables(folder, resolvable, nullptr).trimmed();
+                    if (!hasVariable(target) && !hasVariable(folder)) {
                         QString reason;
                         if (target.isEmpty()) {
                             reason = QObject::tr("文件名为空");
                         } else {
-                            const int found = files.find(target, step.fileBy, &reason);
-                            if (found >= 0 && !QFileInfo::exists(files.at(found).path))
+                            const int found = files.find(target, step.fileBy, step.fileScope(folder), &reason);
+                            // 在线文件开着自动下载：运行时会先下载，不算缺
+                            const bool willDownload = found >= 0 && step.fileDownload && !files.at(found).remote.isEmpty();
+                            if (found >= 0 && !willDownload && !QFileInfo::exists(files.at(found).path))
                                 reason = QObject::tr("本机不存在文件「%1」").arg(files.at(found).name);
                         }
                         if (!reason.isEmpty()) {
@@ -289,6 +295,24 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
         check(flow->cleanup);
     }
     return problems;
+}
+
+// 文件查找范围的说明(#13)：「在「固件」(含子文件夹)中 · 取最新 · 先刷新」
+static QString describeFileScope(const Step &step)
+{
+    QStringList parts;
+    if (step.fileScoped) {
+        const QString folder = step.fileFolder.isEmpty() ? QObject::tr("未分类") : step.fileFolder;
+        parts.append(step.fileSubfolders ? QObject::tr("在「%1」(含子文件夹)中").arg(folder)
+                                         : QObject::tr("在「%1」中").arg(folder));
+    }
+    if (step.fileNewest)
+        parts.append(QObject::tr("取最新"));
+    if (step.fileRefresh)
+        parts.append(QObject::tr("先刷新"));
+    if (!step.fileDownload)
+        parts.append(QObject::tr("不自动下载"));
+    return parts.isEmpty() ? QString() : QStringLiteral(" · ") + parts.join(QStringLiteral(" · "));
 }
 
 QString describeWait(const Step &step)
@@ -389,6 +413,14 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
                 parts.last() += QObject::tr("(含子文件夹)");
             if (!step.forEachFilter.isEmpty())
                 parts.append(step.forEachFilter);
+            if (step.forEachSort == QLatin1String("name_desc"))
+                parts.append(QObject::tr("按名称倒序"));
+            else if (step.forEachSort == QLatin1String("oldest"))
+                parts.append(QObject::tr("先旧后新"));
+            else if (step.forEachSort == QLatin1String("newest"))
+                parts.append(QObject::tr("先新后旧"));
+            if (step.fileRefresh)
+                parts.append(QObject::tr("先刷新"));
             parts.append(QObject::tr("变量 %1").arg(step.forEachAs));
             return parts.join(QStringLiteral(" · "));
         }
@@ -496,8 +528,11 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         // 文件区里找得到就显示名字和它设好的传输方式。file 可以写编号、名字、标签，也可以是变量
         const FileEntry *entry = nullptr;
         QString text;
-        if (hasVariable(step.file)) {
-            text = step.file;  // 运行时才知道是哪个文件；界面上显示成变量名
+        if (hasVariable(step.file) || hasVariable(step.fileFolder) || step.fileScoped || step.fileNewest
+            || FileStore::isWildcard(step.file)) {
+            // 运行时才知道是哪个文件(变量、限定文件夹、通配符)：照写的显示
+            const bool plainVariable = hasVariable(step.file) && describeFileScope(step).isEmpty();
+            text = plainVariable ? step.file : QObject::tr("「%1」").arg(step.file) + describeFileScope(step);
         } else {
             QString error;
             const int index = files ? files->find(step.file, step.fileBy, &error) : -1;
@@ -519,7 +554,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
     }
     case Step::Type::File: {
         // 「「${F}」 · 移除 CRC: 开头的 · 添加 CRC:${CRC} · 冲突时转移」
-        QStringList parts{QObject::tr("「%1」").arg(step.file)};
+        QStringList parts{QObject::tr("「%1」").arg(step.file) + describeFileScope(step)};
         if (!step.tagsRemove.isEmpty())
             parts.append(QObject::tr("移除标签 %1").arg(step.tagsRemove.join(QStringLiteral("、"))));
         if (!step.tagRemovePrefix.isEmpty())
@@ -539,8 +574,9 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         QString input;
         switch (step.checksumSource) {
         case Step::ChecksumSource::File:
-            input = step.fileBy == FileStore::Match::Tag ? QObject::tr("标签「%1」").arg(step.file)
-                                                         : QObject::tr("「%1」").arg(step.file);
+            input = (step.fileBy == FileStore::Match::Tag ? QObject::tr("标签「%1」").arg(step.file)
+                                                          : QObject::tr("「%1」").arg(step.file))
+                    + describeFileScope(step);
             break;
         case Step::ChecksumSource::Path: input = step.checksumInput; break;
         case Step::ChecksumSource::Hex: input = QObject::tr("HEX %1").arg(step.checksumInput); break;

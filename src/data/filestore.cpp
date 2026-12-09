@@ -172,6 +172,83 @@ int FileStore::find(const QString &key, Match match, QString *error) const
     return -1;
 }
 
+bool FileStore::isWildcard(const QString &key)
+{
+    return key.isEmpty() || key.contains(QLatin1Char('*')) || key.contains(QLatin1Char('?'));
+}
+
+bool FileStore::inScope(const FileEntry &file, const Scope &scope) const
+{
+    if (!scope.scoped || file.folder == scope.folder)
+        return true;
+    if (!scope.subfolders)
+        return false;
+    return scope.folder.isEmpty() || file.folder.startsWith(scope.folder + QLatin1Char('/'));
+}
+
+int FileStore::find(const QString &key, Match match, const Scope &scope, QString *error) const
+{
+    const bool wildcard = isWildcard(key);
+    if (!scope.scoped && !scope.newest && !wildcard)
+        return find(key, match, error);
+    if (!wildcard) {
+        if (const int index = indexOf(key); index >= 0 && inScope(m_files.at(index), scope))
+            return index;
+    }
+    const QRegularExpression re(wildcard ? QRegularExpression::wildcardToRegularExpression(key.isEmpty() ? QStringLiteral("*") : key)
+                                         : QString(),
+                                QRegularExpression::CaseInsensitiveOption);
+    const auto same = [&](const QString &text) { return wildcard ? re.match(text).hasMatch() : text == key; };
+    const QString where = !scope.scoped           ? QObject::tr("文件区")
+                          : scope.folder.isEmpty() ? QObject::tr("「未分类」")
+                                                   : QObject::tr("文件夹「%1」").arg(scope.folder);
+    for (const bool byTag : {false, true}) {
+        if ((byTag && match == Match::Name) || (!byTag && match == Match::Tag))
+            continue;
+        QList<int> matches;
+        for (int i = 0; i < count(); ++i) {
+            const FileEntry &file = m_files.at(i);
+            if (!inScope(file, scope))
+                continue;
+            bool hit = false;
+            if (byTag) {
+                hit = std::any_of(file.tags.cbegin(), file.tags.cend(), same);
+            } else {
+                hit = same(file.name) || (wildcard && !file.fileName().isEmpty() && same(file.fileName()));
+            }
+            if (hit)
+                matches.append(i);
+        }
+        if (matches.size() == 1)
+            return matches.first();
+        if (matches.size() > 1) {
+            if (scope.newest) {
+                int best = -1;
+                QDateTime bestTime;
+                for (int i : std::as_const(matches)) {
+                    const QFileInfo info(m_files.at(i).path);
+                    const QDateTime t = !m_files.at(i).path.isEmpty() && info.isFile() ? info.lastModified() : QDateTime();
+                    if (best < 0 || (t.isValid() && (!bestTime.isValid() || t > bestTime))) {
+                        best = i;
+                        bestTime = t;
+                    }
+                }
+                return best;
+            }
+            QStringList names;
+            for (int i : std::as_const(matches))
+                names.append(QObject::tr("「%1」").arg(m_files.at(i).name));
+            if (error)
+                *error = QObject::tr("%1中有 %2 个文件匹配「%3」：%4，无法确定要使用的文件(可改用「取最新」)")
+                             .arg(where).arg(matches.size()).arg(key, names.mid(0, 5).join(QStringLiteral("、")));
+            return -1;
+        }
+    }
+    if (error)
+        *error = QObject::tr("%1中没有匹配「%2」的文件").arg(where, key.isEmpty() ? QStringLiteral("*") : key);
+    return -1;
+}
+
 QStringList FileStore::allTags() const
 {
     QStringList tags;
