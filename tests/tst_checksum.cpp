@@ -5,6 +5,7 @@
 #include <QTemporaryDir>
 
 #include "comm/checksum.h"
+#include "data/checksumbatch.h"
 
 using namespace Checksum;
 
@@ -22,6 +23,9 @@ private slots:
     void formatAndParse();
     void hexBytes();
     void settingsJson();
+    void batchComputesAndCompares();
+    void batchExpectedList();
+    void batchStopAndRecompute();
 };
 
 static const QByteArray kCheck("123456789");
@@ -283,6 +287,136 @@ void TestChecksum::settingsJson()
     QVERIFY(error.contains(QStringLiteral("超出位宽")));
     QVERIFY(specFromJson(QJsonObject{{"width", 8}, {"poly", 7}}, &spec, &error));  // 也认数字
     QCOMPARE(spec.poly, quint64(7));
+}
+
+static QString writeFile(const QTemporaryDir &dir, const QString &name, const QByteArray &data)
+{
+    const QString path = dir.filePath(name);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write(data);
+    return path;
+}
+
+void TestChecksum::batchComputesAndCompares()
+{
+    QTemporaryDir dir;
+    ChecksumBatch batch;
+    Settings settings;
+    settings.preset = QStringLiteral("CRC-32");
+    batch.setSettings(settings);
+    QSignalSpy running(&batch, &ChecksumBatch::runningChanged);
+    const QString a = writeFile(dir, QStringLiteral("a.bin"), kCheck);
+    const QString b = writeFile(dir, QStringLiteral("b.bin"), QByteArray("hello"));
+    QCOMPARE(batch.add(QStringLiteral("固件 A"), a, QStringLiteral("id-a")), 0);
+    QCOMPARE(batch.add(QString(), b), 1);
+    QCOMPARE(batch.at(1).name, QStringLiteral("b.bin"));  // 没给名字用文件名
+    QCOMPARE(batch.add(QStringLiteral("别名"), a, QStringLiteral("id-a")), 0);  // 同一个文件区文件不重复
+    QCOMPARE(batch.add(QString(), b), 1);                                       // 同一个路径不重复
+    QCOMPARE(batch.add(QStringLiteral("缺失"), dir.filePath(QStringLiteral("nope.bin"))), 2);
+    QCOMPARE(batch.add(QStringLiteral("在线"), QString(), QStringLiteral("id-c"), QStringLiteral("尚未保存到本机")), 3);
+    QCOMPARE(batch.status(3), ChecksumBatch::Status::Error);
+    QTRY_VERIFY(!batch.isRunning());
+    QCOMPARE(batch.finishedCount(), 4);
+    QVERIFY(running.size() >= 2);
+    QCOMPARE(running.last().at(0).toBool(), false);
+
+    QCOMPARE(batch.at(0).result.value, quint64(0xCBF43926));
+    QCOMPARE(batch.at(0).result.bytes, 9);
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Done);
+    QCOMPARE(batch.status(2), ChecksumBatch::Status::Error);
+    QVERIFY(batch.at(2).error.contains(QStringLiteral("无法打开")));
+    QCOMPARE(batch.at(3).error, QStringLiteral("尚未保存到本机"));
+
+    batch.setExpected(0, QStringLiteral("0xcbf43926"));
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Match);
+    batch.setExpected(0, QStringLiteral("CBF43927"));
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Mismatch);
+    batch.setExpected(0, QStringLiteral("zz"));
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Invalid);
+    // 只改输出写法：不重算，期望值按新写法读
+    batch.setExpected(0, QStringLiteral("26 39 F4 CB"));
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Mismatch);
+    settings.output.bigEndian = false;
+    batch.setSettings(settings);
+    QVERIFY(!batch.isRunning());
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Match);
+
+    const QString csv = batch.toCsv();
+    QVERIFY(csv.startsWith(QStringLiteral("名称,路径,字节数")));
+    QVERIFY(csv.contains(QStringLiteral("固件 A,") + a + QStringLiteral(",9,CRC-32,CBF43926,2639F4CB,3421780262,26 39 F4 CB,一致")));
+    QVERIFY(csv.contains(QStringLiteral("尚未保存到本机")));
+    const QString list = batch.toList();
+    QVERIFY(list.contains(QStringLiteral("2639F4CB  固件 A\n")));
+    QVERIFY(!list.contains(QStringLiteral("缺失")));
+
+    batch.remove(0);
+    QCOMPARE(batch.count(), 3);
+    QCOMPARE(batch.at(0).name, QStringLiteral("b.bin"));
+    batch.clear();
+    QCOMPARE(batch.count(), 0);
+}
+
+void TestChecksum::batchExpectedList()
+{
+    QTemporaryDir dir;
+    ChecksumBatch batch;
+    batch.add(QStringLiteral("app"), writeFile(dir, QStringLiteral("app.bin"), "1"));
+    batch.add(QStringLiteral("app_v2"), writeFile(dir, QStringLiteral("app_v2.bin"), "2"));
+    batch.add(QStringLiteral("boot loader"), writeFile(dir, QStringLiteral("boot.bin"), "3"));
+    QTRY_VERIFY(!batch.isRunning());
+    // 各种写法：名字在前 / 值在前(sha256sum)、逗号 / 冒号 / 制表符；按文件名也认；注释行跳过
+    const int filled = batch.applyExpectedList(QStringLiteral("# 清单\n"
+                                                              "app_v2.bin\t0x1111\n"
+                                                              "2222  app\n"
+                                                              "boot loader: 3333\n"
+                                                              "unknown 4444\n"));
+    QCOMPARE(filled, 3);
+    QCOMPARE(batch.at(0).expected, QStringLiteral("2222"));
+    QCOMPARE(batch.at(1).expected, QStringLiteral("0x1111"));
+    QCOMPARE(batch.at(2).expected, QStringLiteral("3333"));
+    // 只有值、行数正好：按顺序
+    QCOMPARE(batch.applyExpectedList(QStringLiteral("AA\nBB\nCC")), 3);
+    QCOMPARE(batch.at(2).expected, QStringLiteral("CC"));
+    QCOMPARE(batch.applyExpectedList(QStringLiteral("AA\nBB")), 0);  // 对不上不乱填
+}
+
+void TestChecksum::batchStopAndRecompute()
+{
+    QTemporaryDir dir;
+    QByteArray big(48 * 1024 * 1024, '\x5A');
+    const QString path = writeFile(dir, QStringLiteral("big.bin"), big);
+    const QString small = writeFile(dir, QStringLiteral("small.bin"), kCheck);
+    ChecksumBatch batch;
+    Settings settings;
+    settings.preset = QStringLiteral("CRC-16/MODBUS");
+    batch.setSettings(settings);
+    batch.add(QString(), path);
+    batch.add(QString(), small);
+    QVERIFY(batch.isRunning());
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Running);
+    batch.stop();
+    QVERIFY(!batch.isRunning());
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Pending);
+    QTest::qWait(50);  // 取消掉的那次迟到的结果不算数
+    QCOMPARE(batch.status(0), ChecksumBatch::Status::Pending);
+    batch.start();
+    QTRY_VERIFY_WITH_TIMEOUT(!batch.isRunning(), 20000);
+    QCOMPARE(batch.at(1).result.value, quint64(0x4B37));
+    QCOMPARE(batch.at(0).result.value, Crc::compute(batch.settings().effectiveSpec(), big));
+
+    // 换算法：全部重算
+    settings.preset = QStringLiteral("CRC-16/XMODEM");
+    batch.setSettings(settings);
+    QVERIFY(batch.isRunning() || batch.finishedCount() < 2);
+    QTRY_VERIFY_WITH_TIMEOUT(!batch.isRunning(), 20000);
+    QCOMPARE(batch.at(1).result.value, quint64(0x31C3));
+    // 区间：排除末尾 1 字节
+    settings.range.excludeTail = 1;
+    batch.setSettings(settings);
+    QTRY_VERIFY_WITH_TIMEOUT(!batch.isRunning(), 20000);
+    QCOMPARE(batch.at(1).result.bytes, 8);
 }
 
 QTEST_GUILESS_MAIN(TestChecksum)

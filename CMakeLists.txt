@@ -242,6 +242,8 @@ qt_add_library(velixcore STATIC
     src/data/hexvalue.cpp
     src/data/filestore.h
     src/data/filestore.cpp
+    src/data/checksumbatch.h
+    src/data/checksumbatch.cpp
     src/data/pagetemplatestore.cpp
     src/data/pagetemplatestore.h
     src/data/terminalscreen.h
