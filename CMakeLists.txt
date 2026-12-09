@@ -318,6 +318,8 @@ qt_add_library(velixcore STATIC
     src/data/remotefoldersync.cpp
     src/data/remotefileops.h
     src/data/remotefileops.cpp
+    src/data/fileareaops.h
+    src/data/fileareaops.cpp
     src/comm/remotefs.h
     src/comm/remotefs.cpp
     src/comm/ftpremote.h
@@ -570,6 +572,7 @@ qt_add_executable(appVelixHost
     src/ui/filepanel.h
     src/ui/filepanel.cpp
     src/ui/filepanel_linked.cpp
+    src/ui/filepanel_source.cpp
     src/ui/remotebrowserdialog.h
     src/ui/remotebrowserdialog.cpp
     src/ui/transferoptionseditor.h
@@ -1398,7 +1401,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     add_test(NAME tst_filebrowser COMMAND tst_filebrowser)
 
     qt_add_executable(tst_filepanel tests/tst_filepanel.cpp
-        src/ui/filepanel.cpp src/ui/filepanel_linked.cpp src/ui/filepanel.h
+        src/ui/filepanel.cpp src/ui/filepanel_linked.cpp src/ui/filepanel_source.cpp src/ui/filepanel.h
         src/ui/filebrowserdelegate.cpp src/ui/filebrowserdelegate.h
         src/ui/breadcrumb.cpp src/ui/breadcrumb.h
         src/ui/thumbnailcache.cpp src/ui/thumbnailcache.h

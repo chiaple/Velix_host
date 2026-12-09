@@ -118,6 +118,12 @@ public:
     // 在线文件夹(自己或上面某一层关联着在线位置)。在线文件只放在在线文件夹里，本机区只放本机文件
     bool isOnlineFolder(const QString &folder) const;
     void setFolderRemote(const QString &folder, const QString &remote);
+    // 在线文件夹里某个文件夹对应的在线位置(RemoteRef 的文字)：自己关联的，或者上面某一层关联的接上中间的文件夹名。
+    // 不是在线文件夹返回空
+    QString onlineFolderRef(const QString &folder) const;
+    // 文件夹在真实位置(关联的本机目录、在线位置)改了名之后，文件区跟着改：文件夹改名，里面子文件夹记的目录 / 在线位置、
+    // 文件的本机路径 / 在线来源一起换成新名字(关联目录的子文件夹也能改)。新名字那一层已经有了返回 false
+    bool renameFolderWithSource(const QString &path, const QString &newName);
     // 关联本机目录(#14)：文件区的文件夹镜像电脑上的一个真实目录(只记本机路径，不随方案导出)。
     // 子目录扫描时建成子文件夹并各自记下目录；改名、挪动跟着走。没关联返回空
     QString folderLocalPath(const QString &folder) const { return m_folderLocal.value(folder); }
@@ -214,4 +220,5 @@ private:
     QHash<QString, QString> m_folderLocal;   // 文件夹 → 关联的本机目录(#14)
     void rememberFolder(const QString &folder);
     void rebaseFolderRemote(const QString &from, const QString &to);
+    bool renameFolderOnly(const QString &path, const QString &target);
 };

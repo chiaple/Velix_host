@@ -1,5 +1,6 @@
 #include "ui/filepanel.h"
 #include "data/remotefileops.h"
+#include "data/fileareaops.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -82,6 +83,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     , m_store(store)
     , m_remote(new RemoteConnectionStore(QString(), this))
     , m_ops(new RemoteFileOps(store, m_remote, this))
+    , m_areaOps(new FileAreaOps(store, m_ops, this))
     , m_watcher(new QFileSystemWatcher(this))
     , m_syncTimer(new QTimer(this))
     , m_dirWatcher(new QFileSystemWatcher(this))
@@ -369,6 +371,15 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
         }
     });
     updateWatchedCopies();
+    // 往在线文件夹里上传完了：重新读那个在线文件夹，新文件显示出来
+    connect(m_areaOps, &FileAreaOps::onlineFolderChanged, this, [this](const QString &folder) {
+        if (m_store->folders().contains(folder))
+            refreshRemoteFolder(folder, false);
+    });
+    connect(m_areaOps, &FileAreaOps::progress, this, [this](const QString &text) {
+        if (!text.isEmpty())
+            showMessage(text);
+    });
     m_linkTimer->setSingleShot(true);
     m_linkTimer->setInterval(800);
     connect(m_store, &FileStore::changed, this, &FilePanel::updateLinkedWatches);
@@ -772,7 +783,7 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
         menu->addSeparator();
     }
     if (m_store->isLinkedFolder(folder)) {
-        // 关联本机目录：内容跟着电脑上的目录走，不在文件区里增删
+        // 关联本机目录：新建、添加、删除、重命名都直接改电脑上的目录
         const bool root = m_store->linkedRoot(folder) == folder;
         QAction *refreshAction = menu->addAction(tr("刷新"));
         refreshAction->setObjectName(QStringLiteral("refreshLinkedFolder"));
@@ -781,15 +792,29 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
         connect(menu->addAction(tr("在系统文件管理器中打开")), &QAction::triggered, this,
                 [this, folder] { openLinkedDirectory(folder); });
         menu->addSeparator();
-        if (root)
-            connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
+#ifdef Q_OS_MACOS
+        connect(menu->addAction(tr("在此添加文件或文件夹…")), &QAction::triggered, this,
+                [this, folder] { addFilesOrFolders(folder); });
+#else
+        connect(menu->addAction(tr("在此添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
+        connect(menu->addAction(tr("在此添加文件夹…")), &QAction::triggered, this, [this, folder] { addLocalFolder(folder); });
+#endif
+        QAction *makeSub = menu->addAction(tr("新建子文件夹…"));
+        makeSub->setObjectName(QStringLiteral("newSourceFolder"));
+        connect(makeSub, &QAction::triggered, this, [this, folder] { newFolder(folder); });
+        menu->addSeparator();
+        connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
         connect(menu->addAction(tr("批量校验文件夹…")), &QAction::triggered, this,
                 [this, folder] { emit checksumFolderRequested(folder); });
+        menu->addSeparator();
         if (root) {
-            menu->addSeparator();
             QAction *unlink = menu->addAction(tr("断开关联…"));
             unlink->setObjectName(QStringLiteral("unlinkLocalFolder"));
             connect(unlink, &QAction::triggered, this, [this, folder] { unlinkLocalFolder(folder); });
+        } else {
+            QAction *removeAction = menu->addAction(tr("删除文件夹…"));
+            removeAction->setObjectName(QStringLiteral("removeFolder"));
+            connect(removeAction, &QAction::triggered, this, [this, folder] { removeFolder(folder); });
         }
         return;
     }
@@ -866,7 +891,7 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
         QAction *disconnectAction = menu->addAction(tr("断开在线文件夹…"));
         disconnectAction->setObjectName(QStringLiteral("disconnectRemoteFolder"));
         connect(disconnectAction, &QAction::triggered, this, [this, folder] { disconnectRemoteFolder(folder); });
-    } else if (!online) {
+    } else {
         menu->addSeparator();
         QAction *removeAction = menu->addAction(tr("删除文件夹…"));
         removeAction->setObjectName(QStringLiteral("removeFolder"));
@@ -944,8 +969,25 @@ void FilePanel::fillFileMenu(QMenu *menu, const QString &id)
     connect(menu->addAction(tr("校验文件…")), &QAction::triggered, this, [this, id] { emit checksumFilesRequested({id}); });
 
     menu->addSeparator();
-    if (!m_store->isLinkedFolder(entry.folder))  // 关联目录里的文件跟着电脑上的目录走，移除了刷新又会回来
+    const FileAreaOps::Kind kind = m_areaOps->fileKind(id);
+    if (kind == FileAreaOps::Kind::Loose) {
+        if (m_areaOps->folderKind(entry.folder) == FileAreaOps::Kind::Online && local) {
+            QAction *upload = menu->addAction(tr("上传到在线位置"));
+            upload->setObjectName(QStringLiteral("uploadLooseFile"));
+            connect(upload, &QAction::triggered, this, [this, id] { uploadLooseFile(id); });
+        }
         connect(menu->addAction(tr("从文件区移除…")), &QAction::triggered, this, [this, id] { remove(id); });
+        return;
+    }
+    // 关联文件夹、在线文件夹里的文件：重命名、删除都改真实文件
+    QAction *rename = menu->addAction(tr("重命名…"));
+    rename->setObjectName(QStringLiteral("renameSourceFile"));
+    rename->setEnabled(!m_updating.contains(id));
+    connect(rename, &QAction::triggered, this, [this, id] { renameSourceFile(id); });
+    QAction *removeAction = menu->addAction(tr("删除…"));
+    removeAction->setObjectName(QStringLiteral("deleteSourceFile"));
+    removeAction->setEnabled(!m_updating.contains(id));
+    connect(removeAction, &QAction::triggered, this, [this, id] { deleteFiles({id}); });
 }
 
 void FilePanel::showContextMenu(const QPoint &pos)
@@ -965,8 +1007,12 @@ void FilePanel::showContextMenu(const QPoint &pos)
             connect(menu.addAction(tr("移动到…")), &QAction::triggered, this, &FilePanel::moveSelected);
             connect(menu.addAction(tr("校验 %1 个文件…").arg(selected.size())), &QAction::triggered, this,
                     [this, selected] { emit checksumFilesRequested(selected); });
-            connect(menu.addAction(tr("从文件区移除 %1 个文件…").arg(selected.size())), &QAction::triggered, this,
-                    &FilePanel::deleteSelected);
+            const bool real = std::any_of(selected.cbegin(), selected.cend(), [this](const QString &f) {
+                return m_areaOps->fileKind(f) != FileAreaOps::Kind::Loose;
+            });
+            connect(menu.addAction(real ? tr("删除 %1 个文件…").arg(selected.size())
+                                        : tr("从文件区移除 %1 个文件…").arg(selected.size())),
+                    &QAction::triggered, this, &FilePanel::deleteSelected);
             menu.addSeparator();
             QAction *done = menu.addAction(tr("退出多选"));
             connect(done, &QAction::triggered, this, [this] { setSelecting(false); });
@@ -992,13 +1038,11 @@ void FilePanel::showContextMenu(const QPoint &pos)
     connect(menu.addAction(tr("关联本机文件夹…")), &QAction::triggered, this,
             [this, targetFolder] { linkLocalFolder(targetFolder); });
     menu.addSeparator();
-    if (m_store->isLinkedFolder(targetFolder)) {
+    connect(menu.addAction(targetFolder.isEmpty() ? tr("新建文件夹…") : tr("新建子文件夹…")), &QAction::triggered,
+            this, [this, targetFolder] { newFolder(targetFolder); });
+    if (m_store->isLinkedFolder(targetFolder))
         connect(menu.addAction(tr("刷新当前文件夹")), &QAction::triggered, this,
                 [this, targetFolder] { refreshLinkedFolder(targetFolder, true); });
-    } else {
-        connect(menu.addAction(targetFolder.isEmpty() ? tr("新建文件夹…") : tr("新建子文件夹…")), &QAction::triggered,
-                this, [this, targetFolder] { newFolder(targetFolder); });
-    }
     if (!targetFolder.isEmpty() && !m_store->folderRemote(targetFolder).isEmpty()) {
         QAction *sync = menu.addAction(m_syncingFolders.contains(targetFolder) ? tr("正在读取…") : tr("刷新当前文件夹"));
         sync->setEnabled(!m_syncingFolders.contains(targetFolder));
@@ -1087,9 +1131,21 @@ bool FilePanel::hasDropUrls(const QMimeData *mime) const
 
 bool FilePanel::canDropInto(const QString &targetFolder, const QMimeData *mime) const
 {
-    // 关联本机目录的文件夹只跟着电脑上的目录走：不能往里放、也不能把里面的东西拖出来
-    if (m_store->isLinkedFolder(targetFolder))
-        return false;
+    // 关联文件夹、在线文件夹：电脑上的文件拖进来是复制 / 上传；文件区里的文件拖进来也是(用它在本机的文件)；
+    // 文件区的文件夹不能拖进去
+    if (isSourceFolder(targetFolder)) {
+        if (mime->hasFormat(QLatin1String(kFolderMime)))
+            return false;
+        if (mime->hasFormat(QLatin1String(kFileMime))) {
+            const QStringList ids =
+                QString::fromUtf8(mime->data(QLatin1String(kFileMime))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            return std::any_of(ids.cbegin(), ids.cend(), [this, &targetFolder](const QString &id) {
+                const int idx = m_store->indexOf(id);
+                return idx >= 0 && m_store->at(idx).folder != targetFolder && QFileInfo(m_store->at(idx).path).isFile();
+            });
+        }
+        return hasDropUrls(mime);
+    }
     if (mime->hasFormat(QLatin1String(kFolderMime))) {
         const QString dragged = QString::fromUtf8(mime->data(QLatin1String(kFolderMime)));
         if (dragged.isEmpty())
@@ -1155,6 +1211,22 @@ void FilePanel::dropInto(const QMimeData *mime, const QString &folder)
         const QStringList ids =
             QString::fromUtf8(mime->data(QLatin1String(kFileMime))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         afterDrag([this, ids, folder] {
+            if (isSourceFolder(folder)) {
+                // 复制 / 上传它们在本机的文件；导入的零散文件随之移出文件区(相当于挪过去)
+                QStringList paths;
+                QStringList looseIds;
+                for (const QString &id : ids) {
+                    const int idx = m_store->indexOf(id);
+                    if (idx < 0 || m_store->at(idx).folder == folder || !QFileInfo(m_store->at(idx).path).isFile())
+                        continue;
+                    paths.append(m_store->at(idx).path);
+                    if (m_areaOps->fileKind(id) == FileAreaOps::Kind::Loose)
+                        looseIds.append(id);
+                }
+                if (addToSource(paths, folder) && !looseIds.isEmpty())
+                    m_store->removeFiles(looseIds);
+                return;
+            }
             for (const QString &id : ids)
                 m_store->moveToFolder(id, folder);
         });
@@ -1452,6 +1524,8 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
 
 void FilePanel::addPaths(const QStringList &paths, const QString &folder)
 {
+    if (addToSource(paths, folder))
+        return;
     QStringList files;
     QStringList dirs;
     for (const QString &path : paths) {
@@ -1477,9 +1551,8 @@ void FilePanel::addPaths(const QStringList &paths, const QString &folder)
 }
 
 #ifdef Q_OS_MACOS
-void FilePanel::addFilesOrFolders(const QString &folderArg)
+void FilePanel::addFilesOrFolders(const QString &folder)
 {
-    const QString folder = placeTarget(folderArg);
     QSettings settings;
     const QStringList paths = MacWindow::chooseFilesOrFolders(tr("选择要添加的文件或文件夹(可多选)"), tr("添加"),
                                                               settings.value("files/lastDir").toString());
@@ -1491,26 +1564,28 @@ void FilePanel::addFilesOrFolders(const QString &folderArg)
 }
 #endif
 
-void FilePanel::addFile(const QString &folderArg)
+void FilePanel::addFile(const QString &folder)
 {
-    const QString folder = placeTarget(folderArg);
     QSettings settings;
-    const QString path = QFileDialog::getOpenFileName(this, tr("选择要发送的文件"),
+    const QString path = QFileDialog::getOpenFileName(this, isSourceFolder(folder) ? tr("选择要添加的文件") : tr("选择要发送的文件"),
                                                       settings.value("files/lastDir").toString());
     if (path.isEmpty())
         return;
     settings.setValue("files/lastDir", QFileInfo(path).absolutePath());
+    if (addToSource({path}, folder))
+        return;
     edit(QString(), path, folder);
 }
 
-void FilePanel::addLocalFolder(const QString &folderArg)
+void FilePanel::addLocalFolder(const QString &folder)
 {
-    const QString folder = placeTarget(folderArg);
     QSettings settings;
     const QString dir = QFileDialog::getExistingDirectory(this, tr("选择要添加的文件夹"), settings.value("files/lastDir").toString());
     if (dir.isEmpty())
         return;
     settings.setValue("files/lastDir", dir);
+    if (addToSource({dir}, folder))
+        return;
     const int added = importDirectory(dir, folder);
     if (added == 0)
         QMessageBox::information(this, tr("添加文件夹"), tr("「%1」中没有可添加的新文件").arg(QFileInfo(dir).fileName()));
@@ -1593,9 +1668,10 @@ int FilePanel::importDirectory(const QString &dir, const QString &folder)
     return added;
 }
 
-void FilePanel::newFolder(const QString &parentArg)
+void FilePanel::newFolder(const QString &parent)
 {
-    const QString parent = placeTarget(parentArg);
+    if (newSourceFolder(parent))
+        return;
     bool ok = false;
     const QString prompt = parent.isEmpty()
                                ? tr("文件夹名字(只是文件区里的分类，不会在电脑上建文件夹)：")
@@ -1658,6 +1734,8 @@ void FilePanel::cancelRemoteSyncs(const QString &folder)
 
 void FilePanel::renameFolder(const QString &folder)
 {
+    if (renameSourceFolder(folder))
+        return;
     bool ok = false;
     const QString oldName = FileStore::folderName(folder);
     const QString name = QInputDialog::getText(this, tr("重命名文件夹"), tr("新名称："), QLineEdit::Normal, oldName, &ok).trimmed();
@@ -1667,7 +1745,6 @@ void FilePanel::renameFolder(const QString &folder)
         QMessageBox::warning(this, tr("未重命名"), tr("文件夹名字里不能有 /"));
         return;
     }
-    const QString prevFolder = m_folder;
     const QString parent = FileStore::folderParent(folder);
     const QString renamed = parent.isEmpty() ? name : parent + QLatin1Char('/') + name;
     if (!m_store->renameFolder(folder, name)) {
@@ -1675,6 +1752,11 @@ void FilePanel::renameFolder(const QString &folder)
         return;
     }
     cancelRemoteSyncs(folder);
+    followFolderRename(folder, renamed);
+}
+
+void FilePanel::followFolderRename(const QString &folder, const QString &renamed)
+{
     const QString oldPrefix = folder + QLatin1Char('/');
     QList<QPair<QString, qint64>> movedRefresh;
     for (auto it = m_lastRefresh.begin(); it != m_lastRefresh.end();) {
@@ -1688,14 +1770,16 @@ void FilePanel::renameFolder(const QString &folder)
     for (const auto &item : std::as_const(movedRefresh))
         m_lastRefresh.insert(item.first, item.second);
 
-    if (prevFolder == folder || prevFolder.startsWith(oldPrefix)) {
-        m_folder = renamed + prevFolder.mid(folder.size());
+    if (m_folder == folder || m_folder.startsWith(oldPrefix)) {
+        m_folder = renamed + m_folder.mid(folder.size());
         refresh();
     }
 }
 
 void FilePanel::removeFolder(const QString &folder)
 {
+    if (removeSourceFolder(folder))
+        return;
     const QString prefix = folder + QLatin1Char('/');
     QStringList fileIds;
     QStringList caches;
@@ -2397,6 +2481,10 @@ void FilePanel::remove(const QString &id)
     const int index = m_store->indexOf(id);
     if (index < 0)
         return;
+    if (m_areaOps->fileKind(id) != FileAreaOps::Kind::Loose) {
+        deleteFiles({id});
+        return;
+    }
     const FileEntry entry = m_store->at(index);
     const QString cache = RemoteConnectionStore::cachePath(RemoteRef::parse(entry.remote));
     const bool dropCache = entry.remoteGone && !cache.isEmpty()
@@ -2540,6 +2628,11 @@ void FilePanel::deleteSelected()
     const QStringList ids = selectedFileIds();
     if (ids.isEmpty())
         return;
+    if (std::any_of(ids.cbegin(), ids.cend(), [this](const QString &id) { return m_areaOps->fileKind(id) != FileAreaOps::Kind::Loose; })) {
+        deleteFiles(ids);  // 有关联 / 在线文件：删真实文件，单独确认
+        setSelecting(false);
+        return;
+    }
     const bool all = int(ids.size()) == m_store->count();
     const QString question =
         all ? tr("从文件区移除全部 %1 个文件，文件夹也一起清掉？电脑上的文件不会删").arg(m_store->count())

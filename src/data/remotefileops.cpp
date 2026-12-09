@@ -15,6 +15,8 @@ RemoteFileOps::RemoteFileOps(FileStore *files, RemoteConnectionStore *connection
 
 RemoteFs *RemoteFileOps::open(const QString &connectionId, QString *error)
 {
+    if (m_factory)
+        return m_factory(connectionId, this);
     const auto connection = m_connections ? m_connections->find(connectionId) : std::nullopt;
     if (!connection) {
         *error = tr("所属的在线位置连接已删除");
@@ -158,6 +160,46 @@ void RemoteFileOps::uploadFile(const QString &localFile, const QString &remoteDi
     if (!target.endsWith(QLatin1Char('/')))
         target += QLatin1Char('/');
     fs->upload(localFile, target + QFileInfo(localFile).fileName());
+}
+
+void RemoteFileOps::change(const QString &refText, const std::function<void(RemoteFs *, const QString &)> &start, Done done)
+{
+    const RemoteRef ref = RemoteRef::parse(refText);
+    if (!ref.isValid()) {
+        done(tr("目标不在在线文件夹中"));
+        return;
+    }
+    if (busy(refText)) {
+        done(tr("正在处理此在线位置，请稍后再试"));
+        return;
+    }
+    QString error;
+    RemoteFs *fs = open(ref.connectionId, &error);
+    if (!fs) {
+        done(error);
+        return;
+    }
+    m_jobs.insert(refText, fs);
+    connect(fs, &RemoteFs::changed, this, [this, refText, done](const QString &, const QString &error) {
+        finish(refText);
+        done(error);
+    });
+    start(fs, ref.path);
+}
+
+void RemoteFileOps::makeDir(const QString &ref, Done done)
+{
+    change(ref, [](RemoteFs *fs, const QString &path) { fs->makeDir(path); }, std::move(done));
+}
+
+void RemoteFileOps::removeRemote(const QString &ref, bool isDir, Done done)
+{
+    change(ref, [isDir](RemoteFs *fs, const QString &path) { fs->remove(path, isDir); }, std::move(done));
+}
+
+void RemoteFileOps::renameRemote(const QString &ref, const QString &newPath, bool isDir, Done done)
+{
+    change(ref, [newPath, isDir](RemoteFs *fs, const QString &path) { fs->rename(path, newPath, isDir); }, std::move(done));
 }
 
 void RemoteFileOps::cancelAll()

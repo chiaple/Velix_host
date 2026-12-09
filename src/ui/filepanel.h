@@ -25,6 +25,7 @@ class Breadcrumb;
 class FileStore;
 class QFileSystemWatcher;
 class RemoteFileOps;
+class FileAreaOps;
 class RemoteFolderSync;
 struct FileEntry;
 class RemoteConnectionStore;
@@ -110,7 +111,17 @@ private:
     void edit(const QString &id, const QString &newPath = QString(), const QString &folder = QString());
     void newFolder(const QString &parent = QString());
     void renameFolder(const QString &folder);
+    void followFolderRename(const QString &folder, const QString &renamed);
     void removeFolder(const QString &folder);
+    // 关联文件夹、在线文件夹里的操作落到真实文件上(filepanel_source.cpp)。返回 false 表示不是这两种，照旧只改文件区
+    bool isSourceFolder(const QString &folder) const;
+    bool addToSource(const QStringList &paths, const QString &folder);
+    bool newSourceFolder(const QString &parent);
+    bool renameSourceFolder(const QString &folder);
+    bool removeSourceFolder(const QString &folder);
+    void renameSourceFile(const QString &id);
+    void deleteFiles(const QStringList &ids);
+    void uploadLooseFile(const QString &id);
 
     bool hasDropUrls(const QMimeData *mime) const;
     bool canDropInto(const QString &targetFolder, const QMimeData *mime) const;
@@ -158,6 +169,7 @@ private:
     FileStore *m_store;
     RemoteConnectionStore *m_remote;
     RemoteFileOps *m_ops;
+    FileAreaOps *m_areaOps;
     // 在线文件的本机副本：被改了就刷新列表(标「本机已修改」)，开了自动同步就上传
     QFileSystemWatcher *m_watcher;
     QSet<QString> m_pendingLinked;

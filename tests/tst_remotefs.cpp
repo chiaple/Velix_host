@@ -18,6 +18,7 @@
 #include "comm/remotefs.h"
 #include "comm/smbremote.h"
 #include "data/remotefileops.h"
+#include "data/fileareaops.h"
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
 #include "data/remotefoldersync.h"
@@ -168,6 +169,8 @@ private slots:
     void applyLiveEmitsChangedOnRestoreAndDetach();
     void unsavedMoveRejectedWithoutStrayFolder();
     void disconnectedFolderNotResurrected();
+    void areaOpsLinked();
+    void areaOpsOnline();
     // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
     // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
     void realServer();
@@ -1092,6 +1095,221 @@ void TestRemoteFs::disconnectedFolderNotResurrected()
     QCOMPARE(done.first().at(0).toInt(), 0);
     QCOMPARE(store.count(), 0);
     QVERIFY(!store.folders().contains(nas));
+}
+
+namespace {
+
+// 等 FileAreaOps 的回调
+QString waitFor(const std::function<void(FileAreaOps::Done)> &start)
+{
+    QString result = QStringLiteral("timeout");
+    bool finished = false;
+    start([&](const QString &error) {
+        result = error;
+        finished = true;
+    });
+    QDeadlineTimer deadline(5000);
+    while (!finished && !deadline.hasExpired())
+        QTest::qWait(10);
+    return result;
+}
+
+void writeText(const QString &path, const QByteArray &text)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly))
+        f.write(text);
+}
+
+int findByFile(const FileStore &store, const QString &fileName)
+{
+    for (int i = 0; i < store.count(); ++i)
+        if (QFileInfo(store.at(i).path).fileName() == fileName
+            || RemoteRef::parse(store.at(i).remote).path.section(QLatin1Char('/'), -1) == fileName)
+            return i;
+    return -1;
+}
+
+}  // namespace
+
+// 关联本机目录里的新建、重命名、添加、删除都改电脑上的真实文件
+void TestRemoteFs::areaOpsLinked()
+{
+    QStringList trashed;
+    FileAreaOps::setTrashForTesting([&](const QString &path) {
+        trashed.append(QFileInfo(path).fileName());
+        return QFileInfo(path).isDir() ? QDir(path).removeRecursively() : QFile::remove(path);
+    });
+    QTemporaryDir dir;
+    writeText(dir.filePath("a.txt"), "a");
+    writeText(dir.filePath("sub/b.txt"), "b");
+    FileStore store;
+    store.addFolder(QStringLiteral("L"));
+    store.setFolderLocalPath(QStringLiteral("L"), dir.path());
+    store.syncLinkedFolder(QStringLiteral("L"));
+    QCOMPARE(store.count(), 2);
+    FileAreaOps ops(&store, nullptr);
+    QVERIFY(ops.isSourceRoot(QStringLiteral("L")));
+    QVERIFY(!ops.isSourceRoot(QStringLiteral("L/sub")));
+    QCOMPARE(ops.folderKind(QStringLiteral("L/sub")), FileAreaOps::Kind::Linked);
+
+    QCOMPARE(waitFor([&](auto d) { ops.makeFolder(QStringLiteral("L"), QStringLiteral("新"), d); }), QString());
+    QVERIFY(QFileInfo(dir.filePath("新")).isDir());
+    QVERIFY(store.folders().contains(QStringLiteral("L/新")));
+
+    // 改文件名：标签、编号留着
+    const int a = findByFile(store, "a.txt");
+    FileEntry tagged = store.at(a);
+    tagged.tags = {QStringLiteral("T1")};
+    store.update(a, tagged);
+    QCOMPARE(waitFor([&](auto d) { ops.renameFile(tagged.id, QStringLiteral("c.txt"), d); }), QString());
+    QVERIFY(QFile::exists(dir.filePath("c.txt")));
+    QVERIFY(!QFile::exists(dir.filePath("a.txt")));
+    QCOMPARE(store.at(store.indexOf(tagged.id)).tags, QStringList{QStringLiteral("T1")});
+    QCOMPARE(store.at(store.indexOf(tagged.id)).name, QStringLiteral("c.txt"));
+
+    // 改子文件夹名：里面的文件编号不变、路径跟着换
+    const QString bId = store.at(findByFile(store, "b.txt")).id;
+    QCOMPARE(waitFor([&](auto d) { ops.renameFolder(QStringLiteral("L/sub"), QStringLiteral("sub2"), d); }), QString());
+    QVERIFY(QFile::exists(dir.filePath("sub2/b.txt")));
+    QCOMPARE(store.at(store.indexOf(bId)).folder, QStringLiteral("L/sub2"));
+    QCOMPARE(QDir::cleanPath(store.at(store.indexOf(bId)).path), QDir::cleanPath(dir.filePath("sub2/b.txt")));
+    QVERIFY(!store.folders().contains(QStringLiteral("L/sub")));
+
+    // 添加：复制进目录；同名的跳过
+    QTemporaryDir outside;
+    writeText(outside.filePath("x.bin"), "x");
+    writeText(outside.filePath("pack/y.bin"), "y");
+    writeText(outside.filePath("b.txt"), "other");
+    QStringList skipped;
+    bool added = false;
+    ops.addPaths({outside.filePath("x.bin"), outside.filePath("pack"), outside.filePath("b.txt")}, QStringLiteral("L/sub2"),
+                 [&](const QString &error, const QStringList &s) {
+        QCOMPARE(error, QString());
+        skipped = s;
+        added = true;
+    });
+    QVERIFY(added);
+    QCOMPARE(skipped, QStringList{QStringLiteral("b.txt")});
+    QVERIFY(QFile::exists(dir.filePath("sub2/x.bin")));
+    QVERIFY(QFile::exists(dir.filePath("sub2/pack/y.bin")));
+    QVERIFY(findByFile(store, "y.bin") >= 0);
+    QVERIFY(QFile::exists(outside.filePath("x.bin")));  // 原文件还在
+
+    // 删除：移到回收站，文件区跟着去掉
+    QCOMPARE(waitFor([&](auto d) { ops.removeFiles({tagged.id}, d); }), QString());
+    QVERIFY(!QFile::exists(dir.filePath("c.txt")));
+    QCOMPARE(store.indexOf(tagged.id), -1);
+    QCOMPARE(waitFor([&](auto d) { ops.removeFolder(QStringLiteral("L/sub2"), d); }), QString());
+    QVERIFY(!QFileInfo::exists(dir.filePath("sub2")));
+    QVERIFY(!store.folders().contains(QStringLiteral("L/sub2")));
+    QCOMPARE(store.indexOf(bId), -1);
+    QCOMPARE(trashed, (QStringList{QStringLiteral("c.txt"), QStringLiteral("sub2")}));
+
+    // 根只改文件区里的名字，不动电脑上的目录
+    QVERIFY(!waitFor([&](auto d) { ops.removeFolder(QStringLiteral("L"), d); }).isEmpty());
+    QCOMPARE(waitFor([&](auto d) { ops.renameFolder(QStringLiteral("L"), QStringLiteral("LL"), d); }), QString());
+    QVERIFY(QFileInfo(dir.path()).isDir());
+    QCOMPARE(store.folderLocalPath(QStringLiteral("LL")), QDir::cleanPath(dir.path()));
+    FileAreaOps::setTrashForTesting(nullptr);
+}
+
+// 在线文件夹里的新建、重命名、添加(上传)、删除都在在线位置上做
+void TestRemoteFs::areaOpsOnline()
+{
+    QTemporaryDir remoteRoot;
+    QTemporaryDir cacheHome;
+    qputenv("XDG_CACHE_HOME", cacheHome.path().toUtf8());
+    QStandardPaths::setTestModeEnabled(true);
+    writeText(remoteRoot.filePath("fw/app.bin"), "app");
+    FileStore store;
+    store.addFolder(QStringLiteral("云"));
+    store.setFolderRemote(QStringLiteral("云"), QStringLiteral("x:/"));
+    store.addFolder(QStringLiteral("fw"), QStringLiteral("云"));
+    store.setFolderRemote(QStringLiteral("云/fw"), QStringLiteral("x:/fw"));
+    FileEntry app;
+    app.name = QStringLiteral("app");
+    app.folder = QStringLiteral("云/fw");
+    app.remote = QStringLiteral("x:/fw/app.bin");
+    app.path = RemoteConnectionStore::cachePath(RemoteRef::parse(app.remote));
+    writeText(app.path, "app");  // 已保存到本机
+    app.id = store.add(app);
+
+    RemoteFileOps remote(&store, nullptr);
+    const QString root = remoteRoot.path();
+    remote.setFsFactoryForTesting([root](const QString &, QObject *parent) -> RemoteFs * {
+        return new ThreadedRemoteFs([root] { return std::unique_ptr<BlockingRemote>(new LocalDirRemote(root)); }, parent);
+    });
+    FileAreaOps ops(&store, &remote);
+    QVERIFY(ops.isSourceRoot(QStringLiteral("云")));
+    QCOMPARE(ops.folderKind(QStringLiteral("云/fw")), FileAreaOps::Kind::Online);
+    QCOMPARE(ops.fileKind(app.id), FileAreaOps::Kind::Online);
+    QCOMPARE(store.onlineFolderRef(QStringLiteral("云/fw")), QStringLiteral("x:/fw"));
+
+    QCOMPARE(waitFor([&](auto d) { ops.makeFolder(QStringLiteral("云/fw"), QStringLiteral("新"), d); }), QString());
+    QVERIFY(QFileInfo(remoteRoot.filePath("fw/新")).isDir());
+    QCOMPARE(store.folderRemote(QStringLiteral("云/fw/新")), QStringLiteral("x:/fw/新"));
+
+    QCOMPARE(waitFor([&](auto d) { ops.renameFile(app.id, QStringLiteral("app2.bin"), d); }), QString());
+    QVERIFY(QFile::exists(remoteRoot.filePath("fw/app2.bin")));
+    QCOMPARE(store.at(store.indexOf(app.id)).remote, QStringLiteral("x:/fw/app2.bin"));
+    QCOMPARE(store.at(store.indexOf(app.id)).name, QStringLiteral("app2"));
+    const QString movedCache = RemoteConnectionStore::cachePath(RemoteRef::parse(QStringLiteral("x:/fw/app2.bin")));
+    QCOMPARE(store.at(store.indexOf(app.id)).path, movedCache);  // 本机副本跟着改名
+    QVERIFY(QFile::exists(movedCache));
+
+    QCOMPARE(waitFor([&](auto d) { ops.renameFolder(QStringLiteral("云/fw"), QStringLiteral("fw2"), d); }), QString());
+    QVERIFY(QFile::exists(remoteRoot.filePath("fw2/app2.bin")));
+    QCOMPARE(store.at(store.indexOf(app.id)).remote, QStringLiteral("x:/fw2/app2.bin"));
+    QCOMPARE(store.at(store.indexOf(app.id)).folder, QStringLiteral("云/fw2"));
+    QCOMPARE(store.folderRemote(QStringLiteral("云/fw2")), QStringLiteral("x:/fw2"));
+    QCOMPARE(store.folderRemote(QStringLiteral("云/fw2/新")), QStringLiteral("x:/fw2/新"));
+    QVERIFY(QFile::exists(store.at(store.indexOf(app.id)).path));
+
+    // 添加 = 上传(文件夹连里面的一起)；已有同名的跳过
+    QTemporaryDir outside;
+    writeText(outside.filePath("x.bin"), "x");
+    writeText(outside.filePath("pack/inner/y.bin"), "y");
+    writeText(outside.filePath("app2.bin"), "other");
+    QSignalSpy changed(&ops, &FileAreaOps::onlineFolderChanged);
+    QStringList skipped;
+    QString addError = QStringLiteral("timeout");
+    ops.addPaths({outside.filePath("x.bin"), outside.filePath("pack"), outside.filePath("app2.bin")}, QStringLiteral("云/fw2"),
+                 [&](const QString &error, const QStringList &s) {
+        addError = error;
+        skipped = s;
+    });
+    QTRY_COMPARE_WITH_TIMEOUT(addError, QString(), 5000);
+    QCOMPARE(skipped, QStringList{QStringLiteral("app2.bin")});
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(changed.at(0).at(0).toString(), QStringLiteral("云/fw2"));
+    QVERIFY(QFile::exists(remoteRoot.filePath("fw2/x.bin")));
+    QVERIFY(QFile::exists(remoteRoot.filePath("fw2/pack/inner/y.bin")));
+    QCOMPARE(QFile(remoteRoot.filePath("fw2/app2.bin")).size(), 3);  // 没被覆盖
+
+    // 在线文件夹里的本机文件：上传后换成在线文件
+    FileEntry loose;
+    loose.name = QStringLiteral("x2");
+    loose.folder = QStringLiteral("云");
+    loose.path = outside.filePath("x2.bin");
+    writeText(loose.path, "x2");
+    loose.id = store.add(loose);
+    QCOMPARE(ops.fileKind(loose.id), FileAreaOps::Kind::Loose);
+    QCOMPARE(waitFor([&](auto d) { ops.uploadLoose(loose.id, d); }), QString());
+    QVERIFY(QFile::exists(remoteRoot.filePath("x2.bin")));
+    QCOMPARE(store.indexOf(loose.id), -1);
+
+    // 删除在在线位置上做，本机副本一起删
+    QCOMPARE(waitFor([&](auto d) { ops.removeFiles({app.id}, d); }), QString());
+    QVERIFY(!QFile::exists(remoteRoot.filePath("fw2/app2.bin")));
+    QVERIFY(!QFile::exists(movedCache));
+    QCOMPARE(store.indexOf(app.id), -1);
+    QCOMPARE(waitFor([&](auto d) { ops.removeFolder(QStringLiteral("云/fw2"), d); }), QString());
+    QVERIFY(!QFileInfo::exists(remoteRoot.filePath("fw2")));
+    QVERIFY(!store.folders().contains(QStringLiteral("云/fw2")));
+    QVERIFY(!store.folders().contains(QStringLiteral("云/fw2/新")));
+    QVERIFY(QFileInfo(remoteRoot.path()).isDir());
 }
 
 QTEST_MAIN(TestRemoteFs)

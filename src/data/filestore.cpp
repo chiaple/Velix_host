@@ -361,6 +361,14 @@ bool FileStore::renameFolder(const QString &path, const QString &newName)
     const QString target = joinFolder(folderParent(path), n);
     if (target == path)
         return true;
+    if (!renameFolderOnly(path, target))
+        return false;
+    emit changed();
+    return true;
+}
+
+bool FileStore::renameFolderOnly(const QString &path, const QString &target)
+{
     if (m_folders.contains(target))
         return false;
     // 位置不变，只换名字；里面的子文件夹、文件跟着换
@@ -373,6 +381,70 @@ bool FileStore::renameFolder(const QString &path, const QString &newName)
             file.folder = rebase(file.folder, path, target);
     }
     rebaseFolderRemote(path, target);
+    return true;
+}
+
+QString FileStore::onlineFolderRef(const QString &folder) const
+{
+    QStringList tail;
+    for (QString f = folder; !f.isEmpty(); f = folderParent(f)) {
+        const QString remote = m_folderRemote.value(f);
+        if (!remote.isEmpty()) {
+            QString ref = remote;
+            while (ref.endsWith(QLatin1Char('/')) && !ref.endsWith(QLatin1String(":/")))
+                ref.chop(1);
+            for (auto it = tail.crbegin(); it != tail.crend(); ++it)
+                ref += (ref.endsWith(QLatin1Char('/')) ? QString() : QStringLiteral("/")) + *it;
+            return ref;
+        }
+        tail.append(folderName(f));
+    }
+    return {};
+}
+
+bool FileStore::renameFolderWithSource(const QString &path, const QString &newName)
+{
+    const QString n = newName.trimmed();
+    if (path.isEmpty() || n.isEmpty() || n.contains(QLatin1Char('/')) || !m_folders.contains(path))
+        return false;
+    const QString target = joinFolder(folderParent(path), n);
+    if (target == path)
+        return true;
+    if (m_folders.contains(target))
+        return false;
+    // 换掉前缀：old 本身或 old/… 开头的
+    const auto swap = [](QString &value, const QString &from, const QString &to) {
+        if (from.isEmpty() || from == to)
+            return;
+        if (value == from)
+            value = to;
+        else if (value.startsWith(from + QLatin1Char('/')))
+            value = to + value.mid(from.size());
+    };
+    const QString oldDir = m_folderLocal.value(path);
+    const QString newDir = oldDir.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(oldDir).dir().filePath(n));
+    const QString oldRef = onlineFolderRef(path);
+    QString newRef;
+    if (!oldRef.isEmpty()) {
+        const int slash = oldRef.lastIndexOf(QLatin1Char('/'));
+        newRef = oldRef.left(slash + 1) + n;
+    }
+    const QString prefix = path + QLatin1Char('/');
+    for (auto it = m_folderLocal.begin(); it != m_folderLocal.end(); ++it)
+        if (it.key() == path || it.key().startsWith(prefix))
+            swap(it.value(), oldDir, newDir);
+    for (auto it = m_folderRemote.begin(); it != m_folderRemote.end(); ++it)
+        if (it.key() == path || it.key().startsWith(prefix))
+            swap(it.value(), oldRef, newRef);
+    for (FileEntry &file : m_files) {
+        if (file.folder != path && !file.folder.startsWith(prefix))
+            continue;
+        if (!file.remote.isEmpty())
+            swap(file.remote, oldRef, newRef);
+        else
+            swap(file.path, oldDir, newDir);
+    }
+    renameFolderOnly(path, target);
     emit changed();
     return true;
 }

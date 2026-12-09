@@ -25,6 +25,7 @@
 #include <QTimer>
 #include <QToolButton>
 
+#include "data/fileareaops.h"
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
 #include "data/remotefoldersync.h"
@@ -49,6 +50,7 @@ private slots:
     void removesFolderWithNestedFilesAndCaches();
     void linksLocalDirectory();
     void linkedFolderUiAndWatcher();
+    void linkedFolderEditsRealFiles();
 };
 
 namespace {
@@ -879,6 +881,125 @@ void TestFilePanel::linkedFolderUiAndWatcher()
     QVERIFY(!store.folders().contains(folder));
     QCOMPARE(store.count(), 1);
     QVERIFY(QFile::exists(dir.filePath(QStringLiteral("c.bin"))));
+}
+
+// 菜单里的动作名(右键菜单弹出来后收集，再关掉)
+static QStringList popupActions(QListWidget *list, QListWidgetItem *item)
+{
+    QStringList names;
+    QTimer::singleShot(0, [&names] {
+        if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            for (QAction *action : menu->actions())
+                if (!action->objectName().isEmpty())
+                    names.append(action->objectName());
+            menu->close();
+        }
+    });
+    emit list->customContextMenuRequested(list->viewport()->mapTo(list, list->visualItemRect(item).center()));
+    return names;
+}
+
+// 关联文件夹里的新建、拖入、删除都改电脑上的真实文件
+void TestFilePanel::linkedFolderEditsRealFiles()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    QStringList trashed;
+    FileAreaOps::setTrashForTesting([&](const QString &path) {
+        trashed.append(QFileInfo(path).fileName());
+        return QFile::remove(path);
+    });
+    const auto cleanup = qScopeGuard([] { FileAreaOps::setTrashForTesting(nullptr); });
+
+    QTemporaryDir dir;
+    QVERIFY(QDir().mkpath(dir.filePath(QStringLiteral("sub"))));
+    for (const QString &rel : {QStringLiteral("a.bin"), QStringLiteral("sub/b.bin")}) {
+        QFile f(dir.filePath(rel));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    }
+    FileStore store;
+    FilePanel panel(&store);
+    panel.resize(320, 420);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    const QString folder = panel.linkDirectory(dir.path());
+    QVERIFY(!folder.isEmpty());
+
+    // 子文件夹菜单：能新建、删除
+    panel.openFolder(folder + QStringLiteral("/sub"));
+    auto *more = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
+    emit more->menu()->aboutToShow();
+    QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("newSourceFolder")));
+    QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("removeFolder")));
+
+    // 文件菜单：重命名、删除(不是「从文件区移除」)
+    panel.openFolder(folder);
+    QTRY_VERIFY(list->count() >= 2);
+    QListWidgetItem *fileItem = nullptr;
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->text().contains(QStringLiteral("a.bin")))
+            fileItem = list->item(i);
+    QVERIFY(fileItem);
+    const QStringList actions = popupActions(list, fileItem);
+    QVERIFY2(actions.contains(QStringLiteral("renameSourceFile")), qPrintable(actions.join(',')));
+    QVERIFY(actions.contains(QStringLiteral("deleteSourceFile")));
+
+    // 从电脑上拖文件进来：复制进目录
+    QTemporaryDir outside;
+    {
+        QFile f(outside.filePath(QStringLiteral("new.bin")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("n");
+    }
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(outside.filePath(QStringLiteral("new.bin")))});
+    const QPoint emptyPos(list->viewport()->width() - 5, list->viewport()->height() - 5);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    QDragEnterEvent enter(QPointF(emptyPos), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+#else
+    QDragEnterEvent enter(emptyPos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+#endif
+    QCoreApplication::sendEvent(list->viewport(), &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(QPointF(emptyPos), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(list->viewport(), &drop);
+    QTRY_VERIFY(QFile::exists(dir.filePath(QStringLiteral("new.bin"))));
+    QTRY_COMPARE(store.count(), 3);
+    QVERIFY(QFile::exists(outside.filePath(QStringLiteral("new.bin"))));
+
+    // 删除：确认后移到回收站
+    QString aId;
+    for (int i = 0; i < store.count(); ++i)
+        if (QFileInfo(store.at(i).path).fileName() == QStringLiteral("a.bin"))
+            aId = store.at(i).id;
+    // 通过文件菜单的「删除…」触发
+    QTimer::singleShot(0, [] {
+        if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            for (QAction *action : menu->actions())
+                if (action->objectName() == QStringLiteral("deleteSourceFile")) {
+                    menu->close();
+                    QTimer::singleShot(0, [] {
+                        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                            for (QAbstractButton *b : box->buttons())
+                                if (b->text() == QStringLiteral("删除"))
+                                    b->click();
+                    });
+                    action->trigger();
+                    return;
+                }
+        }
+    });
+    QListWidgetItem *aItem = nullptr;
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->data(FileBrowserDelegate::kIdRole).toString() == aId)
+            aItem = list->item(i);
+    QVERIFY(aItem);
+    emit list->customContextMenuRequested(list->viewport()->mapTo(list, list->visualItemRect(aItem).center()));
+    QTRY_VERIFY(!QFile::exists(dir.filePath(QStringLiteral("a.bin"))));
+    QCOMPARE(store.indexOf(aId), -1);
+    QCOMPARE(trashed, QStringList{QStringLiteral("a.bin")});
 }
 
 int main(int argc, char **argv)

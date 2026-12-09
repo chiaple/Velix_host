@@ -31,7 +31,16 @@ public:
     void download(const QString &fileId, Done done);
     // remoteDir 是 "<连接编号>:<在线目录>"(文件区在线文件夹的 folderRemote)
     void uploadFile(const QString &localFile, const QString &remoteDir, Done done);
+    // 改动在线位置(文件区在线文件夹里的新建、删除、重命名)：ref 是 "<连接编号>:<在线路径>"
+    void makeDir(const QString &ref, Done done);
+    void removeRemote(const QString &ref, bool isDir, Done done);
+    void renameRemote(const QString &ref, const QString &newPath, bool isDir, Done done);
     void cancelAll();
+    // 测试用：按连接编号造在线位置访问(不经连接列表)
+    void setFsFactoryForTesting(std::function<RemoteFs *(const QString &connectionId, QObject *parent)> factory)
+    {
+        m_factory = std::move(factory);
+    }
 
 signals:
     void busyChanged(const QString &fileId);
@@ -39,8 +48,10 @@ signals:
 private:
     RemoteFs *open(const QString &connectionId, QString *error);
     void finish(const QString &fileId);
+    void change(const QString &ref, const std::function<void(RemoteFs *fs, const QString &path)> &start, Done done);
 
     FileStore *m_files;
     RemoteConnectionStore *m_connections;
-    QHash<QString, QPointer<RemoteFs>> m_jobs;  // 文件编号(上传任意文件时是本机路径) → 正在用的连接
+    QHash<QString, QPointer<RemoteFs>> m_jobs;
+    std::function<RemoteFs *(const QString &, QObject *)> m_factory;  // 文件编号(上传任意文件时是本机路径) → 正在用的连接
 };
