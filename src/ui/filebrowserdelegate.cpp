@@ -58,15 +58,15 @@ void drawBadge(QPainter *painter, const QString &icon, const QString &color, con
 
 // 在 area 里从左往右(rightAlign 时贴右边)排标签小方块，放不下的折成「+N」；返回实际占用的宽度
 qreal drawTags(QPainter *painter, const QRectF &area, const QStringList &tags, const QFont &font,
-               bool rightAlign, bool overlay)
+               bool rightAlign, bool overlay, bool onAccent)
 {
     if (tags.isEmpty() || area.width() < 24)
         return 0;
     const QFontMetricsF metrics(font);
-    const qreal height = qMin(area.height(), metrics.height() + 2);
+    const qreal height = qMin(area.height(), metrics.height() + 3);
     const qreal padding = 5, gap = 4;
     auto chipWidth = [&](const QString &text) { return metrics.horizontalAdvance(text) + padding * 2; };
-    const qreal maxChip = qMax<qreal>(36, area.width() * 0.6);
+    const qreal maxChip = qMin(area.width(), qMax<qreal>(48.0, area.width() * 0.7));
 
     QStringList shown;
     QList<qreal> widths;
@@ -101,17 +101,19 @@ qreal drawTags(QPainter *painter, const QRectF &area, const QStringList &tags, c
 
     painter->save();
     painter->setFont(font);
-    QColor background = Theme::color(overlay ? QStringLiteral("tileBg") : QStringLiteral("inputBg"));
+    QColor background = Theme::color(onAccent ? QStringLiteral("tileBg") : QStringLiteral("accentSoft"));
     if (overlay)
-        background.setAlphaF(0.82);
+        background.setAlphaF(0.92);
+    QColor border = Theme::color(QStringLiteral("accent"));
+    border.setAlphaF(0.35);
     qreal x = rightAlign ? area.right() - used : area.left();
     const qreal y = area.center().y() - height / 2;
     for (int i = 0; i < shown.size(); ++i) {
         const QRectF chip(x, y, widths.at(i), height);
-        painter->setPen(Qt::NoPen);
+        painter->setPen(QPen(border, 1));
         painter->setBrush(background);
         painter->drawRoundedRect(chip, 4, 4);
-        painter->setPen(Theme::color(QStringLiteral("mutedText")));
+        painter->setPen(Theme::color(QStringLiteral("text")));
         painter->drawText(chip, Qt::AlignCenter, shown.at(i));
         x += widths.at(i) + gap;
     }
@@ -129,7 +131,7 @@ FileBrowserDelegate::FileBrowserDelegate(QObject *parent)
 QRect FileBrowserDelegate::saveIconRect(View view, const QRect &itemRect)
 {
     if (view == View::List)
-        return QRect(itemRect.right() - 30, itemRect.center().y() - 10, 20, 20);
+        return QRect(itemRect.right() - 30, itemRect.top() + kListRow / 2 - 10, 20, 20);
     return QRect(itemRect.right() - 35, itemRect.top() + 11, 22, 22);
 }
 
@@ -143,12 +145,14 @@ void FileBrowserDelegate::applyView(QListWidget *list, FileBrowserDelegate *dele
         list->setWrapping(true);
         list->setResizeMode(QListView::Adjust);
         list->setMovement(QListView::Static);
+        list->setUniformItemSizes(true);
         list->setSpacing(0);
         list->setGridSize(QSize(thumb, thumb * 2 / 3 + list->fontMetrics().height() + 16));
     } else {
         list->setViewMode(QListView::ListMode);
         list->setFlow(QListView::TopToBottom);
         list->setWrapping(false);
+        list->setUniformItemSizes(false);
         list->setGridSize(QSize());
         list->setSpacing(0);
     }
@@ -156,10 +160,13 @@ void FileBrowserDelegate::applyView(QListWidget *list, FileBrowserDelegate *dele
     list->viewport()->update();
 }
 
-QSize FileBrowserDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const
+QSize FileBrowserDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
-    if (view == View::List)
-        return {0, kListRow};
+    if (view == View::List) {
+        const bool hasTags = !index.data(kIdRole).toString().isEmpty()
+                             && !index.data(kTagsRole).toStringList().isEmpty();
+        return {0, hasTags ? kListRow + 22 : kListRow};
+    }
     return {thumb, imageHeight() + option.fontMetrics.height() + 16};
 }
 
@@ -272,7 +279,7 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         if (showGridTags) {
             const qreal left = thumbRect.left() + (kind == ThumbnailCache::Kind::Video ? 30 : 6);
             drawTags(painter, QRectF(left, thumbRect.bottom() - 6 - chipHeight, thumbRect.right() - 6 - left, chipHeight),
-                     tags, metaFont, false, true);
+                     tags, metaFont, false, true, false);
         }
         if (save != NotOnline) {
             const QRect saveRect = saveIconRect(View::Grid, option.rect);
@@ -300,7 +307,8 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         painter->drawText(textRect, Qt::AlignHCenter | Qt::AlignVCenter,
                           QFontMetrics(nameFont).elidedText(name, Qt::ElideMiddle, int(textRect.width())));
     } else {
-        const QRectF thumbRect(card.left() + 6, card.top() + 4, 44, card.height() - 8);
+        const qreal mainHeight = tags.isEmpty() ? card.height() : qMin(card.height(), qreal(kListRow - 4));
+        const QRectF thumbRect(card.left() + 6, card.top() + 4, 44, mainHeight - 8);
         if (!image.isNull()) {
             drawCover(painter, thumbRect, image, 4);
         } else {
@@ -314,7 +322,7 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         }
         if (kind == ThumbnailCache::Kind::Video && !image.isNull())
             drawBadge(painter, QStringLiteral("video-play"), QStringLiteral("text"), thumbRect.center(), 7);
-        QRectF text(thumbRect.right() + 10, card.top(), card.right() - thumbRect.right() - 20, card.height());
+        QRectF text(thumbRect.right() + 10, card.top(), card.right() - thumbRect.right() - 20, mainHeight);
         if (const QVariant progress = index.data(kProgressRole); progress.isValid())
             drawProgressBar(painter, QRectF(text.left(), card.bottom() - 5, text.width(), 3), progress.toDouble());
         if (save != NotOnline) {
@@ -328,11 +336,6 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         painter->setPen(Theme::color(syncError || save == RemoteGone ? QStringLiteral("danger") : QStringLiteral("mutedText")));
         painter->drawText(text, Qt::AlignRight | Qt::AlignVCenter, meta);
         text.setRight(text.right() - metaWidth - 10);
-        if (!tags.isEmpty()) {
-            const QRectF area(text.right() - text.width() * 0.5, text.top(), text.width() * 0.5, text.height());
-            if (const qreal used = drawTags(painter, area, tags, metaFont, true, false); used > 0)
-                text.setRight(text.right() - used - 8);
-        }
         if (favorite) {
             drawIcon(painter, QStringLiteral("star-filled"), QStringLiteral("warning"), 12,
                      QPointF(text.right() - 6, text.center().y()));
@@ -342,6 +345,11 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         painter->setPen(Theme::color(save == RemoteGone ? QStringLiteral("danger") : QStringLiteral("text")));
         painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
                           QFontMetrics(nameFont).elidedText(name, Qt::ElideMiddle, int(text.width())));
+        if (!tags.isEmpty()) {
+            const QRectF tagRect(thumbRect.right() + 10, card.top() + mainHeight,
+                                 card.right() - thumbRect.right() - 18, card.bottom() - (card.top() + mainHeight) - 3);
+            drawTags(painter, tagRect, tags, metaFont, false, false, selected || dropTarget);
+        }
     }
     painter->restore();
 }

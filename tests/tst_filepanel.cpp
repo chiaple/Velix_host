@@ -641,10 +641,18 @@ void TestFilePanel::displaysTagsInListAndGrid()
     QVERIFY(pItem->data(FileBrowserDelegate::kTagsRole).toStringList().isEmpty());
 
     // 方格与列表视图下实际绘制(包含窄宽度下 +N 折叠分支)
-    QVERIFY(!panel.grab().isNull());
+    const QPixmap gridShot = panel.grab();
+    QVERIFY(!gridShot.isNull());
     panel.setView(FilePanel::View::List);
     QCoreApplication::processEvents();
-    QVERIFY(!panel.grab().isNull());
+    QVERIFY(list->visualItemRect(tItem).height() > list->visualItemRect(pItem).height());
+    const QPixmap listShot = panel.grab();
+    QVERIFY(!listShot.isNull());
+    if (qEnvironmentVariableIsSet("VELIX_SCREENSHOT")) {
+        const QString out = qEnvironmentVariable("VELIX_SCREENSHOT");
+        gridShot.save(out + QStringLiteral("/filepanel_tags_grid.png"));
+        listShot.save(out + QStringLiteral("/filepanel_tags_list.png"));
+    }
 }
 
 int main(int argc, char **argv)
