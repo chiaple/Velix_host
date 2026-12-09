@@ -1529,6 +1529,7 @@
  "在文件夹中显示": "Show in folder",
  "在文件夹中查找": "Find in folder",
  "在文件夹中查找…": "Find in folder…",
+ "在校验计算器中计算这一帧原始字节的校验值": "Calculate the checksum of this frame's raw bytes in the Checksum Calculator",
  "在校验计算器中计算选中内容的校验值": "Calculate the checksum of the selection in the Checksum Calculator",
  "在校验计算器中计算选中文件的校验值": "Calculate the checksums of the selected files in the Checksum Calculator",
  "在此添加文件…": "Add file here…",

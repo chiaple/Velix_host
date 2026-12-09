@@ -36,6 +36,10 @@ public:
 
     void refresh();  // 取新的记录加到表里(定时器调；测试直接调)
 
+signals:
+    // 表格右键「计算校验」：这一帧的原始字节(十六进制，空格分隔)交给校验计算器
+    void checksumDataRequested(const QString &text);
+
 protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
@@ -48,6 +52,8 @@ private:
     void addRow(const FrameLog::Record &record);
     void rebuild();        // 换了过滤方式：按留着的记录重新列
     void showDetails();    // 下面显示选中那一行的详细内容
+    void showTableMenu(const QPoint &pos);
+    const FrameLog::Record *recordForRow(int row) const;
     QString valuesText(const FrameLog::Record &record, bool multiline) const;
 
     QPointer<FrameLog> m_log;  // 程序退出时它可能比这个控件先删掉

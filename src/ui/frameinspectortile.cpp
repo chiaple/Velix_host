@@ -5,6 +5,7 @@
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -123,6 +124,8 @@ FrameInspectorTile::FrameInspectorTile(const QString &title, FrameLog *log, Chan
     m_table->setColumnWidth(2, metrics.horizontalAdvance(QStringLiteral("0000")) + kCellPadding);
     m_table->setColumnWidth(3, metrics.horizontalAdvance(QStringLiteral("00 ")) * 16 + kCellPadding);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, &FrameInspectorTile::showDetails);
+    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_table, &QTableWidget::customContextMenuRequested, this, &FrameInspectorTile::showTableMenu);
 
     m_details->setReadOnly(true);
     m_details->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -300,33 +303,55 @@ void FrameInspectorTile::addRow(const FrameLog::Record &record)
     }
 }
 
+const FrameLog::Record *FrameInspectorTile::recordForRow(int row) const
+{
+    const QTableWidgetItem *first = m_table->item(row, 0);
+    if (!first)
+        return nullptr;
+    const qint64 sequence = first->data(Qt::UserRole).toLongLong();
+    for (const FrameLog::Record &record : m_records) {
+        if (record.sequence == sequence)
+            return &record;
+    }
+    return nullptr;
+}
+
 void FrameInspectorTile::showDetails()
 {
     const QList<QTableWidgetItem *> selected = m_table->selectedItems();
     if (selected.isEmpty())
         return;
-    const QTableWidgetItem *first = m_table->item(selected.first()->row(), 0);
-    if (!first)
+    const FrameLog::Record *record = recordForRow(selected.first()->row());
+    if (!record)
         return;
-    const qint64 sequence = first->data(Qt::UserRole).toLongLong();
-    for (const FrameLog::Record &record : std::as_const(m_records)) {
-        if (record.sequence != sequence)
-            continue;
-        QStringList lines;
-        lines << tr("%1  %2  %3 字节")
-                     .arg(QDateTime::fromMSecsSinceEpoch(record.msecs).toString(QStringLiteral("HH:mm:ss.zzz")),
-                          record.source)
-                     .arg(record.length);
-        lines << hexDump(record.raw);
-        if (record.raw.size() < record.length)
-            lines << tr("…只留了开头 %1 字节").arg(record.raw.size());
-        if (record.kind == FrameLog::Kind::Frame)
-            lines << tr("值：") + QStringLiteral("\n  ") + valuesText(record, true);
-        else if (!record.note.isEmpty())
-            lines << record.note;
-        m_details->setPlainText(lines.join(QLatin1Char('\n')));
+    QStringList lines;
+    lines << tr("%1  %2  %3 字节")
+                 .arg(QDateTime::fromMSecsSinceEpoch(record->msecs).toString(QStringLiteral("HH:mm:ss.zzz")),
+                      record->source)
+                 .arg(record->length);
+    lines << hexDump(record->raw);
+    if (record->raw.size() < record->length)
+        lines << tr("…只留了开头 %1 字节").arg(record->raw.size());
+    if (record->kind == FrameLog::Kind::Frame)
+        lines << tr("值：") + QStringLiteral("\n  ") + valuesText(*record, true);
+    else if (!record->note.isEmpty())
+        lines << record->note;
+    m_details->setPlainText(lines.join(QLatin1Char('\n')));
+}
+
+void FrameInspectorTile::showTableMenu(const QPoint &pos)
+{
+    const QTableWidgetItem *item = m_table->itemAt(pos);
+    const FrameLog::Record *record = item ? recordForRow(item->row()) : nullptr;
+    if (!record || record->raw.isEmpty())
         return;
-    }
+    const QString hex = QString::fromLatin1(record->raw.toHex(' ')).toUpper();
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    QAction *checksum = menu->addAction(tr("计算校验"));
+    checksum->setToolTip(tr("在校验计算器中计算这一帧原始字节的校验值"));
+    connect(checksum, &QAction::triggered, this, [this, hex] { emit checksumDataRequested(hex); });
+    menu->popup(m_table->viewport()->mapToGlobal(pos));
 }
 
 // 保存：{"filter": 0}。表里的内容不存

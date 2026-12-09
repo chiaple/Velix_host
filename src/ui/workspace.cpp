@@ -941,8 +941,11 @@ Tile *Workspace::createTile(const QString &typeName)
         tile = new EnumTile(tr("枚举 %1").arg(number), m_store);
     else if (type == QLatin1String("waterfall"))
         tile = new WaterfallTile(tr("瀑布图 %1").arg(number), m_store, m_window, m_rateMeter);
-    else if (type == QLatin1String("frames") && m_frameLog)
-        tile = new FrameInspectorTile(tr("协议帧 %1").arg(number), m_frameLog, m_store);
+    else if (type == QLatin1String("frames") && m_frameLog) {
+        auto *frames = new FrameInspectorTile(tr("协议帧 %1").arg(number), m_frameLog, m_store);
+        connect(frames, &FrameInspectorTile::checksumDataRequested, this, &Workspace::checksumDataRequested);
+        tile = frames;
+    }
     else if (type == QLatin1String("console") && m_console)
         tile = new ConsoleTile(tr("终端 %1").arg(number), m_console);
     else if ((type == QLatin1String("serial") || type == QLatin1String("send")) && m_console) {

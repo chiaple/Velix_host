@@ -164,7 +164,7 @@ signals:
     void fileUploadBackRequested(const QString &fileId);
     void checksumFilesRequested(const QStringList &fileIds);
     void checksumFolderRequested(const QString &folder);
-    void checksumDataRequested(const QString &text);  // 串口助手里选中的数据
+    void checksumDataRequested(const QString &text);  // 串口助手里选中的数据、协议帧控件里的一帧
     void collapsedChanged(bool collapsed);
     void pageChanged();  // 切换了页面
     void presentRequested(bool on);  // 右键「全屏显示这一页」/「退出全屏」，主窗口去做
