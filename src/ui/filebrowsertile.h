@@ -74,8 +74,10 @@ protected:
     void loadSettings(const QJsonObject &settings) override;
     void fillContextMenu(QMenu *menu) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
+    void scheduleRefresh();
     void refresh();
     void applyView();
     void activate(QListWidgetItem *item);
@@ -102,4 +104,6 @@ private:
     QString m_message;
     bool m_messageError = false;
     QTimer *m_messageTimer;
+    QTimer *m_refreshCooldown = nullptr;
+    bool m_dirty = false;
 };

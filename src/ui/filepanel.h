@@ -187,6 +187,9 @@ private:
 
     QSet<QString> m_updating;
     bool m_dirty = false;
+    QTimer *m_refreshCooldown = nullptr;
+    QTimer *m_watchCooldown = nullptr;
+    bool m_watchDirty = false;
     QSet<QString> m_syncingFolders;
     QHash<QString, QPointer<RemoteFolderSync>> m_activeSyncs;
 

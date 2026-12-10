@@ -106,10 +106,19 @@ FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget
     layout->addWidget(m_status);
     setContent(content);
 
+    m_refreshCooldown = new QTimer(this);
+    m_refreshCooldown->setSingleShot(true);
+    m_refreshCooldown->setInterval(50);
+    connect(m_refreshCooldown, &QTimer::timeout, this, [this] {
+        if (m_dirty) {
+            refresh();
+            m_refreshCooldown->start();
+        }
+    });
     // 缩略图生成好了：重画看得见的部分就行
     connect(ThumbnailCache::instance(), &ThumbnailCache::ready, m_items->viewport(), [this] { m_items->viewport()->update(); });
     if (m_files) {
-        connect(m_files, &FileStore::changed, this, &FileBrowserTile::refresh);
+        connect(m_files, &FileStore::changed, this, &FileBrowserTile::scheduleRefresh);
         // 保存到本机的进度：只改那一项(不重新列)；保存完 / 失败了重新列，换回大小和图标
         connect(m_files, &FileStore::progressChanged, this, [this](const QString &id) {
             if (!m_files->hasProgress(id)) {
@@ -186,8 +195,32 @@ void FileBrowserTile::openFolder(const QString &folder)
         emit folderOpened(m_folder);
 }
 
+void FileBrowserTile::scheduleRefresh()
+{
+    if (!m_folder.isEmpty() && m_files) {
+        const QStringList folders = m_files->folders();
+        while (!m_folder.isEmpty() && !folders.contains(m_folder))
+            m_folder = FileStore::folderParent(m_folder);
+    }
+    if (m_refreshCooldown && m_refreshCooldown->isActive()) {
+        m_dirty = true;
+        return;
+    }
+    refresh();
+    if (m_refreshCooldown)
+        m_refreshCooldown->start();
+}
+
+void FileBrowserTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    if (m_dirty)
+        refresh();
+}
+
 void FileBrowserTile::refresh()
 {
+    m_dirty = false;
     const QString selectedId = m_items->currentItem() ? m_items->currentItem()->data(kIdRole).toString() : QString();
     m_items->clear();
     if (!m_files) {

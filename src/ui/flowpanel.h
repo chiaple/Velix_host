@@ -141,6 +141,11 @@ private:
     QPointer<QFrame> m_glowCard;           // 正在发光(或正在熄灭)的那张卡片；列表重建后会变成空
     QPointer<QWidget> m_glowBorder;        // 盖在那张卡片上画呼吸边框的小控件(卡片删了它跟着没)
     GlowFader *m_runGlow = nullptr;
+    void onFilesChanged();
+    void applyFileChanges();
+    QTimer *m_filesTimer = nullptr;
+    bool m_filesDirty = false;
+    QStringList m_lastFolders;
     QList<QPushButton *> m_runButtons;  // 运行中这些按钮变灰：同一时间只跑一个流程
     QComboBox *m_profileBox;
 };

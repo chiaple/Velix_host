@@ -363,12 +363,36 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
         }
         updateFlowFileProblems();
     });
-    if (m_files)  // 文件区加了、改名了文件：变量的下拉框跟着更新
-        connect(m_files, &FileStore::changed, this, &FlowPanel::rebuild);
+    if (m_files) {  // 文件区变化：流程运行中不重建面板(避免循环打标签时闪烁卡顿)，结束后或防抖后按需更新
+        m_filesTimer = new QTimer(this);
+        m_filesTimer->setSingleShot(true);
+        m_filesTimer->setInterval(120);
+        connect(m_filesTimer, &QTimer::timeout, this, &FlowPanel::applyFileChanges);
+        connect(m_files, &FileStore::changed, this, &FlowPanel::onFilesChanged);
+    }
     connect(m_profiles, &ProfileStore::changed, this, &FlowPanel::rebuildProfiles);
     rebuild();
     rebuildProfiles();
     setRunState(false, QString());
+}
+
+void FlowPanel::onFilesChanged()
+{
+    m_filesDirty = true;
+    if (!m_running && m_filesTimer)
+        m_filesTimer->start();
+}
+
+void FlowPanel::applyFileChanges()
+{
+    if (!m_filesDirty || m_running)
+        return;
+    m_filesDirty = false;
+    const QStringList folders = m_files ? m_files->folders() : QStringList();
+    if (folders != m_lastFolders)
+        rebuild();
+    else
+        updateFlowFileProblems();
 }
 
 void FlowPanel::setRunState(bool running, const QString &path, const QString &flowId)
@@ -391,6 +415,11 @@ void FlowPanel::setRunState(bool running, const QString &path, const QString &fl
     } else {
         m_monitorTimer->stop();
         m_monitorLabel->hide();
+        if (m_filesDirty) {
+            if (m_filesTimer)
+                m_filesTimer->stop();
+            applyFileChanges();
+        }
     }
     updateResumeButton();
     // 空闲时只留上次的结果：状态和「在下面点运行」都不显示；还没跑过就整张卡片不显示
@@ -518,6 +547,8 @@ void FlowPanel::paintRunningCard()
 // 跟指令列表一样，配置一变就整个重做，规则、流程一般就几条
 void FlowPanel::rebuild()
 {
+    m_filesDirty = false;
+    m_lastFolders = m_files ? m_files->folders() : QStringList();
     while (m_rows->count() > 0) {
         QLayoutItem *item = m_rows->takeAt(0);
         if (QWidget *widget = item->widget()) {

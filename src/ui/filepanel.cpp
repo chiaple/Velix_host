@@ -356,13 +356,43 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_thumbSize = qBound(FileBrowserDelegate::kMinThumb, settings.value("files/thumbSize", kDefaultThumb).toInt(),
                          FileBrowserDelegate::kMaxThumb);
 
+    m_refreshCooldown = new QTimer(this);
+    m_refreshCooldown->setSingleShot(true);
+    m_refreshCooldown->setInterval(50);
+    connect(m_refreshCooldown, &QTimer::timeout, this, [this] {
+        if (m_dirty && isVisible()) {
+            refresh();
+            m_refreshCooldown->start();
+        }
+    });
+    m_watchCooldown = new QTimer(this);
+    m_watchCooldown->setSingleShot(true);
+    m_watchCooldown->setInterval(100);
+    connect(m_watchCooldown, &QTimer::timeout, this, [this] {
+        if (m_watchDirty) {
+            m_watchDirty = false;
+            updateWatchedCopies();
+            updateLinkedWatches();
+            m_watchCooldown->start();
+        }
+    });
+    auto scheduleWatches = [this] {
+        if (m_watchCooldown->isActive()) {
+            m_watchDirty = true;
+            return;
+        }
+        m_watchDirty = false;
+        updateWatchedCopies();
+        updateLinkedWatches();
+        m_watchCooldown->start();
+    };
     connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &FilePanel::scheduleRefresh);
     connect(ThumbnailCache::instance(), &ThumbnailCache::ready, m_items->viewport(), [this] { m_items->viewport()->update(); });
     connect(m_store, &FileStore::changed, this, &FilePanel::scheduleRefresh);
     // 在线文件的本机副本被改了：列表标「本机已修改」；开了自动同步就等文件写完(停 1.5 秒)再上传
     m_syncTimer->setSingleShot(true);
     m_syncTimer->setInterval(1500);
-    connect(m_store, &FileStore::changed, this, &FilePanel::updateWatchedCopies);
+    connect(m_store, &FileStore::changed, this, scheduleWatches);
     connect(m_watcher, &QFileSystemWatcher::fileChanged, this, &FilePanel::localCopyChanged);
     connect(m_syncTimer, &QTimer::timeout, this, [this] {
         const QSet<QString> ids = std::exchange(m_pendingSync, {});
@@ -381,7 +411,6 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     });
     m_linkTimer->setSingleShot(true);
     m_linkTimer->setInterval(800);
-    connect(m_store, &FileStore::changed, this, &FilePanel::updateLinkedWatches);
     connect(m_dirWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &dir) {
         const QString clean = QDir::cleanPath(dir);
         for (const QString &f : m_store->folders()) {
@@ -493,10 +522,13 @@ void FilePanel::showMessage(const QString &text, bool error)
 
 void FilePanel::scheduleRefresh()
 {
-    if (isVisible())
-        refresh();
-    else
+    if (!isVisible() || (m_refreshCooldown && m_refreshCooldown->isActive())) {
         m_dirty = true;
+        return;
+    }
+    refresh();
+    if (m_refreshCooldown)
+        m_refreshCooldown->start();
 }
 
 void FilePanel::showEvent(QShowEvent *event)

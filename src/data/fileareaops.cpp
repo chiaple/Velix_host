@@ -407,8 +407,9 @@ void FileAreaOps::removeFiles(const QStringList &ids, Done done)
         case Kind::Linked: {
             QString error;
             if (!moveToTrash(entry.path, &error)) {
-                *next = nullptr;
-                done(error);
+                const Done finished = done;
+                auto keep = std::move(*next);
+                finished(error);
                 return;
             }
             self->m_files->removeFiles({id});

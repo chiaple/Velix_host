@@ -70,6 +70,8 @@ QString FilePanel::linkDirectory(const QString &dir, const QString &parent)
         return QString();
     m_store->setFolderLocalPath(folder, clean);
     const FileStore::LocalSyncResult result = m_store->syncLinkedFolder(folder);
+    updateLinkedWatches();
+    refresh();
     if (!result.error.isEmpty())
         showMessage(result.error, true);
     else
