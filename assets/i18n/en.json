@@ -4678,5 +4678,9 @@
  "－ 删除选中": "－ Delete selected",
  "－ 删除选中字段": "－ Delete selected fields",
  "：%1": ": %1",
- "忽略大小写": "Ignore case"
+ "忽略大小写": "Ignore case",
+ "onConflict 只能是 fail(报错)、skip(跳过该标签)、move(从原文件转移到此文件)或 suffix(自动加编号)": "onConflict must be fail, skip, move, or suffix",
+ "on_conflict 后只能写 fail、skip、move 或 suffix": "on_conflict must be followed by fail, skip, move, or suffix",
+ "冲突时加编号": "append number on conflict",
+ "自动加编号(-2, -3…)": "Append number (-2, -3…)"
 }

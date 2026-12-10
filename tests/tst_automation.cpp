@@ -4436,6 +4436,22 @@ void TestAutomation::fileTagStep()
     QCOMPARE(runFlow(runner, "MissingContinue", &log), FlowRunner::Result::Success);
     QVERIFY(log.contains("接着走"));
 
+    // 冲突时自动加编号：25B2 -> 25B2-2 -> 25B2-3，重跑幂等不漂移
+    addEntry("c.bin", {});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Suffix", "steps": [
+            {"type": "file", "file": "a.bin", "set": "25B2", "onConflict": "suffix"},
+            {"type": "file", "file": "b.bin", "set": "25B2", "onConflict": "suffix"},
+            {"type": "file", "file": "c.bin", "set": "25B2", "onConflict": "suffix"}]}])json"));
+    QCOMPARE(runFlow(runner, "Suffix", &log), FlowRunner::Result::Success);
+    QCOMPARE(tagsOf(0), QStringList{"25B2"});
+    QCOMPARE(tagsOf(1), QStringList{"25B2-2"});
+    QCOMPARE(tagsOf(2), QStringList{"25B2-3"});
+    QCOMPARE(runFlow(runner, "Suffix", &log), FlowRunner::Result::Success);
+    QCOMPARE(tagsOf(0), QStringList{"25B2"});
+    QCOMPARE(tagsOf(1), QStringList{"25B2-2"});
+    QCOMPARE(tagsOf(2), QStringList{"25B2-3"});
+
     Step step;
     QString error;
     QVERIFY(!Step::fromJson(QJsonObject{{"type", "file"}, {"file", "a"}}, step, "x", &error));
@@ -4447,6 +4463,7 @@ void TestAutomation::fileTagStep()
     int line = 0;
     QVERIFY2(FlowCode::parse(QStringLiteral("flow F {\n"
                                             "    file tag \"${F}\" remove \"旧\" remove_prefix \"CRC:\" add \"CRC:${CRC}\" add \"已校验\" on_conflict move on_fail continue\n"
+                                            "    file tag \"${F}\" set \"${CRC}\" on_conflict suffix\n"
                                             "}\n"),
                              &flow, &error, &line),
              qPrintable(error));
@@ -4454,6 +4471,8 @@ void TestAutomation::fileTagStep()
     QCOMPARE(flow.steps[0].tagsRemove, QStringList{"旧"});
     QCOMPARE(flow.steps[0].tagRemovePrefix, QStringLiteral("CRC:"));
     QVERIFY(flow.steps[0].tagConflict == Step::TagConflict::Move && flow.steps[0].continueOnFail);
+    QCOMPARE(flow.steps[1].tagConflict, Step::TagConflict::Suffix);
+    QVERIFY(FlowCode::format(flow).contains(QStringLiteral("on_conflict suffix")));
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file tag \"a\"\n}\n"), &flow, &error, &line));
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    file delete \"a\"\n}\n"), &flow, &error, &line));
 }

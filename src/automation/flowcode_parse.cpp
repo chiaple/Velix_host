@@ -735,8 +735,10 @@ private:
                     step->tagConflict = Step::TagConflict::Skip;
                 else if (consumeIdent(QStringLiteral("move")))
                     step->tagConflict = Step::TagConflict::Move;
+                else if (consumeIdent(QStringLiteral("suffix")))
+                    step->tagConflict = Step::TagConflict::Suffix;
                 else
-                    return fail(peek().line, QObject::tr("on_conflict 后只能写 fail、skip 或 move"));
+                    return fail(peek().line, QObject::tr("on_conflict 后只能写 fail、skip、move 或 suffix"));
             } else if (peekIdent(QStringLiteral("on_fail"))) {
                 if (!parseOnFail(&step->continueOnFail))
                     return false;

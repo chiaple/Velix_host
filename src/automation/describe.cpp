@@ -598,6 +598,8 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
             parts.append(QObject::tr("冲突时跳过"));
         else if (step.tagConflict == Step::TagConflict::Move)
             parts.append(QObject::tr("冲突时转移"));
+        else if (step.tagConflict == Step::TagConflict::Suffix)
+            parts.append(QObject::tr("冲突时加编号"));
         if (step.continueOnFail)
             parts.append(QObject::tr("失败也继续"));
         return parts.join(QStringLiteral(" · "));

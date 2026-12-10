@@ -648,8 +648,10 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             step.tagConflict = Step::TagConflict::Skip;
         else if (conflict == QLatin1String("move"))
             step.tagConflict = Step::TagConflict::Move;
+        else if (conflict == QLatin1String("suffix"))
+            step.tagConflict = Step::TagConflict::Suffix;
         else
-            return fail(QObject::tr("onConflict 只能是 fail(报错)、skip(跳过该标签)或 move(从原文件转移到此文件)"));
+            return fail(QObject::tr("onConflict 只能是 fail(报错)、skip(跳过该标签)、move(从原文件转移到此文件)或 suffix(自动加编号)"));
         step.saveAs = json.value("saveAs").toString().trimmed();
         if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
             return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
@@ -996,7 +998,9 @@ QJsonObject Step::toJson() const
         if (!tagRemovePrefix.isEmpty())
             json.insert("removePrefix", tagRemovePrefix);
         if (tagConflict != TagConflict::Fail)
-            json.insert("onConflict", tagConflict == TagConflict::Skip ? "skip" : "move");
+            json.insert("onConflict", tagConflict == TagConflict::Skip     ? "skip"
+                                      : tagConflict == TagConflict::Move   ? "move"
+                                                                           : "suffix");
         writeFileScope(*this, json);
         if (continueOnFail)
             json.insert("onFail", "continue");

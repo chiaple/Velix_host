@@ -42,7 +42,7 @@ const QSet<QString> &keywords()
         QStringLiteral("foreach"),   QStringLiteral("in"),          QStringLiteral("folder"),
         QStringLiteral("dir"),       QStringLiteral("filter"),      QStringLiteral("recursive"),
         QStringLiteral("add"),       QStringLiteral("remove"),      QStringLiteral("remove_prefix"),
-        QStringLiteral("on_conflict"), QStringLiteral("skip"),      QStringLiteral("move"),
+        QStringLiteral("on_conflict"), QStringLiteral("skip"),      QStringLiteral("move"),     QStringLiteral("suffix"),
         QStringLiteral("ask"),       QStringLiteral("label"),       QStringLiteral("choices"),
         QStringLiteral("checksum_models"), QStringLiteral("file_folders"),
         QStringLiteral("subfolders"), QStringLiteral("newest"),     QStringLiteral("oldest"),

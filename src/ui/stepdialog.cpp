@@ -920,6 +920,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_tagConflict->addItem(tr("按失败处理"));
         m_tagConflict->addItem(tr("跳过该标签"));
         m_tagConflict->addItem(tr("从原文件转移到此文件"));
+        m_tagConflict->addItem(tr("自动加编号(-2, -3…)"));
         m_tagConflict->setCurrentIndex(int(step.tagConflict));
         m_tagConflict->setToolTip(tr("同一标签只能标在一个文件上；要添加的标签已在其他文件上时的处理方式"));
         // 文件是电脑上还不在文件区里的：先导入到普通文件夹再操作
@@ -1468,7 +1469,7 @@ QJsonObject StepDialog::buildJson() const
                 json.insert("remove", remove);
             if (!m_tagPrefix->text().trimmed().isEmpty())
                 json.insert("removePrefix", m_tagPrefix->text().trimmed());
-            static const char *const conflicts[] = {"fail", "skip", "move"};
+            static const char *const conflicts[] = {"fail", "skip", "move", "suffix"};
             json.insert("onConflict", QLatin1String(conflicts[m_tagConflict->currentIndex()]));
         }
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");

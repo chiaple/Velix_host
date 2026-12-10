@@ -188,7 +188,7 @@ struct Step
     // File(#13)：对文件区里的文件 file(编号、名称、标签或本机路径，可带 ${变量})做 fileAction。现在只有 "tag"：
     // 先去掉 tagsRemove 里的和以 tagRemovePrefix 开头的标签，再加上 tagsAdd 里的(都可带 ${变量})。
     // 要加的标签已经在别的文件上时按 tagConflict：报错 / 跳过这个标签 / 从那个文件挪过来
-    enum class TagConflict { Fail, Skip, Move };
+    enum class TagConflict { Fail, Skip, Move, Suffix };
     QString fileAction = QStringLiteral("tag");
     QStringList tagsAdd;
     QStringList tagsRemove;

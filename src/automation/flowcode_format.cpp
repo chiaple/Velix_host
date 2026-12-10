@@ -475,6 +475,8 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
                     line += QStringLiteral(" on_conflict skip");
                 else if (step.tagConflict == Step::TagConflict::Move)
                     line += QStringLiteral(" on_conflict move");
+                else if (step.tagConflict == Step::TagConflict::Suffix)
+                    line += QStringLiteral(" on_conflict suffix");
             }
             if (step.continueOnFail)
                 line += QStringLiteral(" on_fail continue");

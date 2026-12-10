@@ -320,6 +320,20 @@ bool FlowRunner::runTagStep(const Step &step, int index, QString *error)
                                 QStringLiteral("warning"));
                 continue;
             }
+            if (step.tagConflict == Step::TagConflict::Suffix) {
+                QString unique;
+                for (int n = 2;; ++n) {
+                    const QString candidate = QStringLiteral("%1-%2").arg(tag).arg(n);
+                    if (!tags.contains(candidate) && !adding.contains(candidate)
+                        && m_files->tagOwner(candidate, entry.id) < 0) {
+                        unique = candidate;
+                        break;
+                    }
+                }
+                adding.append(unique);
+                owners.append(-1);
+                continue;
+            }
         }
         adding.append(tag);
         owners.append(owner);
