@@ -53,6 +53,7 @@ private slots:
     void variablePromptFillsValues();
     void variablePromptRejectsInvalid();
     void extensionStepForm();
+    void matchEditorKeepsIgnoreCase();
 };
 
 static QPushButton *okButton(QWidget *dialog)
@@ -972,4 +973,37 @@ void TestAutomationUi::extensionStepForm()
     QVERIFY2(text.startsWith(QStringLiteral("REG = acme.readReg：")) && text.contains(QStringLiteral("mode = RTU"))
                  && text.endsWith(QStringLiteral("(已不再支持)")),
              qPrintable(text));
+}
+
+// 条件判断与关键字提取的「忽略大小写」在界面上可见、可切，且打开再确定不会抹掉 nocase
+void TestAutomationUi::matchEditorKeepsIgnoreCase()
+{
+    Step step;
+    step.type = Step::Type::If;
+    step.variable = QStringLiteral("FLASH_CRC");
+    step.extract.mode = Extract::Mode::AfterKeyword;
+    step.extract.keyword = QStringLiteral("INV Flash CRC");
+    step.extract.caseSensitive = false;
+    step.condition.op = Condition::Op::NotEqual;
+    step.condition.expected = QStringLiteral("${FLASH_TARGET}");
+    step.condition.caseSensitive = false;
+
+    StepDialog dialog(step, {}, {}, nullptr, nullptr, {{QStringLiteral("FLASH_TARGET"), QStringLiteral("C1B8")}});
+    auto *condIgnore = dialog.findChild<QCheckBox *>(QStringLiteral("matchIgnoreCase"));
+    auto *extIgnore = dialog.findChild<QCheckBox *>(QStringLiteral("extractIgnoreCase"));
+    QVERIFY(condIgnore && extIgnore);
+    QVERIFY(condIgnore->isChecked());
+    QVERIFY(extIgnore->isChecked());
+
+    // 直接保存：两处 caseSensitive = false 必须原样保留
+    const Step kept = dialog.step();
+    QVERIFY(!kept.condition.caseSensitive);
+    QVERIFY(!kept.extract.caseSensitive);
+
+    // 取消勾选后再保存：恢复区分大小写
+    condIgnore->setChecked(false);
+    extIgnore->setChecked(false);
+    const Step sensitive = dialog.step();
+    QVERIFY(sensitive.condition.caseSensitive);
+    QVERIFY(sensitive.extract.caseSensitive);
 }

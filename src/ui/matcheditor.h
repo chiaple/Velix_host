@@ -8,6 +8,7 @@
 #include "automation/extractor.h"
 #include "automation/variables.h"
 
+class QCheckBox;
 class QComboBox;
 class QFormLayout;
 class QLabel;
@@ -18,9 +19,9 @@ class VariableField;
 // "从一行里取什么、跟什么比"的表单：等待步骤、判断步骤、触发规则都用它。
 //
 //   取值方式 [关键字后面 ▾]
-//   关键字   [INV Flash CRC]
+//   关键字   [INV Flash CRC]  [✓ 忽略大小写]
 //   从第几位 [6]   取几位 [6]     (关键字后面的空格、冒号都算一位，原样数)
-//   条件     [不等于 ▾]  [0x1234]  [变量 ▾] [按数值 ▾]   (「变量」选了，目标值那格变成「变量 X · 现在是 …」)
+//   条件     [不等于 ▾]  [0x1234]  [变量 ▾] [按数值 ▾] [✓ 忽略大小写]
 //   试一下   [把设备发的一行粘贴到这里]
 //            取到 "0xb76a" → 满足
 //
@@ -52,7 +53,10 @@ private:
 
     QFormLayout *m_form;
     QComboBox *m_mode;
+    QWidget *m_keywordRow;
     QLineEdit *m_keyword;
+    QCheckBox *m_extractIgnoreCase;
+    bool m_regexCaseSensitive = true;
     QSpinBox *m_position;  // 关键字后面第几位(从 1 数)
     QLineEdit *m_delimiter;
     QSpinBox *m_index;
@@ -65,6 +69,7 @@ private:
     VariableField *m_expected;  // 目标值：手写，或者选一个变量
     Automation::Variables m_variables;
     QComboBox *m_compare;
+    QCheckBox *m_ignoreCase;
     QLineEdit *m_sample;
     QLabel *m_result;
 };

@@ -4677,5 +4677,6 @@
  "，松手回中": ", returns to center on release",
  "－ 删除选中": "－ Delete selected",
  "－ 删除选中字段": "－ Delete selected fields",
- "：%1": ": %1"
+ "：%1": ": %1",
+ "忽略大小写": "Ignore case"
 }

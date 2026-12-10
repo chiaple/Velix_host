@@ -1,5 +1,6 @@
 #include "ui/matcheditor.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QFormLayout>
@@ -69,7 +70,9 @@ MatchEditor::MatchEditor(QWidget *parent)
     : QWidget(parent)
     , m_form(new QFormLayout(this))
     , m_mode(new QComboBox(this))
-    , m_keyword(new QLineEdit(this))
+    , m_keywordRow(new QWidget(this))
+    , m_keyword(new QLineEdit(m_keywordRow))
+    , m_extractIgnoreCase(new QCheckBox(tr("忽略大小写"), m_keywordRow))
     , m_position(new QSpinBox(this))
     , m_delimiter(new QLineEdit(this))
     , m_index(new QSpinBox(this))
@@ -81,6 +84,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     , m_op(new QComboBox(this))
     , m_expected(new VariableField(this))
     , m_compare(new QComboBox(this))
+    , m_ignoreCase(new QCheckBox(tr("忽略大小写"), this))
     , m_sample(new QLineEdit(this))
     , m_result(new QLabel(this))
 {
@@ -107,6 +111,12 @@ MatchEditor::MatchEditor(QWidget *parent)
 
     m_keyword->setPlaceholderText(tr("例如 INV Flash CRC"));
     m_keyword->setToolTip(tr("提取关键字之后的内容"));
+    m_extractIgnoreCase->setObjectName(QStringLiteral("extractIgnoreCase"));
+    auto *keywordLayout = new QHBoxLayout(m_keywordRow);
+    keywordLayout->setContentsMargins(0, 0, 0, 0);
+    keywordLayout->addWidget(m_keyword, 1);
+    keywordLayout->addWidget(m_extractIgnoreCase);
+
     m_position->setRange(0, 9999);
     m_position->setValue(1);
     m_position->setSpecialValueText(tr("自动(跳过空格和 : =)"));  // 0：老配置的取法
@@ -134,6 +144,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_compare->addItem(tr("按数值"), "number");
     m_compare->setToolTip(tr("按数值：0x1234、0X1234、4660 都算相等\n"
                              "自动：大于小于按数值，等于不等于按文字"));
+    m_ignoreCase->setObjectName(QStringLiteral("matchIgnoreCase"));
 
     m_sample->setFont(mono);
     m_sample->setMinimumWidth(320);
@@ -147,10 +158,11 @@ MatchEditor::MatchEditor(QWidget *parent)
     conditionRow->addWidget(m_op);
     conditionRow->addWidget(m_expected, 1);
     conditionRow->addWidget(m_compare);
+    conditionRow->addWidget(m_ignoreCase);
 
     m_form->setContentsMargins(0, 0, 0, 0);
     m_form->addRow(tr("取值方式"), m_mode);
-    m_form->addRow(tr("关键字"), m_keyword);
+    m_form->addRow(tr("关键字"), m_keywordRow);
     m_form->addRow(tr("起始位置"), m_position);
     m_form->addRow(tr("分隔符"), m_delimiter);
     m_form->addRow(tr("段序号"), m_index);
@@ -172,6 +184,8 @@ MatchEditor::MatchEditor(QWidget *parent)
     connect(m_channel, &QComboBox::currentTextChanged, this, &MatchEditor::refresh);
     for (QSpinBox *spin : {m_index, m_offset, m_length, m_position})
         connect(spin, &QSpinBox::valueChanged, this, &MatchEditor::refresh);
+    connect(m_ignoreCase, &QCheckBox::toggled, this, &MatchEditor::refresh);
+    connect(m_extractIgnoreCase, &QCheckBox::toggled, this, &MatchEditor::refresh);
 
     refresh();
 }
@@ -183,6 +197,8 @@ void MatchEditor::setValue(const Extract &extract, const Condition &condition)
     const QJsonObject c = condition.toJson();
     m_mode->setCurrentIndex(qMax(0, m_mode->findData(e.value("mode").toString())));
     m_keyword->setText(extract.keyword);
+    m_extractIgnoreCase->setChecked(!extract.caseSensitive);
+    m_regexCaseSensitive = extract.caseSensitive;
     m_position->setValue(extract.position);
     m_delimiter->setText(extract.delimiter);
     m_index->setValue(extract.index);
@@ -194,6 +210,7 @@ void MatchEditor::setValue(const Extract &extract, const Condition &condition)
     m_op->setCurrentIndex(qMax(0, m_op->findData(c.value("op").toString())));
     m_expected->setText(condition.expected);
     m_compare->setCurrentIndex(qMax(0, m_compare->findData(c.value("compare").toString())));
+    m_ignoreCase->setChecked(!condition.caseSensitive);
     refresh();
 }
 
@@ -207,6 +224,8 @@ bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) 
         e.insert("keyword", m_keyword->text());
         e.insert("position", m_position->value());
         e.insert("length", m_length->value());
+        if (m_extractIgnoreCase->isChecked())
+            e.insert("caseSensitive", false);
     } else if (mode == QLatin1String("split")) {
         e.insert("delimiter", m_delimiter->text());
         e.insert("index", m_index->value());
@@ -215,6 +234,8 @@ bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) 
         e.insert("length", m_length->value());
     } else if (mode == QLatin1String("regex")) {
         e.insert("pattern", m_pattern->text());
+        if (!m_regexCaseSensitive)
+            e.insert("caseSensitive", false);
     } else if (mode == QLatin1String("json")) {
         e.insert("path", m_path->text());
     } else if (mode == QLatin1String("channel")) {
@@ -227,6 +248,8 @@ bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) 
         c.insert("expected", m_expected->text());
     if (comparesValues(op) && !m_compare->currentData().toString().isEmpty())
         c.insert("compare", m_compare->currentData().toString());
+    if (needsExpected(op) && mode != QLatin1String("channel") && m_ignoreCase->isChecked())
+        c.insert("caseSensitive", false);
 
     Extract parsedExtract;
     Condition parsedCondition;
@@ -256,7 +279,7 @@ void MatchEditor::refresh()
     // 只显示当前取值方式要填的项。setRowVisible：Qt 6.4 起有，整行(标签 + 输入框)一起藏
     const QString mode = m_mode->currentData().toString();
     const bool keyword = mode == QLatin1String("after_keyword");
-    m_form->setRowVisible(m_keyword, keyword);
+    m_form->setRowVisible(m_keywordRow, keyword);
     m_form->setRowVisible(m_position, keyword);
     m_form->setRowVisible(m_delimiter, mode == QLatin1String("split"));
     m_form->setRowVisible(m_index, mode == QLatin1String("split"));
@@ -273,6 +296,7 @@ void MatchEditor::refresh()
     const QString op = m_op->currentData().toString();
     m_expected->setVisible(needsExpected(op));
     m_compare->setVisible(comparesValues(op));
+    m_ignoreCase->setVisible(needsExpected(op) && !channel && m_compare->currentData().toString() != QLatin1String("number"));
     m_expected->setPlaceholderText(op == QLatin1String("regex") ? tr("正则表达式")
                                    : channel                    ? tr("目标值，例如 80")
                                                                 : tr("目标值，例如 0x1234"));
