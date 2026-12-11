@@ -90,23 +90,34 @@ public:
     static constexpr int kBadgePadX = 6;
     static constexpr int kBadgeMinW = 34;
 
-    static int badgeWidth(const QFont &baseFont)
+    static QFont smallBadgeFont(const QFont &baseFont)
     {
-        QFont badgeFont = baseFont;
-        badgeFont.setPointSizeF(qMax(8.0, baseFont.pointSizeF() - 1.5));
-        const QFontMetrics bfm(badgeFont);
-        const int maxText = qMax(qMax(bfm.horizontalAdvance(kindLabel(QStringLiteral("tag"))),
-                                      bfm.horizontalAdvance(kindLabel(QStringLiteral("file")))),
-                                 bfm.horizontalAdvance(kindLabel(QStringLiteral("choice"))));
-        return qMax(kBadgeMinW, maxText + kBadgePadX * 2);
+        QFont font = baseFont;
+        font.setPointSizeF(qMax(8.0, baseFont.pointSizeF() - 1.5));
+        return font;
     }
 
-    static int rowWidth(const QFont &baseFont, const QString &value, const QString &detail)
+    static QString badgeText(const QString &kind, const QString &value)
+    {
+        return kind == QLatin1String("tag") ? value : kindLabel(kind);
+    }
+
+    static int badgeWidth(const QFont &baseFont, const QString &text)
+    {
+        const QFontMetrics bfm(smallBadgeFont(baseFont));
+        return qMax(kBadgeMinW, bfm.horizontalAdvance(text) + kBadgePadX * 2);
+    }
+
+    static int rowWidth(const QFont &baseFont, const QString &value, const QString &detail,
+                        const QString &kind)
     {
         const QFontMetrics fm(baseFont);
-        int w = kPadX * 2 + badgeWidth(baseFont) + kBadgeGap + fm.horizontalAdvance(value);
+        const QString badge = badgeText(kind, value);
+        int w = kPadX * 2 + badgeWidth(baseFont, badge) + kBadgeGap;
+        if (kind != QLatin1String("tag"))
+            w += fm.horizontalAdvance(value);
         if (!detail.isEmpty())
-            w += fm.horizontalAdvance(QStringLiteral("  ·  ") + detail);
+            w += fm.horizontalAdvance((kind == QLatin1String("tag") ? QString() : QStringLiteral("  ·  ")) + detail);
         return w;
     }
 
@@ -115,7 +126,8 @@ public:
         const QFontMetrics fm(option.font);
         const QString value = index.data(Qt::DisplayRole).toString();
         const QString detail = index.data(DetailRole).toString();
-        return {rowWidth(option.font, value, detail), qMax(26, fm.height() + 8)};
+        const QString kind = index.data(KindRole).toString();
+        return {rowWidth(option.font, value, detail, kind), qMax(26, fm.height() + 8)};
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -137,10 +149,10 @@ public:
         const QString detail = index.data(DetailRole).toString();
 
         // 左侧固定宽度角标：一眼区分「标签 / 文件 / 可选」
-        QFont badgeFont = option.font;
-        badgeFont.setPointSizeF(qMax(8.0, option.font.pointSizeF() - 1.5));
-        const int bw = badgeWidth(option.font);
-        const int bh = qMin(r.height() - 6, QFontMetrics(badgeFont).height() + 4);
+        const QFont pillFont = smallBadgeFont(option.font);
+        const QString pillText = badgeText(kind, value);
+        const int bw = badgeWidth(option.font, pillText);
+        const int bh = qMin(r.height() - 6, QFontMetrics(pillFont).height() + 4);
         const QRect badgeRect(r.left() + kPadX, r.top() + (r.height() - bh) / 2, bw, bh);
 
         QColor badgeBg = Theme::color(QStringLiteral("buttonBg"));
@@ -155,9 +167,9 @@ public:
         painter->setPen(Qt::NoPen);
         painter->setBrush(badgeBg);
         painter->drawRoundedRect(badgeRect, 4, 4);
-        painter->setFont(badgeFont);
+        painter->setFont(pillFont);
         painter->setPen(badgeFg);
-        painter->drawText(badgeRect, Qt::AlignCenter, kindLabel(kind));
+        painter->drawText(badgeRect, Qt::AlignCenter, pillText);
 
         // 右侧主值 + 灰色关联说明
         const int textLeft = badgeRect.right() + 1 + kBadgeGap;
@@ -165,24 +177,33 @@ public:
         const int availW = qMax(0, textRight - textLeft);
         painter->setFont(option.font);
         const QFontMetrics fm(option.font);
-        const int valueFullW = fm.horizontalAdvance(value);
-
-        if (detail.isEmpty() || valueFullW >= availW - 24) {
-            const QString elided = fm.elidedText(value, Qt::ElideMiddle, availW);
-            painter->setPen(Theme::color(QStringLiteral("text")));
-            painter->drawText(QRect(textLeft, r.top(), availW, r.height()),
-                              Qt::AlignVCenter | Qt::AlignLeft, elided);
+        if (kind == QLatin1String("tag")) {
+            // 标签值已经在左侧蓝色胶囊里，右边只显示关联文件
+            if (!detail.isEmpty()) {
+                painter->setPen(Theme::color(QStringLiteral("mutedText")));
+                painter->drawText(QRect(textLeft, r.top(), availW, r.height()),
+                                  Qt::AlignVCenter | Qt::AlignLeft,
+                                  fm.elidedText(detail, Qt::ElideMiddle, availW));
+            }
         } else {
-            painter->setPen(Theme::color(QStringLiteral("text")));
-            painter->drawText(QRect(textLeft, r.top(), valueFullW, r.height()),
-                              Qt::AlignVCenter | Qt::AlignLeft, value);
-            const QString sep = QStringLiteral("  ·  ");
-            const int detailLeft = textLeft + valueFullW;
-            const int detailAvail = qMax(0, textRight - detailLeft);
-            const QString elidedDetail = fm.elidedText(sep + detail, Qt::ElideMiddle, detailAvail);
-            painter->setPen(Theme::color(QStringLiteral("mutedText")));
-            painter->drawText(QRect(detailLeft, r.top(), detailAvail, r.height()),
-                              Qt::AlignVCenter | Qt::AlignLeft, elidedDetail);
+            const int valueFullW = fm.horizontalAdvance(value);
+            if (detail.isEmpty() || valueFullW >= availW - 24) {
+                const QString elided = fm.elidedText(value, Qt::ElideMiddle, availW);
+                painter->setPen(Theme::color(QStringLiteral("text")));
+                painter->drawText(QRect(textLeft, r.top(), availW, r.height()),
+                                  Qt::AlignVCenter | Qt::AlignLeft, elided);
+            } else {
+                painter->setPen(Theme::color(QStringLiteral("text")));
+                painter->drawText(QRect(textLeft, r.top(), valueFullW, r.height()),
+                                  Qt::AlignVCenter | Qt::AlignLeft, value);
+                const QString sep = QStringLiteral("  ·  ");
+                const int detailLeft = textLeft + valueFullW;
+                const int detailAvail = qMax(0, textRight - detailLeft);
+                const QString elidedDetail = fm.elidedText(sep + detail, Qt::ElideMiddle, detailAvail);
+                painter->setPen(Theme::color(QStringLiteral("mutedText")));
+                painter->drawText(QRect(detailLeft, r.top(), detailAvail, r.height()),
+                                  Qt::AlignVCenter | Qt::AlignLeft, elidedDetail);
+            }
         }
 
         painter->restore();
@@ -264,7 +285,8 @@ void attach(QLineEdit *edit,
             const QModelIndex idx = model->index(r, 0);
             maxW = qMax(maxW, CandidateDelegate::rowWidth(popup->font(),
                                                           idx.data(Qt::DisplayRole).toString(),
-                                                          idx.data(DetailRole).toString()));
+                                                          idx.data(DetailRole).toString(),
+                                                          idx.data(KindRole).toString()));
         }
         const int scrollW = popup->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, popup);
         // 不再固定 520px：长标签 / 文件名按屏幕可用宽度展开，超出屏幕才截断
