@@ -721,6 +721,11 @@ void MainWindow::connectSending()
     connect(m_workspace, &Workspace::fileSaveRequested, m_filePanel, &FilePanel::saveToLocal);
     connect(m_workspace, &Workspace::fileReleaseRequested, m_filePanel, &FilePanel::releaseLocal);
     connect(m_workspace, &Workspace::fileUploadBackRequested, m_filePanel, &FilePanel::uploadToCloud);
+    // 文件管理器控件顶上的按钮：添加文件 / 文件夹、关联本机文件夹、在线位置，都交给文件区去做
+    connect(m_workspace, &Workspace::fileAddRequested, m_filePanel, &FilePanel::addFile);
+    connect(m_workspace, &Workspace::fileAddFolderRequested, m_filePanel, &FilePanel::addLocalFolder);
+    connect(m_workspace, &Workspace::fileLinkFolderRequested, m_filePanel, &FilePanel::linkLocalFolder);
+    connect(m_workspace, &Workspace::remoteLocationsRequested, m_filePanel, &FilePanel::openRemote);
     // 校验计算器(#12)：文件区、文件管理器右键过来的文件 / 文件夹
     const auto checksumFiles = [this](const QStringList &ids) {
         checksumWindow()->addFileEntries(ids);

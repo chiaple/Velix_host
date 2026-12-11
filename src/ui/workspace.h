@@ -162,6 +162,11 @@ signals:
     void fileSaveRequested(const QString &fileId);
     void fileReleaseRequested(const QString &fileId);
     void fileUploadBackRequested(const QString &fileId);
+    // 文件管理器控件顶上的添加文件 / 添加文件夹 / 关联本机文件夹 / 在线位置：主窗口交给文件区去做
+    void fileAddRequested(const QString &folder);
+    void fileAddFolderRequested(const QString &folder);
+    void fileLinkFolderRequested(const QString &parent);
+    void remoteLocationsRequested(const QString &folder);
     void checksumFilesRequested(const QStringList &fileIds);
     void checksumFolderRequested(const QString &folder);
     void checksumDataRequested(const QString &text);  // 串口助手里选中的数据、协议帧控件里的一帧

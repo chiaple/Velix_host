@@ -824,6 +824,10 @@ Tile *Workspace::createTile(const QString &typeName)
         connect(browser, &FileBrowserTile::saveRequested, this, &Workspace::fileSaveRequested);
         connect(browser, &FileBrowserTile::releaseRequested, this, &Workspace::fileReleaseRequested);
         connect(browser, &FileBrowserTile::uploadBackRequested, this, &Workspace::fileUploadBackRequested);
+    connect(browser, &FileBrowserTile::addFilesRequested, this, &Workspace::fileAddRequested);
+    connect(browser, &FileBrowserTile::addFolderRequested, this, &Workspace::fileAddFolderRequested);
+    connect(browser, &FileBrowserTile::linkFolderRequested, this, &Workspace::fileLinkFolderRequested);
+    connect(browser, &FileBrowserTile::remoteRequested, this, &Workspace::remoteLocationsRequested);
         connect(browser, &FileBrowserTile::checksumFilesRequested, this, &Workspace::checksumFilesRequested);
         connect(browser, &FileBrowserTile::checksumFolderRequested, this, &Workspace::checksumFolderRequested);
         tile = browser;

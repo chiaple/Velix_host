@@ -65,9 +65,15 @@ signals:
     void saveRequested(const QString &fileId);
     void releaseRequested(const QString &fileId);
     void uploadBackRequested(const QString &fileId);
-    // 右键「校验文件…」「批量校验文件夹…」：工作台转给主窗口的校验计算器
+    // 右下角「校验文件…」「批量校验文件夹…」：工作台转给主窗口的校验计算器
     void checksumFilesRequested(const QStringList &fileIds);
     void checksumFolderRequested(const QString &folder);
+    // 顶上那两个按钮(跟侧边栏文件区一样)：添加电脑上的文件 / 文件夹、在线位置。
+    // 对话框和实际的文件区操作归文件区管，控件只把「加什么、加到哪个文件夹」发出去
+    void addFilesRequested(const QString &folder);
+    void addFolderRequested(const QString &folder);
+    void linkFolderRequested(const QString &parent);
+    void remoteRequested(const QString &folder);
 
 protected:
     QJsonObject saveSettings() const override;
@@ -99,6 +105,8 @@ private:
     QToolButton *m_favorites;
     QToolButton *m_grid;
     QToolButton *m_list;
+    QToolButton *m_add = nullptr;     // 添加文件 / 文件夹(带菜单)
+    QToolButton *m_remote = nullptr;  // 在线位置
     QListWidget *m_items;
     QLabel *m_status;
     QString m_message;

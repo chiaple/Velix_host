@@ -69,6 +69,44 @@ FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget
     connect(m_grid, &QToolButton::clicked, this, [this] { setView(View::Grid); });
     connect(m_list, &QToolButton::clicked, this, [this] { setView(View::List); });
 
+    // 跟侧边栏文件区一样的两个按钮：添加电脑上的文件 / 文件夹(弹菜单)、在线位置。
+    // 界面里头一个框式的按钮(底色、边框都在 theme.qss 里按这个 objectName 定义)
+    auto makeBoxButton = [this](const QString &icon, const QString &tip) {
+        auto *button = new QToolButton(this);
+        button->setToolTip(tip);
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        button->setFixedHeight(m_search->sizeHint().height());
+        Theme::setButtonIcon(button, icon, QStringLiteral("iconText"), 14, QStringLiteral("accent"));
+        return button;
+    };
+    m_add = makeBoxButton(QStringLiteral("plus"),
+                          tr("添加电脑上的文件或文件夹(固件、配置文件……添加后终端和流程均可选用)"));
+    m_add->setObjectName(QStringLiteral("addFiles"));
+    m_add->setPopupMode(QToolButton::InstantPopup);
+    auto *addMenu = new QMenu(m_add);
+#ifdef Q_OS_MACOS
+    connect(addMenu->addAction(tr("添加文件或文件夹…")), &QAction::triggered, this,
+            [this] { emit addFilesRequested(m_folder); });
+#else
+    connect(addMenu->addAction(tr("添加文件…")), &QAction::triggered, this,
+            [this] { emit addFilesRequested(m_folder); });
+    connect(addMenu->addAction(tr("添加文件夹…")), &QAction::triggered, this,
+            [this] { emit addFolderRequested(m_folder); });
+#endif
+    addMenu->addSeparator();
+    QAction *linkAction = addMenu->addAction(tr("关联本机文件夹…"));
+    linkAction->setObjectName(QStringLiteral("linkLocalFolder"));
+    linkAction->setToolTip(tr("文件区中的文件夹跟随电脑上的目录：新增、删除的文件自动同步"));
+    connect(linkAction, &QAction::triggered, this, [this] { emit linkFolderRequested(m_folder); });
+    // 关联 / 在线文件夹里只能添加真实文件，不能再关联别的目录(三种文件不混放)
+    connect(addMenu, &QMenu::aboutToShow, this,
+            [this, linkAction] { linkAction->setVisible(!m_files->isSourceFolder(m_folder)); });
+    m_add->setMenu(addMenu);
+    m_remote = makeBoxButton(QStringLiteral("cloud"),
+                             tr("在线位置：连接 WebDAV 等在线位置，将其中的文件添加到文件区"));
+    m_remote->setObjectName(QStringLiteral("remoteLocations"));
+    connect(m_remote, &QToolButton::clicked, this, [this] { emit remoteRequested(m_folder); });
+
     m_items->setObjectName(QStringLiteral("fileBrowserList"));
     m_items->setItemDelegate(new FileBrowserDelegate(m_items));
     m_items->setFrameShape(QFrame::NoFrame);
@@ -101,6 +139,8 @@ FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget
     bar->addWidget(m_favorites);
     bar->addWidget(m_grid);
     bar->addWidget(m_list);
+    bar->addWidget(m_add);
+    bar->addWidget(m_remote);
     layout->addLayout(bar);
     layout->addWidget(m_items, 1);
     layout->addWidget(m_status);
