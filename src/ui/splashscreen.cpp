@@ -9,7 +9,6 @@
 #include <QSequentialAnimationGroup>
 #include <QVBoxLayout>
 
-#include "ui/windowglow.h"
 
 namespace {
 
@@ -99,8 +98,6 @@ void SplashScreen::finish()
         m_mainWindow->show();
         // 动画挂在主窗口上，跟着主窗口活；放完自己删掉(DeleteWhenStopped)
         fade(m_mainWindow, 0.0, target, kMainFadeInMs)->start(QAbstractAnimation::DeleteWhenStopped);
-        // 淡入的同时，沿着窗口边缘从左往右扫一道轮廓光
-        WindowGlowOverlay::sweep(m_mainWindow);
     }
     deleteLater();  // 启动画面用完了
 }
