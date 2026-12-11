@@ -2,13 +2,21 @@
 
 #include <QAbstractScrollArea>
 #include <QEvent>
+#include <QTimer>
 
 OverlayScrollBar::OverlayScrollBar(QAbstractScrollArea *area, int gutter)
     : QScrollBar(Qt::Vertical)
     , m_area(area)
+    , m_hideTimer(new QTimer(this))
     , m_gutter(gutter)
 {
     setObjectName(QStringLiteral("overlayScrollBar"));
+    m_hideTimer->setSingleShot(true);
+    m_hideTimer->setInterval(1200);
+    connect(m_hideTimer, &QTimer::timeout, this, [this] {
+        m_temporary = false;
+        place();
+    });
     hide();
 
     // 自带的滚动条永远不显示，也就不会占宽度。它还在，滚轮、键盘照样通过它滚动
@@ -26,6 +34,17 @@ OverlayScrollBar::OverlayScrollBar(QAbstractScrollArea *area, int gutter)
     // 滚动区大小、位置变了(窗口缩放、拖分隔条)，或者显示 / 藏起来(切页面、收起工作台)：重新摆
     area->installEventFilter(this);
     syncRange(inner->minimum(), inner->maximum());
+
+    // 滚轮 / 拖动改变位置时露出来；停下 1.2 秒自动隐藏
+    connect(this, &QScrollBar::valueChanged, this, [this] { showTemporarily(); });
+    connect(this, &QScrollBar::sliderPressed, this, [this] {
+        m_temporary = true;
+        m_hideTimer->stop();
+        setVisible(true);
+    });
+    connect(this, &QScrollBar::sliderReleased, this, [this] {
+        m_hideTimer->start();
+    });
 }
 
 void OverlayScrollBar::syncRange(int min, int max)
@@ -55,10 +74,36 @@ void OverlayScrollBar::place()
     const int width = qMin(sizeHint().width(), m_gutter);  // 宽度由 theme.qss 里的 QScrollBar:vertical 定
     setGeometry(topLeft.x() + m_area->width() + (m_gutter - width) / 2, topLeft.y(), width, m_area->height());
 
-    const bool wanted = maximum() > minimum() && m_area->isVisible();
+    const bool wanted = maximum() > minimum() && m_area->isVisible()
+                        && (m_temporary || m_hovered);
     setVisible(wanted);
     if (wanted)
         raise();  // 压在分隔条上面
+}
+
+void OverlayScrollBar::showTemporarily()
+{
+    if (!m_area || maximum() <= minimum())
+        return;
+    m_temporary = true;
+    setVisible(true);
+    raise();
+    m_hideTimer->start();
+}
+
+void OverlayScrollBar::enterEvent(QEnterEvent *event)
+{
+    m_hovered = true;
+    m_hideTimer->stop();
+    setVisible(true);
+    QScrollBar::enterEvent(event);
+}
+
+void OverlayScrollBar::leaveEvent(QEvent *event)
+{
+    m_hovered = false;
+    m_hideTimer->start();
+    QScrollBar::leaveEvent(event);
 }
 
 bool OverlayScrollBar::eventFilter(QObject *watched, QEvent *event)

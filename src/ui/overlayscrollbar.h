@@ -4,6 +4,8 @@
 #include <QScrollBar>
 
 class QAbstractScrollArea;
+class QEnterEvent;
+class QTimer;
 
 // 放在滚动区右边空白缝里的竖直滚动条，不占滚动区的宽度。
 //
@@ -22,11 +24,17 @@ public:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
 private:
     void place();           // 摆到缝里、跟滚动区一样高，顺便决定显示不显示
     void syncRange(int min, int max);
+    void showTemporarily();  // 滚动 / 拖动时露出来，停一会儿自动隐藏
 
     QPointer<QAbstractScrollArea> m_area;  // QPointer：指向的对象删掉后自动变成空指针，不会变成野指针
+    QTimer *m_hideTimer;
     int m_gutter;
+    bool m_temporary = false;
+    bool m_hovered = false;
 };
