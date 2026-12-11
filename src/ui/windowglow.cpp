@@ -8,7 +8,7 @@
 
 namespace {
 
-constexpr int kDurationMs = 950;   // 整道扫过去要多久
+constexpr int kDurationMs = 1800;  // 整道扫过去要多久
 constexpr qreal kCornerRadius = 10.0;  // 窗口圆角(Windows 11 原生窗口就是这个量级)
 constexpr qreal kGlowWidth = 14.0;     // 往里渗的柔光多宽
 constexpr qreal kEdgeWidth = 3.5;      // 最亮的那一道边多宽
@@ -65,12 +65,12 @@ void WindowGlowOverlay::paintEvent(QPaintEvent *)
         return outer.subtracted(inner);
     };
 
-    // 亮带从左扫到右；最后四分之一淡出
-    const qreal band = qMax<qreal>(90.0, width() * 0.22);
-    const qreal x = -band + m_progress * (width() + 2.0 * band);
+    // 亮带从顶部中间往下扫到底边中间；最后四分之一淡出
+    const qreal band = qMax<qreal>(90.0, height() * 0.22);
+    const qreal y = -band + m_progress * (height() + 2.0 * band);
     const qreal fade = m_progress > 0.75 ? qMax<qreal>(0.0, (1.0 - m_progress) / 0.25) : 1.0;
     auto paintBand = [&](qreal half, double alpha) {
-        QLinearGradient gradient(QPointF(x - half, 0), QPointF(x + half, 0));
+        QLinearGradient gradient(QPointF(0, y - half), QPointF(0, y + half));
         QColor tint(198, 226, 255);  // 淡淡的蓝白，比主题色亮一点，像一道光
         QColor clear = tint;
         clear.setAlpha(0);
