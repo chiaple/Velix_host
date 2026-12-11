@@ -12,6 +12,7 @@
 #include <functional>
 
 #include "automation/automationstore.h"
+#include "ui/folderchooser.h"
 #include "ui/theme.h"
 
 namespace VariablePrompt {
@@ -56,7 +57,16 @@ bool ask(QWidget *parent, Automation::AutomationStore *store, const QString &flo
         const Automation::VariableInput input = store->variableInput(name);
         const QString value = store->variables().value(name);
         QWidget *field = nullptr;
-        if (!input.choices.isEmpty()) {
+        if (!input.choices.isEmpty() && input.choicesFrom == QLatin1String("fileFolders")) {
+            // 文件夹：一层层的菜单，鼠标停在文件夹上才展开子文件夹
+            auto *box = new FolderComboBox(&dialog);
+            box->setFolders(input.choices);
+            box->addItem(value.isEmpty() ? QObject::tr("选择文件夹…") : value);
+            box->setCurrentIndex(0);
+            QObject::connect(box, &QComboBox::currentIndexChanged, &dialog, refresh);
+            readers.insert(name, [box] { return box->currentText(); });
+            field = box;
+        } else if (!input.choices.isEmpty()) {
             auto *box = new QComboBox(&dialog);
             box->addItems(input.choices);
             box->setCurrentIndex(qMax(0, box->findText(value)));

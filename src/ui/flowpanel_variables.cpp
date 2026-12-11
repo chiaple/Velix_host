@@ -25,6 +25,7 @@
 #include "automation/automationstore.h"
 #include "automation/variables.h"
 #include "data/filestore.h"
+#include "ui/folderchooser.h"
 #include "ui/elidedlabel.h"
 #include "ui/helptext.h"
 #include "ui/theme.h"
@@ -55,7 +56,17 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     label->setToolTip(input.label.isEmpty() ? tr("流程里写 ${%1}").arg(name) : tr("%1\n流程里写 ${%2}").arg(input.label, name));
 
     QWidget *valueWidget = nullptr;
-    if (!input.choices.isEmpty()) {
+    if (!input.choices.isEmpty() && input.choicesFrom == QLatin1String("fileFolders")) {
+        // 文件夹：不要把所有层级平铺成一大串——点开先列一级文件夹，鼠标停在有子文件夹的那项上才展开
+        auto *box = new FolderComboBox(row);
+        box->setFolders(input.choices);
+        box->addItem(value.isEmpty() ? tr("选择文件夹…") : value);
+        box->setCurrentIndex(0);
+        connect(box, &FolderComboBox::folderPicked, this, [this, name](const QString &path) {
+            setVariable(name, path, m_store->isKept(name));
+        });
+        valueWidget = box;
+    } else if (!input.choices.isEmpty()) {
         // 有可选值：只能从里面选
         auto *box = new QComboBox(row);
         box->addItems(input.choices);

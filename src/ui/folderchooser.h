@@ -1,0 +1,28 @@
+#pragma once
+
+#include <QComboBox>
+#include <QStringList>
+
+// 变量可选值来自「文件区的文件夹」时用的下拉框：点开是一层层的菜单——先列一级文件夹，
+// 鼠标停在有子文件夹的那一项上才展开下一层；有子文件夹的那一项，子菜单第一行是「选「X」」，
+// 用来选这一层自己。这样不用把整个文件夹树平铺成一大串。
+class FolderComboBox : public QComboBox
+{
+    Q_OBJECT
+
+public:
+    explicit FolderComboBox(QWidget *parent = nullptr);
+
+    // 可选值就是文件区的文件夹列表(深度优先的顺序，父后面紧跟子)
+    void setFolders(const QStringList &folders) { m_folders = folders; }
+
+signals:
+    void folderPicked(const QString &path);
+
+protected:
+    void showPopup() override;
+
+private:
+    void pick(const QString &path);
+    QStringList m_folders;
+};

@@ -397,6 +397,7 @@ qt_add_executable(appVelixHost
     src/ui/mainwindow_recording.cpp
     src/ui/mainwindow_agent.cpp
     src/ui/mainwindow_commands.cpp
+    src/ui/folderchooser.cpp src/ui/folderchooser.h
     src/ui/variableprompt.h
     src/ui/variableprompt.cpp
     src/ui/mainwindow_channelsend.cpp
@@ -1265,6 +1266,7 @@ qt_add_executable(tst_automationui tests/tst_automationui.cpp
     src/ui/filescopeeditor.cpp src/ui/filescopeeditor.h
     src/ui/ruledialog.cpp src/ui/ruledialog.h
     src/ui/variableprompt.cpp src/ui/variableprompt.h
+    src/ui/folderchooser.cpp src/ui/folderchooser.h
     src/ui/flowcodehighlighter.cpp src/ui/flowcodehighlighter.h
     src/ui/matcheditor.cpp src/ui/matcheditor.h
     src/ui/checkgroupeditor.cpp src/ui/checkgroupeditor.h
