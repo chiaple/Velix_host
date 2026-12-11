@@ -140,11 +140,8 @@ void StartupCover::paintEvent(QPaintEvent *)
         painter.fillRect(rect(), gradient);
     };
 
-    QColor edge = Theme::color(QStringLiteral("accent"));
-    edge.setAlphaF(0.12 * fade);
     painter.save();
     painter.setClipPath(ring(kGlowWidth));
-    painter.fillRect(rect(), edge);
     paintBand(band, 0.22);
     painter.restore();
 
