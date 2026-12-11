@@ -67,6 +67,9 @@ public:
     // 在后台读，进度写在文件夹项和底部状态栏上。
     // manual：用户点了「刷新」——不管刚读过没有都读，出错弹窗；否则 30 秒内读过就不再读。
     RemoteFolderSync *refreshRemoteFolder(const QString &folder, bool manual = false);
+    // 批量校验文件夹：在线文件夹先递归读完整个目录树，读完再发 checksumFolderRequested，
+    // 避免未展开的子文件夹里文件还没进文件区、被漏掉
+    void checksumFolder(const QString &folder);
     // 在线文件夹里刚上传、新建、删除过：马上重新读(不受 30 秒限制)，正在读的读完再读一次
     void rereadAfterChange(const QString &folder);
     // 在线文件保存到本机 / 释放本机副本 / 云端已删除的传回云端(文件管理器控件也用)

@@ -836,7 +836,7 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
         menu->addSeparator();
         connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
         connect(menu->addAction(tr("批量校验文件夹…")), &QAction::triggered, this,
-                [this, folder] { emit checksumFolderRequested(folder); });
+                [this, folder] { checksumFolder(folder); });
         menu->addSeparator();
         if (root) {
             QAction *unlink = menu->addAction(tr("断开关联…"));
@@ -917,7 +917,7 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
     connect(menu->addAction(tr("新建子文件夹…")), &QAction::triggered, this, [this, folder] { newFolder(folder); });
     connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
     connect(menu->addAction(tr("批量校验文件夹…")), &QAction::triggered, this,
-            [this, folder] { emit checksumFolderRequested(folder); });
+            [this, folder] { checksumFolder(folder); });
     if (onlineRoot) {
         menu->addSeparator();
         QAction *disconnectAction = menu->addAction(tr("断开在线文件夹…"));
@@ -2158,6 +2158,34 @@ void FilePanel::rereadAfterChange(const QString &changed)
         return;
     }
     refreshRemoteFolder(folder, false);
+}
+
+void FilePanel::checksumFolder(const QString &folder)
+{
+    if (!m_store->isOnlineFolder(folder)) {
+        emit checksumFolderRequested(folder);
+        return;
+    }
+
+    const RemoteRef ref = RemoteRef::parse(m_store->folderRemote(folder));
+    QString error;
+    // live=false：递归读取整个目录树，连同所有子文件夹
+    RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error, false);
+    if (!sync) {
+        showMessage(tr("无法读取在线文件夹：%1").arg(error), true);
+        emit checksumFolderRequested(folder);
+        return;
+    }
+    showMessage(tr("正在读取在线文件夹，完成后开始校验…"));
+    connect(sync, &RemoteFolderSync::done, this,
+            [this, folder](int, const QString &error, bool truncated) {
+        if (!error.isEmpty())
+            showMessage(tr("在线文件夹读取失败：%1").arg(error), true);
+        else if (truncated)
+            showMessage(tr("在线文件夹文件过多，只校验已读取的部分"), true);
+        emit checksumFolderRequested(folder);
+    });
+    sync->start();
 }
 
 RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool manual)
