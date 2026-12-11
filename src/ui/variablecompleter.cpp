@@ -83,10 +83,7 @@ private:
 class CandidateDelegate : public QStyledItemDelegate
 {
 public:
-    explicit CandidateDelegate(QAbstractItemView *view)
-        : QStyledItemDelegate(view)
-        , m_view(view)
-    {}
+    using QStyledItemDelegate::QStyledItemDelegate;
 
     static constexpr int kPadX = 8;
     static constexpr int kBadgeGap = 8;
@@ -118,17 +115,7 @@ public:
         const QFontMetrics fm(option.font);
         const QString value = index.data(Qt::DisplayRole).toString();
         const QString detail = index.data(DetailRole).toString();
-        const int width = rowWidth(option.font, value, detail);
-        if (detail.isEmpty())
-            return {width, qMax(26, fm.height() + 8)};
-
-        // 关联文件名换到第二行，按弹窗实际宽度换行，完整显示
-        const int viewWidth = m_view && m_view->viewport() ? m_view->viewport()->width() : 600;
-        const int textLeft = kPadX + badgeWidth(option.font) + kBadgeGap;
-        const int avail = qMax(80, viewWidth - textLeft - kPadX);
-        const QRect detailRect = fm.boundingRect(QRect(0, 0, avail, 10000),
-                                                 Qt::TextWordWrap, detail);
-        return {width, qMax(26, fm.height() * 2 + detailRect.height() + 10)};
+        return {rowWidth(option.font, value, detail), qMax(26, fm.height() + 8)};
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -154,7 +141,7 @@ public:
         badgeFont.setPointSizeF(qMax(8.0, option.font.pointSizeF() - 1.5));
         const int bw = badgeWidth(option.font);
         const int bh = qMin(r.height() - 6, QFontMetrics(badgeFont).height() + 4);
-        const QRect badgeRect(r.left() + kPadX, r.top() + 4 + (QFontMetrics(option.font).height() - bh) / 2, bw, bh);
+        const QRect badgeRect(r.left() + kPadX, r.top() + (r.height() - bh) / 2, bw, bh);
 
         QColor badgeBg = Theme::color(QStringLiteral("buttonBg"));
         QColor badgeFg = Theme::color(QStringLiteral("mutedText"));
@@ -178,26 +165,28 @@ public:
         const int availW = qMax(0, textRight - textLeft);
         painter->setFont(option.font);
         const QFontMetrics fm(option.font);
-        const int lineH = fm.height();
+        const int valueFullW = fm.horizontalAdvance(value);
 
-        // 第一行：标签值；第二行起：关联文件名，自动换行完整显示
-        painter->setPen(Theme::color(QStringLiteral("text")));
-        const QString shownValue = fm.elidedText(value, Qt::ElideMiddle, availW);
-        painter->drawText(QRect(textLeft, r.top() + 4, availW, lineH),
-                          Qt::AlignVCenter | Qt::AlignLeft, shownValue);
-
-        if (!detail.isEmpty()) {
+        if (detail.isEmpty() || valueFullW >= availW - 24) {
+            const QString elided = fm.elidedText(value, Qt::ElideMiddle, availW);
+            painter->setPen(Theme::color(QStringLiteral("text")));
+            painter->drawText(QRect(textLeft, r.top(), availW, r.height()),
+                              Qt::AlignVCenter | Qt::AlignLeft, elided);
+        } else {
+            painter->setPen(Theme::color(QStringLiteral("text")));
+            painter->drawText(QRect(textLeft, r.top(), valueFullW, r.height()),
+                              Qt::AlignVCenter | Qt::AlignLeft, value);
+            const QString sep = QStringLiteral("  ·  ");
+            const int detailLeft = textLeft + valueFullW;
+            const int detailAvail = qMax(0, textRight - detailLeft);
+            const QString elidedDetail = fm.elidedText(sep + detail, Qt::ElideMiddle, detailAvail);
             painter->setPen(Theme::color(QStringLiteral("mutedText")));
-            const QRect detailRect(textLeft, r.top() + lineH + 6, availW,
-                                   qMax(lineH, r.bottom() - (r.top() + lineH + 6) - 3));
-            painter->drawText(detailRect, Qt::TextWordWrap | Qt::AlignTop | Qt::AlignLeft, detail);
+            painter->drawText(QRect(detailLeft, r.top(), detailAvail, r.height()),
+                              Qt::AlignVCenter | Qt::AlignLeft, elidedDetail);
         }
 
         painter->restore();
     }
-
-private:
-    QAbstractItemView *m_view = nullptr;
 };
 
 }  // namespace
