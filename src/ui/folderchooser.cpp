@@ -57,7 +57,9 @@ void FolderComboBox::showPopup()
         children[parent].append(name);
     }
 
-    FolderMenu menu(this);
+    // 不能把 this 设成父对象：menu 是栈对象，下拉框在菜单打开期间被销毁时，
+    // Qt 的父对象机制会 delete 一个栈地址，触发 malloc 崩溃。
+    FolderMenu menu;
     menu.onFolderClicked = [this](QAction *action) { pick(action->data().toString()); };
     std::function<void(FolderMenu *, const QString &)> fill = [&](FolderMenu *target, const QString &parent) {
         for (const QString &name : children.value(parent)) {
