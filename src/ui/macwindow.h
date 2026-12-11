@@ -15,6 +15,9 @@ namespace MacWindow {
 //     系统就把标题栏区域当成 52pt 高的工具栏，按钮放在正中，跟下面的工具栏对齐
 void adjustTitleBar(QWidget *window);
 
+// 主窗口实际使用的系统圆角半径，覆盖窗口按这个值绘制才能对得上。
+qreal windowCornerRadius(QWidget *window);
+
 // 启动幕布扫光期间隐藏 / 恢复左上角的红黄绿按钮。
 // 它们是系统标题栏画的，Qt 子控件盖不住，只能直接隐藏。
 void setTrafficLightsHidden(QWidget *window, bool hidden);

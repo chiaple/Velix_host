@@ -20,7 +20,7 @@ protected:
     void mousePressEvent(QMouseEvent *event) override;
 
 private:
-    StartupCover(QWidget *mainWindow, const QRect &geometry);
+    StartupCover(QWidget *mainWindow, const QRect &geometry, qreal cornerRadius);
     void start();
     void beginReveal();
     void finish();
@@ -30,4 +30,5 @@ private:
     qreal m_progress = 0.0;
     bool m_finished = false;
     bool m_revealing = false;
+    qreal m_cornerRadius = 10.0;
 };

@@ -30,6 +30,19 @@ void adjustTitleBar(QWidget *window)
     nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
 }
 
+qreal windowCornerRadius(QWidget *window)
+{
+    NSView *view = reinterpret_cast<NSView *>(window->winId());
+    NSWindow *nsWindow = view.window;
+    if (!nsWindow)
+        return 0.0;
+    // macOS 把圆角画在窗口最外层视图的 layer 上；不同系统版本半径不同
+    NSView *frameView = nsWindow.contentView.superview;
+    if (frameView.layer)
+        return frameView.layer.cornerRadius;
+    return nsWindow.contentView.layer.cornerRadius;
+}
+
 void setTrafficLightsHidden(QWidget *window, bool hidden)
 {
     NSView *view = reinterpret_cast<NSView *>(window->winId());

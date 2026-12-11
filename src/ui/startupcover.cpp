@@ -10,11 +10,13 @@
 #include <QVariantAnimation>
 
 #include "ui/theme.h"
+#ifdef Q_OS_MACOS
+#include "ui/macwindow.h"
+#endif
 
 namespace {
 constexpr int kSweepMs = 1800;
 constexpr int kRevealMs = 420;
-constexpr qreal kCornerRadius = 10.0;
 constexpr qreal kEdgeWidth = 2.0;
 }
 
@@ -32,15 +34,22 @@ void StartupCover::play(QWidget *mainWindow)
     mainWindow->hide();
     mainWindow->setWindowOpacity(opacity);
 
-    auto *cover = new StartupCover(mainWindow, frame);
+    qreal cornerRadius = 10.0;
+#ifdef Q_OS_MACOS
+    const qreal nativeRadius = MacWindow::windowCornerRadius(mainWindow);
+    if (nativeRadius > 0.0)
+        cornerRadius = nativeRadius;
+#endif
+    auto *cover = new StartupCover(mainWindow, frame, cornerRadius);
     cover->show();
     cover->raise();
     cover->start();
 }
 
-StartupCover::StartupCover(QWidget *mainWindow, const QRect &geometry)
+StartupCover::StartupCover(QWidget *mainWindow, const QRect &geometry, qreal cornerRadius)
     : QWidget(nullptr, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
     , m_mainWindow(mainWindow)
+    , m_cornerRadius(cornerRadius)
 {
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_DeleteOnClose);
@@ -121,14 +130,14 @@ void StartupCover::paintEvent(QPaintEvent *)
 
     const QRectF outerRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     QPainterPath windowPath;
-    windowPath.addRoundedRect(outerRect, kCornerRadius, kCornerRadius);
+    windowPath.addRoundedRect(outerRect, m_cornerRadius, m_cornerRadius);
     painter.fillPath(windowPath, Theme::color(QStringLiteral("windowBg")));
 
     auto ring = [&](qreal width) {
         QPainterPath inner;
         inner.addRoundedRect(outerRect.adjusted(width, width, -width, -width),
-                             qMax<qreal>(0.0, kCornerRadius - width),
-                             qMax<qreal>(0.0, kCornerRadius - width));
+                             qMax<qreal>(0.0, m_cornerRadius - width),
+                             qMax<qreal>(0.0, m_cornerRadius - width));
         return windowPath.subtracted(inner);
     };
 
