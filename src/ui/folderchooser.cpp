@@ -3,8 +3,37 @@
 #include <QAction>
 #include <QHash>
 #include <QMenu>
+#include <QMouseEvent>
 
 #include <functional>
+
+namespace {
+
+// 带子菜单的那一项：鼠标停在上面会展开子文件夹，直接点这一项就是「选这个文件夹」——
+// 不用再进子菜单点一次(QMenu 默认点带子菜单的项只会展开子菜单)
+class FolderMenu : public QMenu
+{
+public:
+    using QMenu::QMenu;
+
+    std::function<void(QAction *)> onFolderClicked;
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            QAction *action = actionAt(event->position().toPoint());
+            if (action && action->menu() && onFolderClicked) {
+                onFolderClicked(action);
+                close();
+                return;
+            }
+        }
+        QMenu::mouseReleaseEvent(event);
+    }
+};
+
+} // namespace
 
 FolderComboBox::FolderComboBox(QWidget *parent)
     : QComboBox(parent)
@@ -28,15 +57,17 @@ void FolderComboBox::showPopup()
         children[parent].append(name);
     }
 
-    QMenu menu(this);
-    std::function<void(QMenu *, const QString &)> fill = [&](QMenu *target, const QString &parent) {
+    FolderMenu menu(this);
+    menu.onFolderClicked = [this](QAction *action) { pick(action->data().toString()); };
+    std::function<void(FolderMenu *, const QString &)> fill = [&](FolderMenu *target, const QString &parent) {
         for (const QString &name : children.value(parent)) {
             const QString full = parent.isEmpty() ? name : parent + QLatin1Char('/') + name;
             if (!children.value(full).isEmpty()) {
-                QMenu *sub = target->addMenu(name);
-                QAction *self = sub->addAction(tr("选「%1」").arg(name));
-                connect(self, &QAction::triggered, this, [this, full] { pick(full); });
-                sub->addSeparator();
+                auto *sub = new FolderMenu(target);
+                sub->setTitle(name);
+                sub->onFolderClicked = menu.onFolderClicked;
+                target->addMenu(sub);
+                sub->menuAction()->setData(full);  // 点这一项 = 选它自己
                 fill(sub, full);
             } else {
                 QAction *action = target->addAction(name);
