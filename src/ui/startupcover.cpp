@@ -1,0 +1,131 @@
+#include "ui/startupcover.h"
+
+#include <QGraphicsOpacityEffect>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPropertyAnimation>
+#include <QVariantAnimation>
+
+#include "ui/theme.h"
+
+namespace {
+constexpr int kSweepMs = 1800;
+constexpr int kFadeOutMs = 220;
+constexpr qreal kCornerRadius = 10.0;
+constexpr qreal kGlowWidth = 14.0;
+constexpr qreal kEdgeWidth = 3.5;
+}
+
+void StartupCover::play(QWidget *mainWindow)
+{
+    if (!mainWindow)
+        return;
+    auto *cover = new StartupCover(mainWindow, mainWindow->frameGeometry());
+    cover->show();
+    cover->raise();
+    cover->start();
+}
+
+StartupCover::StartupCover(QWidget *mainWindow, const QRect &geometry)
+    : QWidget(nullptr, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
+                          | Qt::NoDropShadowWindowHint)
+    , m_mainWindow(mainWindow)
+{
+    setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_DeleteOnClose);
+    setFocusPolicy(Qt::NoFocus);
+    setGeometry(geometry);
+}
+
+void StartupCover::start()
+{
+    m_animation = new QVariantAnimation(this);
+    m_animation->setStartValue(0.0);
+    m_animation->setEndValue(1.0);
+    m_animation->setDuration(kSweepMs);
+    m_animation->setEasingCurve(QEasingCurve::InOutSine);
+    connect(m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        m_progress = value.toReal();
+        update();
+    });
+    connect(m_animation, &QVariantAnimation::finished, this, [this] {
+        auto *effect = new QGraphicsOpacityEffect(this);
+        setGraphicsEffect(effect);
+        auto *fade = new QPropertyAnimation(effect, "opacity", this);
+        fade->setStartValue(1.0);
+        fade->setEndValue(0.0);
+        fade->setDuration(kFadeOutMs);
+        connect(fade, &QPropertyAnimation::finished, this, &StartupCover::finish);
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+    });
+    m_animation->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void StartupCover::finish()
+{
+    if (m_finished)
+        return;
+    m_finished = true;
+    if (m_mainWindow) {
+        m_mainWindow->show();
+        m_mainWindow->raise();
+        m_mainWindow->activateWindow();
+    }
+    close();
+}
+
+void StartupCover::mousePressEvent(QMouseEvent *event)
+{
+    Q_UNUSED(event);
+    if (m_animation)
+        m_animation->stop();
+    finish();
+}
+
+void StartupCover::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    const QRectF outerRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    QPainterPath windowPath;
+    windowPath.addRoundedRect(outerRect, kCornerRadius, kCornerRadius);
+    painter.fillPath(windowPath, Theme::color(QStringLiteral("windowBg")));
+
+    auto ring = [&](qreal width) {
+        QPainterPath inner;
+        inner.addRoundedRect(outerRect.adjusted(width, width, -width, -width),
+                             qMax<qreal>(0.0, kCornerRadius - width),
+                             qMax<qreal>(0.0, kCornerRadius - width));
+        return windowPath.subtracted(inner);
+    };
+
+    const qreal band = qMax<qreal>(90.0, height() * 0.22);
+    const qreal y = -band + m_progress * (height() + 2.0 * band);
+    const qreal fade = m_progress > 0.75 ? qMax<qreal>(0.0, (1.0 - m_progress) / 0.25) : 1.0;
+    auto paintBand = [&](qreal half, double alpha) {
+        QLinearGradient gradient(QPointF(0, y - half), QPointF(0, y + half));
+        QColor tint(198, 226, 255);
+        QColor clear = tint;
+        clear.setAlpha(0);
+        tint.setAlphaF(alpha * fade);
+        gradient.setColorAt(0.0, clear);
+        gradient.setColorAt(0.5, tint);
+        gradient.setColorAt(1.0, clear);
+        painter.fillRect(rect(), gradient);
+    };
+
+    QColor edge = Theme::color(QStringLiteral("accent"));
+    edge.setAlphaF(0.12 * fade);
+    painter.save();
+    painter.setClipPath(ring(kGlowWidth));
+    painter.fillRect(rect(), edge);
+    paintBand(band, 0.22);
+    painter.restore();
+
+    painter.save();
+    painter.setClipPath(ring(kEdgeWidth));
+    paintBand(band * 0.55, 0.88);
+    painter.restore();
+}
