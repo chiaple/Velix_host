@@ -475,11 +475,17 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     connect(search, &QLineEdit::textChanged, this, filter);
     connect(model, &QAbstractItemModel::modelReset, this, filter);
     filter();
-    auto *searchRow = new QHBoxLayout;
+    // 搜索行包一层、高度固定：没接设备时下面的表格和提示都是藏着的，不包的话这行会被拉满整个面板，
+    // 「f」变成一个竖条、搜索框飘到中间去
+    auto *searchBox = new QWidget(this);
+    auto *searchRow = new QHBoxLayout(searchBox);
+    searchRow->setContentsMargins(0, 0, 0, 0);
     searchRow->setSpacing(6);
     searchRow->addWidget(search, 1);
     searchRow->addWidget(addFunction);
-    layout->addLayout(searchRow);
+    searchBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    // 顶到最上面：下面的表格和提示都藏着的时候(还没接设备)，多余的高度没人要，不加 AlignTop 这行会被居中
+    layout->addWidget(searchBox, 0, Qt::AlignTop);
     layout->addWidget(noMatches);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
