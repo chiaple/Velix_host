@@ -8,6 +8,9 @@
 #include <QMenu>
 #include <QTimer>
 #include <QApplication>
+#include <QCursor>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QTest>
 
 #include <cmath>
@@ -112,9 +115,15 @@ void TestParameterTile::chromeHiddenUntilHover()
     tile.loadJson(QJsonObject());
     QCOMPARE(tile.titleMode(), Tile::ChromeMode::Hover);  // 默认不常驻
     QCOMPARE(tile.controlsMode(), Tile::ChromeMode::Hover);
+    tile.move(0, 0);
     tile.resize(600, 300);
     tile.show();
     QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    // 把真鼠标挪到屏幕右下角：它要是停在这个控件里，控件里"看鼠标位置"的定时器会一直把手动给的计时冲掉，
+    // 下面这些断言就不稳定了
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        QCursor::setPos(screen->availableGeometry().bottomRight() - QPoint(4, 4));
+    QTest::qWait(200);
     auto *glass = tile.findChild<QWidget *>(QStringLiteral("topGlass"));
     QVERIFY(glass);
     QVERIFY(!glass->isVisible());
