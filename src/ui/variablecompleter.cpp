@@ -267,7 +267,10 @@ void attach(QLineEdit *edit,
                                                           idx.data(DetailRole).toString()));
         }
         const int scrollW = popup->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, popup);
-        const int width = qMax(edit->width(), qMin(maxW + scrollW + 16, 520));
+        // 不再固定 520px：长标签 / 文件名按屏幕可用宽度展开，超出屏幕才截断
+        const QScreen *screen = popup->screen() ? popup->screen() : edit->screen();
+        const int screenCap = screen ? qMax(520, screen->availableGeometry().width() - 48) : 1200;
+        const int width = qMax(edit->width(), qMin(maxW + scrollW + 16, screenCap));
         popup->setMinimumWidth(width);
         if (popup->isVisible() && popup->width() != width) {
             popup->resize(width, popup->height());
