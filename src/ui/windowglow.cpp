@@ -1,16 +1,10 @@
 #include "ui/windowglow.h"
 
-#include <QGraphicsOpacityEffect>
 #include <QPainter>
 #include <QPainterPath>
-#include <QPropertyAnimation>
-#include <QTimer>
 #include <QVariantAnimation>
 
 #include "ui/theme.h"
-#ifdef Q_OS_MACOS
-#include "ui/macwindow.h"
-#endif
 
 namespace {
 
@@ -23,33 +17,17 @@ constexpr qreal kEdgeWidth = 3.5;      // 最亮的那一道边多宽
 
 WindowGlowOverlay::WindowGlowOverlay(QWidget *window)
     : QWidget(window)
-    , m_window(window)
 {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setAttribute(Qt::WA_NoSystemBackground);
     setGeometry(window->rect());
 }
 
-WindowGlowOverlay::~WindowGlowOverlay()
-{
-#ifdef Q_OS_MACOS
-    if (m_coverContent && m_window)
-        MacWindow::setTrafficLightsHidden(m_window, false);
-#endif
-}
-
-void WindowGlowOverlay::sweep(QWidget *window, bool coverContent)
+void WindowGlowOverlay::sweep(QWidget *window)
 {
     if (!window)
         return;
     auto *overlay = new WindowGlowOverlay(window);
-    overlay->m_coverContent = coverContent;
-    if (coverContent) {
-        overlay->setAttribute(Qt::WA_OpaquePaintEvent);
-#ifdef Q_OS_MACOS
-        MacWindow::setTrafficLightsHidden(window, true);
-#endif
-    }
     overlay->show();
     overlay->raise();
     overlay->start();
@@ -66,34 +44,7 @@ void WindowGlowOverlay::start()
         m_progress = value.toReal();
         update();
     });
-    // 扫光期间持续置顶：启动过程中还会有控件显示 / 恢复，后显示的子控件可能盖到幕布上面
-    auto *raiseTimer = new QTimer(this);
-    raiseTimer->setInterval(30);
-    connect(raiseTimer, &QTimer::timeout, this, [this] { raise(); });
-    raiseTimer->start();
-
-    connect(animation, &QVariantAnimation::finished, this, [this, raiseTimer] {
-        raiseTimer->stop();
-        // 扫光结束后，幕布再淡出一小段，避免界面突然跳出来
-        if (!m_coverContent) {
-            deleteLater();
-            return;
-        }
-        auto *effect = new QGraphicsOpacityEffect(this);
-        setGraphicsEffect(effect);
-        auto *fadeOut = new QPropertyAnimation(effect, "opacity", this);
-        fadeOut->setStartValue(1.0);
-        fadeOut->setEndValue(0.0);
-        fadeOut->setDuration(220);
-        connect(fadeOut, &QPropertyAnimation::finished, this, [this] {
-#ifdef Q_OS_MACOS
-            if (m_window)
-                MacWindow::setTrafficLightsHidden(m_window, false);
-#endif
-            deleteLater();
-        });
-        fadeOut->start(QAbstractAnimation::DeleteWhenStopped);
-    });
+    connect(animation, &QVariantAnimation::finished, this, &QWidget::deleteLater);
     animation->start(QAbstractAnimation::DeleteWhenStopped);
     update();
 }
@@ -102,11 +53,6 @@ void WindowGlowOverlay::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-
-    // 启动幕布：扫光期间挡住主窗口内容，扫完再淡出。
-    // 以后启动动画可以画在这里。
-    if (m_coverContent)
-        painter.fillRect(rect(), Theme::color(QStringLiteral("windowBg")));
 
     // 窗口边上的那一圈：外框减去往里缩 width 的内框
     const QRectF outerRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);

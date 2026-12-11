@@ -4,7 +4,7 @@
 #include <QtGlobal>
 
 #include "ui/mainwindow.h"
-#include "ui/startupcover.h"
+#include "ui/splashscreen.h"
 #include "ui/stallwatchapplication.h"
 #include "ui/standardbuttontext.h"
 #include "ui/theme.h"
@@ -43,11 +43,11 @@ int main(int argc, char *argv[])
     Theme::apply(app);
     app.setWindowIcon(QIcon(QStringLiteral(":/icon/app-icon.png")));
 
-    // 主窗口先建好(读设置、布局都在这时候)。不再单独显示启动图片：
-    // 先给窗口盖上幕布，再直接显示窗口，让边缘扫光在幕布上播放。
+    // 主窗口先建好(读设置、布局都在这时候)，但先不显示：
+    // 启动画面放完 logo 的淡入淡出，再让主窗口淡入
     MainWindow window;
-    // 主窗口先不显示，用同尺寸覆盖窗口播启动动画；结束后再显示真正的主窗口
-    StartupCover::play(&window);
+    auto *splash = new SplashScreen;  // 放完会自己删掉
+    splash->play(&window);
 
     // 进入事件循环，直到最后一个窗口关闭才返回
     const int code = QApplication::exec();
