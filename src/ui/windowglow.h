@@ -12,6 +12,7 @@ class WindowGlowOverlay : public QWidget
 
 public:
     explicit WindowGlowOverlay(QWidget *window);
+    ~WindowGlowOverlay() override;
 
     // 在 window 上扫一道；扫完自己删。coverContent = true 时先铺一层不透明幕布，
     // 扫光结束后幕布淡出，露出主界面。
@@ -24,4 +25,5 @@ private:
     void start();
     qreal m_progress = 0.0;  // 0 = 刚开始(亮带在顶部)，1 = 扫完(在底部)
     bool m_coverContent = false;
+    QWidget *m_window = nullptr;
 };

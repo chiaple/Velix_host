@@ -30,6 +30,19 @@ void adjustTitleBar(QWidget *window)
     nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
 }
 
+void setTrafficLightsHidden(QWidget *window, bool hidden)
+{
+    NSView *view = reinterpret_cast<NSView *>(window->winId());
+    NSWindow *nsWindow = view.window;
+    if (!nsWindow)
+        return;
+    for (NSWindowButton button : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+        NSButton *nsButton = [nsWindow standardWindowButton:button];
+        if (nsButton)
+            nsButton.hidden = hidden ? YES : NO;
+    }
+}
+
 void setBehindWindowBlur(QWidget *window, bool on)
 {
     NSView *view = reinterpret_cast<NSView *>(window->winId());

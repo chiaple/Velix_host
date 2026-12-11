@@ -15,6 +15,10 @@ namespace MacWindow {
 //     系统就把标题栏区域当成 52pt 高的工具栏，按钮放在正中，跟下面的工具栏对齐
 void adjustTitleBar(QWidget *window);
 
+// 启动幕布扫光期间隐藏 / 恢复左上角的红黄绿按钮。
+// 它们是系统标题栏画的，Qt 子控件盖不住，只能直接隐藏。
+void setTrafficLightsHidden(QWidget *window, bool hidden);
+
 // 窗口毛玻璃：在窗口所有内容的最底下垫一层系统的模糊效果(NSVisualEffectView，访达侧边栏就是它)，
 // 透出后面被模糊过的桌面。on 为 false 时藏起来。
 // 要看得到，窗口得在创建前设了 Qt::WA_TranslucentBackground，而且主窗口底色是透明的

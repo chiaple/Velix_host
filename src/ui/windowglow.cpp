@@ -8,6 +8,9 @@
 #include <QVariantAnimation>
 
 #include "ui/theme.h"
+#ifdef Q_OS_MACOS
+#include "ui/macwindow.h"
+#endif
 
 namespace {
 
@@ -20,10 +23,19 @@ constexpr qreal kEdgeWidth = 3.5;      // 最亮的那一道边多宽
 
 WindowGlowOverlay::WindowGlowOverlay(QWidget *window)
     : QWidget(window)
+    , m_window(window)
 {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setAttribute(Qt::WA_NoSystemBackground);
     setGeometry(window->rect());
+}
+
+WindowGlowOverlay::~WindowGlowOverlay()
+{
+#ifdef Q_OS_MACOS
+    if (m_coverContent && m_window)
+        MacWindow::setTrafficLightsHidden(m_window, false);
+#endif
 }
 
 void WindowGlowOverlay::sweep(QWidget *window, bool coverContent)
@@ -32,6 +44,12 @@ void WindowGlowOverlay::sweep(QWidget *window, bool coverContent)
         return;
     auto *overlay = new WindowGlowOverlay(window);
     overlay->m_coverContent = coverContent;
+    if (coverContent) {
+        overlay->setAttribute(Qt::WA_OpaquePaintEvent);
+#ifdef Q_OS_MACOS
+        MacWindow::setTrafficLightsHidden(window, true);
+#endif
+    }
     overlay->show();
     overlay->raise();
     overlay->start();
@@ -67,7 +85,13 @@ void WindowGlowOverlay::start()
         fadeOut->setStartValue(1.0);
         fadeOut->setEndValue(0.0);
         fadeOut->setDuration(220);
-        connect(fadeOut, &QPropertyAnimation::finished, this, &QWidget::deleteLater);
+        connect(fadeOut, &QPropertyAnimation::finished, this, [this] {
+#ifdef Q_OS_MACOS
+            if (m_window)
+                MacWindow::setTrafficLightsHidden(m_window, false);
+#endif
+            deleteLater();
+        });
         fadeOut->start(QAbstractAnimation::DeleteWhenStopped);
     });
     animation->start(QAbstractAnimation::DeleteWhenStopped);

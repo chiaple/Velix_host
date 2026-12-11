@@ -46,8 +46,11 @@ int main(int argc, char *argv[])
     // 主窗口先建好(读设置、布局都在这时候)。不再单独显示启动图片：
     // 先给窗口盖上幕布，再直接显示窗口，让边缘扫光在幕布上播放。
     MainWindow window;
+    // 先暂停主窗口刷新，幕布和窗口一起合成第一帧，避免先闪出子控件
+    window.setUpdatesEnabled(false);
     WindowGlowOverlay::sweep(&window, true);
     window.show();
+    window.setUpdatesEnabled(true);
 
     // 进入事件循环，直到最后一个窗口关闭才返回
     const int code = QApplication::exec();
