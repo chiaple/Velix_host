@@ -141,16 +141,21 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QAbstractSl
         widget->installEventFilter(this);
     }
 
-    // 上面留出名字的位置(见 titleSizeChanged)，下面一行：滑条占满左边，数值框在右边
+    // 滑条：数值框放到标题行右边，滑条独占下面整行。
+    // 旋钮(stacked)：保持数值框在旋钮下面，不改变原来的布局。
+    m_boxInTitle = !stacked;
+    m_box->setFixedHeight(26);
     auto *content = new QWidget(this);
     m_row = new QBoxLayout(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight, content);
     m_row->setSpacing(stacked ? 4 : 12);
     m_row->addWidget(m_slider, 1);
-    m_row->addWidget(m_box, 0, stacked ? Qt::AlignHCenter : Qt::Alignment());
+    if (stacked)
+        m_row->addWidget(m_box, 0, Qt::AlignHCenter);
 
     enableSettings();
     setContent(content);
     titleSizeChanged(titleSize());  // 基类构造时调不到这个子类版本，这里补一次
+    placeValueBox();
     refreshToolTip();
     applyRange();
 }
@@ -274,6 +279,7 @@ void SliderTile::applyRange()
     const QString widest = QString::number(qMax(qAbs(m_minimum), qAbs(m_maximum)),
                                            'f', m_decimals);
     m_box->setFixedWidth(qBound(84, fm.horizontalAdvance(widest) + 46, 112));
+    placeValueBox();
     setValue(qBound(m_minimum, m_value, m_maximum));
 }
 
@@ -420,9 +426,29 @@ QPoint SliderTile::titlePosition(const QSize &) const
 
 void SliderTile::titleSizeChanged(const QSize &titleSize)
 {
-    // 内容区从控件的 (8, 8) 开始，名字从 y = 8 开始，所以上边留出名字的高度再空 2 像素
-    if (m_row)  // 基类构造时就会调一次，那时还没建好
-        m_row->setContentsMargins(4, titleSize.height() + 2, 4, 0);
+    // 标题行同时放名称和数值框，内容从这一行下面开始
+    if (m_row) {
+        const int top = m_boxInTitle
+                            ? qMax(titleSize.height() + 2, m_box ? m_box->height() + 10 : 0)
+                            : titleSize.height() + 2;
+        m_row->setContentsMargins(4, top, 4, 0);
+    }
+    placeValueBox();
+}
+
+void SliderTile::resizeEvent(QResizeEvent *event)
+{
+    QFrame::resizeEvent(event);
+    placeValueBox();
+}
+
+void SliderTile::placeValueBox()
+{
+    if (!m_box || !m_boxInTitle)
+        return;
+    // 右上角留出关闭按钮的位置；数值框压在标题行，滑条在它下面整行铺开
+    m_box->move(width() - m_box->width() - 30, 6);
+    m_box->raise();
 }
 
 bool SliderTile::eventFilter(QObject *watched, QEvent *event)
