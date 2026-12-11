@@ -110,6 +110,7 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QAbstractSl
     // keyboardTracking 关掉：在框里打 "1500" 的过程中不会先后收到 1、15、150，回车或者离开输入框才算改完
     m_box->setKeyboardTracking(false);
     m_box->setMinimumWidth(72);
+    m_box->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_box->setAlignment(Qt::AlignRight);
 
     m_sendTimer->setSingleShot(true);  // 只响一次，不是每 100 ms 一直响
@@ -268,6 +269,11 @@ void SliderTile::applyRange()
     m_box->setDecimals(m_decimals);
     m_box->setRange(m_minimum, m_maximum);
     m_box->setSingleStep(m_step);
+    // 数值框按最长的值算宽度，别让 QDoubleSpinBox 默认 sizeHint 占掉一大截滑条
+    const QFontMetrics fm(m_box->font());
+    const QString widest = QString::number(qMax(qAbs(m_minimum), qAbs(m_maximum)),
+                                           'f', m_decimals);
+    m_box->setFixedWidth(qBound(84, fm.horizontalAdvance(widest) + 46, 112));
     setValue(qBound(m_minimum, m_value, m_maximum));
 }
 
