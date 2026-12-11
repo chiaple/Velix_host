@@ -538,6 +538,8 @@ qt_add_executable(appVelixHost
     src/ui/enumtile.cpp
     src/ui/splashscreen.h
     src/ui/splashscreen.cpp
+    src/ui/windowglow.h
+    src/ui/windowglow.cpp
     src/ui/lineending.h
     src/ui/lineending.cpp
     src/ui/workspace.h
