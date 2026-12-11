@@ -1204,16 +1204,6 @@ QAbstractItemView QLineEdit {
     background: @inputSolidBg;
 }
 
-/* 一直放在格子里的输入框(参数表的「新值」)：不盖着别的字，跟表格同一个底色，只留一圈细边 */
-QAbstractItemView QLineEdit[role="cellInput"] {
-    background: transparent;
-    border: 1px solid @border;
-    border-radius: 4px;
-}
-QAbstractItemView QLineEdit[role="cellInput"]:focus {
-    border-color: @accent;
-}
-
 /* 底色只铺在表头本身上：列加起来没有表格宽时，最右边剩下的那一截也是这个颜色(不设的话按系统默认画成黑块)。
    每一格不再单独铺：面板半透明时两层叠起来，格子那段会比右边空着的那截深 */
 QHeaderView {

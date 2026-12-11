@@ -8,6 +8,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QEnterEvent>
 #include <QEvent>
 #include <QGraphicsOpacityEffect>
@@ -351,6 +352,51 @@ void Tile::setChromeVisible(bool visible)
     startChromeFade();
 }
 
+// 名字、✕、缩放把手平时藏着，鼠标在控件顶上停够时间才显示(参数表这种想让顶上那一条给内容用)
+void Tile::setChromeRevealDelay(int ms)
+{
+    m_chromeRevealDelay = qMax(0, ms);
+    if (m_chromeRevealDelay <= 0 || m_chromeHoverPoll)
+        return;
+    m_chromeHoverPoll = new QTimer(this);
+    m_chromeHoverPoll->setInterval(60);
+    connect(m_chromeHoverPoll, &QTimer::timeout, this,
+            [this] { updateChromeHover(mapFromGlobal(QCursor::pos())); });
+    m_chromeRevealTimer = new QTimer(this);
+    m_chromeRevealTimer->setSingleShot(true);
+    connect(m_chromeRevealTimer, &QTimer::timeout, this, [this] { setChromeVisible(true); });
+}
+
+// 鼠标停在顶上那一条(名字、✕ 所在的高度)、并且停住不动够久才显示名字和 ✕；停在别处、或者还在动，
+// 就藏起来，把顶上那一条让给内容。按位置判断而不是按"鼠标移进来"，所以鼠标从表格中间扫过不会闪出来
+void Tile::updateChromeHover(const QPoint &pos)
+{
+    if (m_chromeRevealDelay <= 0 || !m_chromeHoverPoll)
+        return;
+    if (!rect().contains(pos)) {
+        m_chromeHoverPoll->stop();
+        m_chromeRevealTimer->stop();
+        setChromeVisible(false);
+        return;
+    }
+    // 顶上那一条的高度：名字、✕ 所在的地方
+    const int top = qMax(m_title->sizeHint().height(), m_close->sizeHint().height()) + 8;
+    if (pos.y() > top) {
+        m_chromeRevealTimer->stop();
+        setChromeVisible(false);
+        return;
+    }
+    // 得停住不动才行。动了(超过几个像素，免得手抖)就重新计时，停够 delay 才显示。
+    // 显示出来以后再动不管，那是要去点 ✕
+    if ((pos - m_chromeHoverAnchor).manhattanLength() > 3) {
+        m_chromeHoverAnchor = pos;
+        m_chromeRevealTimer->stop();
+        return;
+    }
+    if (!m_chromeRevealTimer->isActive() && m_chromeOpacity < 1.0)
+        m_chromeRevealTimer->start(m_chromeRevealDelay);
+}
+
 void Tile::setChromeIdle(bool idle)
 {
     if (m_chromeIdle == idle)
@@ -394,8 +440,9 @@ void Tile::applyChromeOpacity(double opacity)
 {
     m_chromeOpacity = opacity;
     const bool showing = m_hovered && !m_chromeIdle;
-    auto apply = [&](QWidget *widget, QGraphicsOpacityEffect *effect, ChromeMode mode, bool visible) {
-        const double value = mode == ChromeMode::Hover ? opacity : 1.0;
+    // 缩放把手不跟着「停住才显示」那一套：鼠标一进控件就出来，不然要拖大小还得先在右下角停半秒
+    const double gripOpacity = m_chromeRevealDelay > 0 ? (m_pointerInside ? 1.0 : 0.0) : opacity;
+    auto apply = [&](QWidget *widget, QGraphicsOpacityEffect *effect, double value, bool visible) {
         if (m_nativeChrome) {
             widget->setVisible(visible);  // 先显示(创建好系统视图)再设透明度
             setNativeChromeOpacity(widget, value);
@@ -405,10 +452,14 @@ void Tile::applyChromeOpacity(double opacity)
         effect->setEnabled(value < 1.0);
         widget->setVisible(visible);
     };
-    apply(m_title, m_titleEffect, titleMode(), titleVisible());
-    const bool controls = !m_layoutLocked && (m_controlsMode == ChromeMode::Always || showing || opacity > 0.0);
-    apply(m_close, m_closeEffect, m_controlsMode, controls);
-    apply(m_grip, m_gripEffect, m_controlsMode, controls);
+    apply(m_title, m_titleEffect, titleMode() == ChromeMode::Hover ? opacity : 1.0, titleVisible());
+    // ✕ 跟名字一样(停住才显示)；把手只看鼠标在不在控件上
+    const bool closeVisible =
+        !m_layoutLocked && (m_controlsMode == ChromeMode::Always || showing || opacity > 0.0);
+    const bool gripVisible =
+        !m_layoutLocked && (m_controlsMode == ChromeMode::Always || gripOpacity > 0.0);
+    apply(m_close, m_closeEffect, m_controlsMode == ChromeMode::Hover ? opacity : 1.0, closeVisible);
+    apply(m_grip, m_gripEffect, m_controlsMode == ChromeMode::Hover ? gripOpacity : 1.0, gripVisible);
     chromeOpacityChanged(opacity);
 }
 
@@ -475,12 +526,27 @@ void Tile::setLayoutLocked(bool locked)
 // 鼠标直接移到里面的子控件(比如波形图)上，外面的 Tile 也会先收到"进来"，所以在这一层管就够了
 void Tile::enterEvent(QEnterEvent *event)
 {
-    setChromeVisible(true);
+    m_pointerInside = true;
+    if (m_chromeRevealDelay > 0) {
+        // 先不显示：等鼠标在顶上停住不动够久(见 updateChromeHover)。
+        // 进来之后一直看着位置：挪到别处、或者一直在动，都不显示
+        m_chromeHoverAnchor = mapFromGlobal(QCursor::pos());
+        m_chromeHoverPoll->start();
+        updateChromeHover(m_chromeHoverAnchor);
+        applyChromeOpacity(m_chromeOpacity);  // 缩放把手跟着进来，名字、✕ 还要等
+    } else {
+        setChromeVisible(true);
+    }
     QFrame::enterEvent(event);
 }
 
 void Tile::leaveEvent(QEvent *event)
 {
+    m_pointerInside = false;
+    if (m_chromeHoverPoll)
+        m_chromeHoverPoll->stop();
+    if (m_chromeRevealTimer)
+        m_chromeRevealTimer->stop();
     setChromeVisible(false);
     QFrame::leaveEvent(event);
 }

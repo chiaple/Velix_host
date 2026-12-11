@@ -9,6 +9,7 @@
 class QGraphicsOpacityEffect;
 class QLabel;
 class QMenu;
+class QTimer;
 class QToolButton;
 class QVBoxLayout;
 class QVariantAnimation;
@@ -64,6 +65,9 @@ public:
     // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"。
     // 仪表这种整块都不响应点击的，子类让 isDragAnywhere 返回 true，按住哪里都能拖
     virtual bool isInHeader(const QPoint &pos) const;
+    // 按鼠标位置决定名字、✕、缩放把手该不该出来：在顶上那一条或者右下角把手附近才出来，别处藏起来。
+    // 平时由定时器按鼠标实际位置调(见 setChromeRevealDelay)；测试里可以直接给坐标，不用真的移鼠标
+    void updateChromeHover(const QPoint &pos);
     QWidget *resizeGrip() const { return m_grip; }
     QSize contentAreaSize() const;  // 放内容的那块(去掉边框和内边距)，按长宽比调整大小时用
     // 锁定内容的长宽比(宽 / 高)：拖动缩放时高度跟着宽度走。0 = 不锁定
@@ -91,6 +95,10 @@ protected:
     // protected：只有子类能调用，外面用不到
     void enableSettings();  // 右键菜单里加一项「设置…」，点了调用 openSettings()
     void setContent(QWidget *content);
+
+    // 名字、✕ 平时藏着，鼠标在控件顶上停 ms 毫秒才显示(0 = 现在这样：一移进来就显示)。
+    // 想让顶上那一条让给内容的控件用(参数表)，500 左右比较自然
+    void setChromeRevealDelay(int ms);
 
     // 是否允许从控件四周 8px 的边拖动。默认允许；3D 轨迹只允许左上角图例把手
     virtual bool allowsEdgeDrag() const { return true; }
@@ -201,6 +209,7 @@ private:
     bool m_floating = false;
     bool m_relocating = false;
     bool m_hovered = false;
+    bool m_pointerInside = false;  // 鼠标在这个控件里(含子控件)：缩放把手跟着它走，不等「停住才显示」
     bool m_titleSuppressed = false;
     bool m_nativeChrome = false;
     double m_aspectLock = 0.0;
@@ -210,6 +219,11 @@ private:
     bool m_chromeIdle = false;
     double m_chromeOpacity = 0.0;
     QVariantAnimation *m_chromeFade = nullptr;
+    // 鼠标停在顶上多久才显示名字、✕(setChromeRevealDelay)：0 = 一移进来就显示
+    int m_chromeRevealDelay = 0;
+    QTimer *m_chromeHoverPoll = nullptr;    // 鼠标在控件上时每 60 毫秒看一次位置
+    QTimer *m_chromeRevealTimer = nullptr;  // 停在顶上那一条够不够久
+    QPoint m_chromeHoverAnchor;             // 上一回记下的位置：动了就重新计时(要停住不动才显示)
     QGraphicsOpacityEffect *m_titleEffect = nullptr;
     QGraphicsOpacityEffect *m_closeEffect = nullptr;
     QGraphicsOpacityEffect *m_gripEffect = nullptr;

@@ -1,9 +1,8 @@
-// 参数表：列出通道和当前值、填新值按模板发(用设备给的名字)、只列选的通道、导出 / 从文件写入、保存再读回
+// 参数表：列出通道和当前值、双击当前值填数按模板发(用设备给的名字)、只列选的通道、导出 / 从文件写入、保存再读回
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
-#include <QPushButton>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QMenu>
@@ -22,6 +21,8 @@ class TestParameterTile : public QObject
     Q_OBJECT
 private slots:
     void listsAndWrites();
+    void typingIsNotOverwritten();
+    void chromeHiddenUntilHover();
     void fileRoundTrip();
     void saveAndLoad();
     void formats();
@@ -48,41 +49,103 @@ void TestParameterTile::listsAndWrites()
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"lineEnding", "\n"}, {"decimals", 1}}}});
     auto *table = tile.findChild<QTableWidget *>();
     QCOMPARE(table->rowCount(), 2);
+    // 名称、通道、当前值、单位、备注：没有「新值」「写入」两列了
+    QCOMPARE(table->columnCount(), 5);
+    QCOMPARE(table->horizontalHeaderItem(4)->text(), QStringLiteral("备注"));  // 备注放最后
     QCOMPARE(table->item(0, 0)->text(), QStringLiteral("比例系数"));  // 名字只放名字(地址另有一列)
-    QCOMPARE(table->item(0, 3)->text(), QStringLiteral("1.5"));
-    QCOMPARE(table->item(1, 4)->text(), QStringLiteral("rpm"));
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("1.5"));
+    QCOMPARE(table->item(1, 3)->text(), QStringLiteral("rpm"));
+    QVERIFY(table->item(0, 2)->flags() & Qt::ItemIsEditable);              // 双击当前值就能填要写入的数
+    QVERIFY(!(table->item(0, 0)->flags() & Qt::ItemIsEditable));
+    QVERIFY(!(table->item(0, 1)->flags() & Qt::ItemIsEditable));
+    QVERIFY(!(table->item(0, 3)->flags() & Qt::ItemIsEditable));
 
     QSignalSpy sent(&tile, &Tile::commandRequested);
-    auto *edit = qobject_cast<QLineEdit *>(table->cellWidget(0, 5));
-    auto *write = qobject_cast<QPushButton *>(table->cellWidget(0, 6));
-    QVERIFY(edit && write);
-    write->click();  // 没填：不发
-    QCOMPARE(sent.size(), 0);
-    edit->setText(QStringLiteral("2.25"));
-    write->click();
+    // 在格子里填完提交(回车 / 点到别处)：按模板发出去，${name} 用设备的名字
+    table->item(0, 2)->setText(QStringLiteral("2.25"));
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("W Kp 2.25\n"));
-    // 回车也发
-    edit->setText(QStringLiteral("3"));
-    emit edit->returnPressed();
-    QCOMPARE(sent.at(1).at(0).toByteArray(), QByteArray("W Kp 3\n"));
 
-    // 当前值跟着通道变；设备重发 #CH 时填了一半的新值留着
+    // 填空的不发
+    table->item(0, 2)->setText(QString());
+    QCOMPARE(sent.size(), 1);
+
+    // 下一轮刷新把设备发来的当前值填回去；当前值跟着通道变
     store->appendFrames({{2.0f, 1300.0f}});
     tile.refresh();
-    QCOMPARE(table->item(0, 3)->text(), QStringLiteral("2.0"));
-    store->applyMeta({{QStringLiteral("Kp"), QString()}, {QStringLiteral("Speed"), QStringLiteral("rpm")}});
-    tile.refresh();
-    QCOMPARE(qobject_cast<QLineEdit *>(table->cellWidget(0, 5))->text(), QStringLiteral("3"));
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("2.0"));
 
     // 只列选的通道、换命令模板
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"showAll", false}, {"channels", QJsonArray{1}},
                                                        {"command", "SET ${name}=${value}"}, {"lineEnding", ""}}}});
     QCOMPARE(table->rowCount(), 1);
     QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Speed"));
-    qobject_cast<QLineEdit *>(table->cellWidget(0, 5))->setText(QStringLiteral("1500"));
-    qobject_cast<QPushButton *>(table->cellWidget(0, 6))->click();
+    table->item(0, 2)->setText(QStringLiteral("1500"));
     QCOMPARE(sent.last().at(0).toByteArray(), QByteArray("SET Speed=1500"));
+}
+
+// 正在格子里打字时，定时刷新不能把打的字冲掉(重建表格会把正在编辑的格子删掉)
+void TestParameterTile::typingIsNotOverwritten()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    ParameterTile tile(QStringLiteral("t"), store.get());
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"decimals", 1}}}});
+    auto *table = tile.findChild<QTableWidget *>();
+    tile.resize(600, 300);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+
+    const QModelIndex index = table->model()->index(0, 2);
+    table->setCurrentIndex(index);
+    table->edit(index);  // 跟双击一样，打开格子里的编辑框
+    QVERIFY(table->findChild<QLineEdit *>() != nullptr);
+    store->appendFrames({{7.0f, 1800.0f}});
+    tile.refresh();
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("1.5"));  // 没被刷成 7.0
+}
+
+// 名字、✕ 和顶上那条渐变毛玻璃平时不显示(那一行留给表格)，鼠标在顶上停半秒才出来；挪到表格中间又藏起来
+void TestParameterTile::chromeHiddenUntilHover()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    ParameterTile tile(QStringLiteral("t"), store.get());
+    tile.loadJson(QJsonObject());
+    QCOMPARE(tile.titleMode(), Tile::ChromeMode::Hover);  // 默认不常驻
+    QCOMPARE(tile.controlsMode(), Tile::ChromeMode::Hover);
+    tile.resize(600, 300);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *glass = tile.findChild<QWidget *>(QStringLiteral("topGlass"));
+    QVERIFY(glass);
+    QVERIFY(!glass->isVisible());
+
+    // 鼠标移进来先不显示(基类默认是一移进来就显示)
+    QEvent enter(QEvent::Enter);
+    QApplication::sendEvent(&tile, &enter);
+    QCOMPARE(tile.chromeOpacity(), 0.0);
+    QVERIFY(!glass->isVisible());
+    // 停掉"看鼠标位置"的定时器：后面直接给位置，测试里不真的移鼠标
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&tile, &leave);
+
+    // 停在顶上那一条：先记下位置，停住不动够半秒，名字、✕ 和毛玻璃才一起出来
+    tile.updateChromeHover(QPoint(10, 6));
+    tile.updateChromeHover(QPoint(10, 6));
+    QTRY_VERIFY_WITH_TIMEOUT(tile.chromeOpacity() > 0.9, 3000);
+    QVERIFY(glass->isVisible());
+
+    // 挪到表格中间：又藏起来，顶上那一条还给表格
+    tile.updateChromeHover(QPoint(10, 200));
+    QTRY_VERIFY_WITH_TIMEOUT(tile.chromeOpacity() < 0.01, 3000);
+    QVERIFY(!glass->isVisible());
+
+    // 在顶上一直在动：不算停住，一直不显示(否则 500ms 一到就会亮)
+    for (int step = 0; step < 12; ++step) {
+        tile.updateChromeHover(QPoint(10 + step * 6, 6));  // 每 90ms 挪几像素
+        QTest::qWait(90);
+    }
+    QCOMPARE(tile.chromeOpacity(), 0.0);
+    QVERIFY(!glass->isVisible());
 }
 
 void TestParameterTile::fileRoundTrip()
@@ -137,29 +200,29 @@ void TestParameterTile::formats()
     QCOMPARE(ParameterTile::formatValue(std::nan(""), F::Hex, 1), QStringLiteral("—"));
 }
 
-// 备注：只有这一列能改；按设备给的名字记住，通道重新列、存布局再读回都还在；导出文件里带着；写命令不受影响
+// 备注：最后一列，只有这一列(和当前值)能改；按设备给的名字记住，通道重新列、存布局再读回都还在；导出文件里带着；写命令不受影响
 void TestParameterTile::notes()
 {
     std::unique_ptr<ChannelStore> store(makeStore());
     ParameterTile tile(QStringLiteral("t"), store.get());
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"lineEnding", ""}}}});
     auto *table = tile.findChild<QTableWidget *>();
-    QCOMPARE(table->horizontalHeaderItem(2)->text(), QStringLiteral("备注"));
-    QVERIFY(table->item(0, 2)->flags() & Qt::ItemIsEditable);
+    QCOMPARE(table->horizontalHeaderItem(4)->text(), QStringLiteral("备注"));
+    QVERIFY(table->item(0, 4)->flags() & Qt::ItemIsEditable);
     QVERIFY(!(table->item(0, 0)->flags() & Qt::ItemIsEditable));
     QVERIFY(!(table->item(0, 3)->flags() & Qt::ItemIsEditable));
 
-    table->item(1, 2)->setText(QStringLiteral(" 电机转速 "));  // 跟用户在格子里改完一样，会发 itemChanged
+    table->item(1, 4)->setText(QStringLiteral(" 电机转速 "));  // 跟用户在格子里改完一样，会发 itemChanged
     QCOMPARE(tile.note(QStringLiteral("Speed")), QStringLiteral("电机转速"));
     tile.refresh();  // 刷新当前值不会把备注弄丢
-    QCOMPARE(table->item(1, 2)->text(), QStringLiteral(" 电机转速 "));
+    QCOMPARE(table->item(1, 4)->text(), QStringLiteral(" 电机转速 "));
 
     // 设备重发 #CH(通道整个重新列)：备注还在
     store->reset();
     store->applyMeta({{QStringLiteral("Kp"), QString()}, {QStringLiteral("Speed"), QStringLiteral("rpm")}});
     store->appendFrames({{1.0f, 2.0f}});
     tile.refresh();
-    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("电机转速"));
+    QCOMPARE(table->item(1, 4)->text(), QStringLiteral("电机转速"));
 
     const QJsonObject exported = tile.exportValues();
     QCOMPARE(exported.value("params").toArray().at(1).toObject().value("note").toString(), QStringLiteral("电机转速"));
@@ -170,10 +233,10 @@ void TestParameterTile::notes()
     ParameterTile other(QStringLiteral("o"), store.get());
     other.loadJson(tile.toJson());
     QCOMPARE(other.note(QStringLiteral("Speed")), QStringLiteral("电机转速"));
-    QCOMPARE(other.findChild<QTableWidget *>()->item(1, 2)->text(), QStringLiteral("电机转速"));
+    QCOMPARE(other.findChild<QTableWidget *>()->item(1, 4)->text(), QStringLiteral("电机转速"));
 
     // 清空就是不要备注了
-    table->item(1, 2)->setText(QString());
+    table->item(1, 4)->setText(QString());
     QVERIFY(tile.note(QStringLiteral("Speed")).isEmpty());
     QVERIFY(!tile.toJson().value("settings").toObject().value("notes").toObject().contains("Speed"));
 }
@@ -187,7 +250,7 @@ void TestParameterTile::latestValidValue()
     ParameterTile tile(QStringLiteral("t"), store.get());
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"decimals", 1}}}});
     auto *table = tile.findChild<QTableWidget *>();
-    QCOMPARE(table->item(0, 3)->text(), QStringLiteral("1.5"));
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("1.5"));
     QCOMPARE(tile.exportValues().value("params").toArray().size(), 2);
 }
 
@@ -271,7 +334,7 @@ void TestParameterTile::columnWidths()
 
     table->horizontalHeader()->resizeSection(0, 150);  // 跟用户拖分隔线一样
     const QJsonArray saved = tile.toJson().value("settings").toObject().value("columnWidths").toArray();
-    QCOMPARE(saved.size(), 7);
+    QCOMPARE(saved.size(), 5);
     QCOMPARE(saved.at(0).toInt(), 150);
 
     ParameterTile other(QStringLiteral("o"), store.get());
@@ -301,18 +364,18 @@ void TestParameterTile::hiddenTimerDefersUntilShown()
     std::unique_ptr<ChannelStore> store(makeStore());
     ParameterTile tile(QStringLiteral("t"), store.get());
     auto *table = tile.findChild<QTableWidget *>();
-    const QString oldValue = table->item(0, 3)->text();
+    const QString oldValue = table->item(0, 2)->text();
     store->appendFrames({{9.0f, 1800.0f}});
     QTest::qWait(250);
-    QCOMPARE(table->item(0, 3)->text(), oldValue);
+    QCOMPARE(table->item(0, 2)->text(), oldValue);
     tile.resize(900, 400); tile.show();
     QVERIFY(QTest::qWaitForWindowExposed(&tile));
-    QCOMPARE(table->item(0, 3)->text().toDouble(), 9.0);
+    QCOMPARE(table->item(0, 2)->text().toDouble(), 9.0);
     tile.hide(); store->appendFrames({{10.0f, 2000.0f}});
     QTest::qWait(250);
-    QCOMPARE(table->item(0, 3)->text().toDouble(), 9.0);
+    QCOMPARE(table->item(0, 2)->text().toDouble(), 9.0);
     tile.show();
-    QCOMPARE(table->item(0, 3)->text().toDouble(), 10.0);
+    QCOMPARE(table->item(0, 2)->text().toDouble(), 10.0);
 }
 
 QTEST_MAIN(TestParameterTile)

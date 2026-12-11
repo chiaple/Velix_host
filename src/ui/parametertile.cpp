@@ -8,16 +8,21 @@
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLinearGradient>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QEvent>
 #include <QSpinBox>
@@ -31,14 +36,72 @@
 #include <limits>
 
 #include "data/channelstore.h"
+#include "ui/glass.h"
 #include "ui/helptext.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
 
 namespace {
 
-enum Column { NameColumn, AddressColumn, NoteColumn, ValueColumn, UnitColumn, NewColumn, WriteColumn, ColumnCount };
+enum Column { NameColumn, AddressColumn, ValueColumn, UnitColumn, NoteColumn, ColumnCount };
+
+constexpr int kTopGlassHeight = 64;  // 顶上那条渐变毛玻璃的高度，跟视频控件顶部一样
+
+// 顶上那条毛玻璃的底色：控件底色从顶上 58% 不透明渐渐变透明，跟视频控件顶部是同一个渐变
+void paintGlassTint(QPainter &painter, const QRect &area)
+{
+    QColor tint = Theme::color(QStringLiteral("tileBg"));
+    tint.setAlpha(255);
+    static const double stops[][2] = {{0, 0.58}, {0.19, 0.55}, {0.34, 0.49}, {0.47, 0.41}, {0.58, 0.32},
+                                      {0.68, 0.23}, {0.77, 0.15}, {0.85, 0.08}, {0.93, 0.03}, {1, 0}};
+    QLinearGradient gradient(0, area.top(), 0, area.bottom());
+    for (const auto &stop : stops) {
+        QColor color = tint;
+        color.setAlphaF(float(stop[1]));
+        gradient.setColorAt(stop[0], color);
+    }
+    painter.fillRect(area, gradient);
+}
+
 } // namespace
+
+// 顶上那一条渐变毛玻璃：底下那一条先按"渐进毛玻璃"糊掉(几层模糊半径不同的图叠起来，越靠边越糊，
+// 跟视频控件上下两条用的是 ui/glass.cpp 里同一个实现)，再铺一层底色渐变。
+// 上面两个角按卡片的圆角(7px)切掉；定义在文件作用域(不在匿名 namespace 里)，头文件里能前向声明它当成员用
+class TopGlass : public QWidget
+{
+public:
+    explicit TopGlass(QWidget *parent)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);  // 只是个遮罩：鼠标照常点在下面的表格上
+    }
+
+    // layer 是 Glass::progressive 算好的模糊层，offset 是它左上角在玻璃里的位置(表格不在 (0,0))
+    void setLayer(const QImage &layer, const QPoint &offset)
+    {
+        m_layer = layer;
+        m_offset = offset;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPainterPath clip;
+        clip.addRoundedRect(QRectF(rect()).adjusted(0, 0, 0, 7), 7, 7);  // 下面伸出去：只圆上面两个角
+        painter.setClipPath(clip);
+        if (!m_layer.isNull())
+            painter.drawImage(m_offset, m_layer);
+        paintGlassTint(painter, rect());
+    }
+
+private:
+    QImage m_layer;   // 底下那一条的渐进毛玻璃(带设备像素比)
+    QPoint m_offset;  // 它在玻璃里的位置
+};
 
 ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget *parent)
     : Tile(title, parent)
@@ -49,10 +112,12 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
 {
     m_table->setColumnCount(ColumnCount);
     // 名称：设备给的或用户起的；通道：这一路在设备里的位置(Modbus 寄存器地址 40001，别的连接方式 CH0)
-    m_table->setHorizontalHeaderLabels({tr("名称"), tr("通道"), tr("备注"), tr("当前值"), tr("单位"), tr("新值"), QString()});
+    m_table->setHorizontalHeaderLabels({tr("名称"), tr("通道"), tr("当前值"), tr("单位"), tr("备注")});
+    if (QTableWidgetItem *item = m_table->horizontalHeaderItem(ValueColumn))
+        item->setToolTip(tr("双击这一格填要写入的值，按回车发送"));
     m_table->verticalHeader()->hide();
     m_table->setSelectionMode(QAbstractItemView::NoSelection);
-    // 只有「备注」那一格能改(别的格子去掉了可编辑的标记)：双击写
+    // 双击能改的只有「当前值」(填要写入的数)和「备注」(写给自己看的)，别的格子去掉了可编辑的标记
     m_table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     // 列宽跟资源管理器一样自己拖：按住表头两列之间的分隔线拖动，双击分隔线按内容自动调宽。拖过的存进布局
     QHeaderView *header = m_table->horizontalHeader();
@@ -108,11 +173,29 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     layout->addWidget(m_status);
     enableSettings();
     setContent(m_content);
-    titleSizeChanged(titleSize());
+    // 顶上那一条渐变毛玻璃：名字、✕ 平时藏着，鼠标在顶上停 0.5 秒才跟玻璃一起淡入，名字压在玻璃上面
+    m_topGlass = new TopGlass(this);
+    m_topGlass->setObjectName(QStringLiteral("topGlass"));
+    m_topGlassEffect = new QGraphicsOpacityEffect(m_topGlass);
+    m_topGlass->setGraphicsEffect(m_topGlassEffect);
+    m_topGlass->setGeometry(0, 0, width(), qMin(height(), kTopGlassHeight));
+    m_topGlass->hide();
+    placeOverlays();  // 名字、✕ 要在玻璃上面
+    m_glassTimer = new QTimer(this);
+    m_glassTimer->setInterval(200);  // 底下的表格一直在变：玻璃跟着重新糊一张
+    connect(m_glassTimer, &QTimer::timeout, this, &ParameterTile::refreshTopGlass);
+    setChromeRevealDelay(500);
+    updateTopGlass();
 
     // 改了备注：按设备给的名字记下来(rebuild 里填表时信号是挡住的，到这里的都是用户改的)
     connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
-        if (item->column() != NoteColumn || item->row() >= m_listed.size())
+        if (item->row() < 0 || item->row() >= m_listed.size())
+            return;
+        if (item->column() == ValueColumn) {
+            writeValue(item->row(), item->text().trimmed());  // 填了要写入的数：发出去
+            return;
+        }
+        if (item->column() != NoteColumn)
             return;
         const QString name = deviceName(m_listed.at(item->row()));
         const QString text = item->text().trimmed();
@@ -133,17 +216,68 @@ void ParameterTile::showEvent(QShowEvent *event)
     Tile::showEvent(event);
     refresh();
     m_timer->start();
+    updateTopGlass();
+}
+
+void ParameterTile::resizeEvent(QResizeEvent *event)
+{
+    Tile::resizeEvent(event);
+    if (m_topGlass)
+        m_topGlass->setGeometry(0, 0, width(), qMin(height(), kTopGlassHeight));
+}
+
+void ParameterTile::chromeOpacityChanged(double)
+{
+    updateTopGlass();
+}
+
+// 顶上那条渐变毛玻璃跟名字、✕ 一个透明度：它们藏起来的时候整条不显示，不挡表格的表头和第一行
+void ParameterTile::updateTopGlass()
+{
+    if (!m_topGlass)
+        return;
+    const double opacity = titleMode() == ChromeMode::Always ? 1.0 : chromeOpacity();
+    const bool visible = opacity > 0.01;
+    if (visible && !m_topGlass->isVisible()) {
+        refreshTopGlass();  // 出来之前先糊一张底下的
+        m_topGlass->show();
+        placeOverlays();    // 玻璃是后建的，压在了名字、✕ 上面：重新摆一次把它们抬上来
+    } else if (!visible && m_topGlass->isVisible()) {
+        m_topGlass->hide();
+        if (m_glassTimer)
+            m_glassTimer->stop();
+        return;
+    }
+    if (visible) {
+        m_topGlassEffect->setOpacity(opacity);
+        if (!m_glassTimer->isActive())
+            m_glassTimer->start();
+    }
+}
+
+// 把玻璃底下那一条(表格)按"渐进毛玻璃"糊掉：几层模糊半径不同的图叠起来，越靠边越糊，跟视频控件上下两条一样
+void ParameterTile::refreshTopGlass()
+{
+    if (!m_topGlass || !m_table)
+        return;
+    const QRect band(0, 0, width(), qMin(height(), kTopGlassHeight));
+    const QPoint offset = m_table->mapTo(this, QPoint(0, 0));
+    const QRect area = QRect(offset, m_table->size()).intersected(band);
+    if (area.isEmpty())
+        return;
+    const QPixmap underneath = m_table->grab(area.translated(-offset));
+    const qreal ratio = underneath.devicePixelRatio();
+    // extent 从玻璃的上边算起；表格跟玻璃上边之间空着的那几像素就是 skip(跟视频上下留黑边时一样)
+    const QImage layer = Glass::progressive(underneath.toImage(), qRound(band.height() * ratio),
+                                            qRound(area.top() * ratio), true, ratio);
+    m_topGlass->setLayer(layer, area.topLeft());
 }
 void ParameterTile::hideEvent(QHideEvent *event)
 {
     m_timer->stop();
+    if (m_glassTimer)
+        m_glassTimer->stop();
     Tile::hideEvent(event);
-}
-
-void ParameterTile::titleSizeChanged(const QSize &size)
-{
-    if (m_content)  // 表格从名字下面开始
-        m_content->layout()->setContentsMargins(0, size.height() + 4, 0, 0);
 }
 
 QList<int> ParameterTile::rows() const
@@ -183,7 +317,7 @@ void ParameterTile::applyColumnWidths()
             m_table->setColumnWidth(column, qMax(36, m_columnWidths.at(column)));
     } else {
         // 没拖过：别的列用默认宽度，「备注」占剩下的地方
-        const int defaults[] = {80, 60, 0, 80, 56, 90, 50};
+        const int defaults[] = {80, 60, 80, 56, 0};
         int used = 0;
         for (int column = 0; column < ColumnCount; ++column) {
             if (column == NoteColumn)
@@ -220,6 +354,10 @@ QString ParameterTile::commandFor(const QString &name, const QString &value) con
 
 void ParameterTile::refresh()
 {
+    // 正在格子里打字(双击当前值、双击备注)：这一轮什么都不动。
+    // 重建会把正在编辑的格子删掉、刷新会把打的字冲掉，等提交完下一轮再跟上
+    if (m_table->findChild<QLineEdit *>() != nullptr)
+        return;
     const QList<int> listed = rows();
     QStringList names;
     for (int channel : listed)
@@ -227,6 +365,7 @@ void ParameterTile::refresh()
     if (listed != m_listed || names != m_listedNames)
         rebuild();
     refreshOtherRow();
+    const QSignalBlocker blocker(m_table);  // 这里是程序改文字，不是用户填了要写入的值
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
         const float value = m_store->valueBefore(m_listed.at(row), displayLag());  // 暂停时跟示波器停在同一刻
@@ -274,80 +413,55 @@ QString ParameterTile::formatValue(double value, Format format, int decimals)
 
 void ParameterTile::rebuild()
 {
-    // 换通道时，已经填了但还没写的新值按通道留着，不然设备一发 #CH 就把用户填了一半的清掉
-    QHash<int, QString> typed;
-    for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
-        if (auto *edit = qobject_cast<QLineEdit *>(m_table->cellWidget(row, NewColumn)))
-            typed.insert(m_listed.at(row), edit->text());
-    }
-
     m_listed = rows();
     m_listedNames.clear();
     for (int channel : std::as_const(m_listed))
         m_listedNames.append(deviceName(channel));
-    const QSignalBlocker blocker(m_table);  // 填表不算用户改备注
+    const QSignalBlocker blocker(m_table);  // 填表不算用户改了备注 / 填了要写入的值
     m_table->setRowCount(0);
     m_table->setRowCount(int(m_listed.size()));
     for (int row = 0; row < m_listed.size(); ++row) {
         const int channel = m_listed.at(row);
         const Qt::ItemFlags readOnly = Qt::ItemIsEnabled;
-        auto *name = new QTableWidgetItem(nameText(m_store->channel(channel)));
+        const QString name = deviceName(channel);
+        auto *nameItem = new QTableWidgetItem(nameText(m_store->channel(channel)));
         if (m_store->channel(channel).unnamed())
-            name->setForeground(Theme::color(QStringLiteral("mutedText")));
-        name->setToolTip(m_store->channel(channel).unnamed()
-                             ? tr("尚未命名：在侧边栏通道列表中双击命名。发送时 ${name} 替换为「%1」").arg(deviceName(channel))
-                             : tr("发送时 ${name} 换成「%1」").arg(deviceName(channel)));
-        name->setFlags(readOnly);
-        m_table->setItem(row, NameColumn, name);
+            nameItem->setForeground(Theme::color(QStringLiteral("mutedText")));
+        nameItem->setToolTip(m_store->channel(channel).unnamed()
+                                 ? tr("尚未命名：在侧边栏通道列表中双击命名。发送时 ${name} 替换为「%1」").arg(name)
+                                 : tr("发送时 ${name} 换成「%1」").arg(name));
+        nameItem->setFlags(readOnly);
+        m_table->setItem(row, NameColumn, nameItem);
         auto *address = new QTableWidgetItem(m_store->channel(channel).address);
         address->setFlags(readOnly);
         address->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         m_table->setItem(row, AddressColumn, address);
-        auto *note = new QTableWidgetItem(m_notes.value(deviceName(channel)));
-        note->setToolTip(tr("双击填写备注，例如该地址的含义、正常范围等"));
-        note->setFlags(Qt::ItemIsEnabled | Qt::ItemIsEditable);
-        m_table->setItem(row, NoteColumn, note);
+        // 当前值：平时显示设备发来的值，双击就能填要写入的数，回车发送(见 itemChanged)
         auto *value = new QTableWidgetItem;
-        value->setFlags(readOnly);
+        value->setFlags(Qt::ItemIsEnabled | Qt::ItemIsEditable);
         value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        value->setToolTip(tr("双击填要写入的值，按回车发送，${name} 换成「%1」").arg(name));
         m_table->setItem(row, ValueColumn, value);
         auto *unit = new QTableWidgetItem(m_store->channel(channel).unit);
         unit->setFlags(readOnly);
         m_table->setItem(row, UnitColumn, unit);
-
-        auto *edit = new QLineEdit(typed.value(channel), m_table);
-        edit->setPlaceholderText(tr("新值"));
-        edit->setProperty("role", "cellInput");
-        edit->setAlignment(Qt::AlignRight);
-        connect(edit, &QLineEdit::returnPressed, this, [this, edit] {
-            for (int r = 0; r < m_table->rowCount(); ++r) {
-                if (m_table->cellWidget(r, NewColumn) == edit)
-                    writeRow(r);
-            }
-        });
-        m_table->setCellWidget(row, NewColumn, edit);
-        auto *write = new QPushButton(tr("写入"), m_table);
-        write->setProperty("size", "small");
-        write->setToolTip(tr("把新值发给设备"));
-        connect(write, &QPushButton::clicked, this, [this, write] {
-            for (int r = 0; r < m_table->rowCount(); ++r) {
-                if (m_table->cellWidget(r, WriteColumn) == write)
-                    writeRow(r);
-            }
-        });
-        m_table->setCellWidget(row, WriteColumn, write);
+        // 备注放最后：没有备注时不占中间的地方
+        auto *note = new QTableWidgetItem(m_notes.value(name));
+        note->setToolTip(tr("双击填写备注，例如该地址的含义、正常范围等"));
+        note->setFlags(Qt::ItemIsEnabled | Qt::ItemIsEditable);
+        m_table->setItem(row, NoteColumn, note);
     }
 }
 
-void ParameterTile::writeRow(int row)
+// 用户在「当前值」那一格填完(回车，或者点到别处提交)：按模板发给设备。
+// 空着不发；下一轮刷新会把设备发来的当前值填回去，所以这一格不会留着用户打的字
+void ParameterTile::writeValue(int row, const QString &value)
 {
     if (row < 0 || row >= m_listed.size())
         return;
-    auto *edit = qobject_cast<QLineEdit *>(m_table->cellWidget(row, NewColumn));
-    const QString value = edit ? edit->text().trimmed() : QString();
     if (value.isEmpty()) {
-        m_status->setText(tr("「%1」尚未填写新值").arg(m_store->channel(m_listed.at(row)).name));
+        m_status->setText(tr("「%1」没有填写要写入的值").arg(m_store->channel(m_listed.at(row)).name));
         return;
     }
     const QString command = commandFor(deviceName(m_listed.at(row)), value);
@@ -482,7 +596,8 @@ void ParameterTile::openSettings()
     auto *command = new QLineEdit(m_template, &dialog);
     command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     command->setMinimumWidth(260);
-    auto *commandHint = new QLabel(tr("${name} 替换为设备提供的通道名，${value} 替换为填写的新值。\n"
+    auto *commandHint = new QLabel(tr("双击表格里的「当前值」填写要写入的数，按回车发送。\n"
+                                      "${name} 替换为设备提供的通道名，${value} 替换为填写的数。\n"
                                       "Modbus 连接使用默认的「W ${name} ${value}」；其他设备请改为其支持的格式"),
                                    &dialog);
     commandHint->setProperty("role", "hint");

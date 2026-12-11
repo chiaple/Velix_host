@@ -9,17 +9,23 @@
 #include "ui/tile.h"
 
 class ChannelStore;
+class QGraphicsOpacityEffect;
 class QMenu;
 class QLabel;
 class QLineEdit;
 class QTableWidget;
 class QTimer;
+class TopGlass;
 
-// 参数表：一张表，每行一个通道，显示当前值；旁边填新值、点「写」(或回车)，把它按命令模板发给设备。
-// 命令模板默认 "W ${name} ${value}"，Modbus 连接直接认(写保持寄存器 / 线圈)；
+// 参数表：一张表，每行一个通道，显示当前值；双击「当前值」那一格填要写的数，回车(或点别处)，
+// 按命令模板发给设备。命令模板默认 "W ${name} ${value}"，Modbus 连接直接认(写保持寄存器 / 线圈)；
 // 别的设备改成自己的写法，比如 "SET ${name}=${value}"。${name} 是设备给的通道名(#CH 里的，不是用户改的别名)。
 //
+// 列：名称、通道(设备里的位置)、当前值、单位、备注。表格下面那一行「写其他参数」管不在表里的参数。
 // 「备注」一列双击就能写(40001 是电机转速这种)，按设备给的名字记，存进布局；写命令不受它影响。
+//
+// 名字和 ✕ 平时不显示，整块地方给表格：鼠标在顶上停 0.5 秒才跟一条渐变毛玻璃一起淡入
+// (玻璃是底下那一条抓下来糊掉的，跟视频控件顶部一样)，挪到表格中间又藏起来。
 //
 // 右键「导出当前值…」把表里的参数存成文件，「从文件写入…」把文件里的一组参数一条条发给设备：
 // 调好的参数存一份，换板子、恢复出厂后一次写回去
@@ -55,17 +61,23 @@ public:
 protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
     void fillContextMenu(QMenu *menu) override;
-    void titleSizeChanged(const QSize &size) override;
+    // 名字和 ✕ 平时不显示：表格从控件顶上开始，鼠标在顶上停半秒才出来(见构造函数里的 setChromeRevealDelay)
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Hover; }
+    // 顶上那条渐变毛玻璃跟着名字、✕ 一起淡入淡出
+    void chromeOpacityChanged(double opacity) override;
 
 private:
     void rebuild();               // 通道变了：整张表重新列
-    void writeRow(int row);       // 把这一行填的新值发出去
+    void writeValue(int row, const QString &value);  // 用户在当前值那一格填完：按模板发出去
+    void updateTopGlass();        // 顶上那条渐变毛玻璃显不显示、多不透明
+    void refreshTopGlass();       // 底下那一条抓成图糊掉，玻璃才有"糊"的效果
     QString deviceName(int channel) const;
     QString nameText(const ChannelStore::Channel &channel) const;  // 「参数」那一格：还没起名的写「未命名」
     void exportToFile();
@@ -82,6 +94,10 @@ private:
     void writeDirect();
     QTimer *m_timer;
     QWidget *m_content = nullptr;
+    // 顶上那条渐变毛玻璃：跟名字、✕ 一起淡入淡出，遮住压在表格上的那一条
+    TopGlass *m_topGlass = nullptr;
+    QGraphicsOpacityEffect *m_topGlassEffect = nullptr;
+    QTimer *m_glassTimer = nullptr;  // 玻璃显示着的时候，隔一会儿重新糊一张底下的
 
     bool m_showAll = true;
     QList<int> m_channels;  // 不是 showAll 时列哪些
