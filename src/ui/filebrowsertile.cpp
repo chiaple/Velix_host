@@ -141,6 +141,8 @@ FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget
     bar->addWidget(m_list);
     bar->addWidget(m_add);
     bar->addWidget(m_remote);
+    // 右上角是控件的 ✕(鼠标移上来才显示，浮在内容上面)：给它留出位置，最后一个按钮不压在它底下
+    bar->addSpacing(30);
     layout->addLayout(bar);
     layout->addWidget(m_items, 1);
     layout->addWidget(m_status);
