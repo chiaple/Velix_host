@@ -2167,7 +2167,8 @@ void FilePanel::checksumFolder(const QString &folder)
         return;
     }
 
-    const RemoteRef ref = RemoteRef::parse(m_store->folderRemote(folder));
+    // 子文件夹本身不直接记在线位置，用 onlineFolderRef 拼出它对应的在线路径
+    const RemoteRef ref = RemoteRef::parse(m_store->onlineFolderRef(folder));
     QString error;
     // live=false：递归读取整个目录树，连同所有子文件夹
     RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error, false);
@@ -2190,7 +2191,7 @@ void FilePanel::checksumFolder(const QString &folder)
 
 RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool manual)
 {
-    const RemoteRef ref = RemoteRef::parse(m_store->folderRemote(folder));
+    const RemoteRef ref = RemoteRef::parse(m_store->onlineFolderRef(folder));
     if (!ref.isValid() || m_syncingFolders.contains(folder))
         return nullptr;
     constexpr qint64 kFreshMs = 30000;

@@ -397,7 +397,8 @@ RemoteFolderSync *RemoteFolderSync::create(RemoteConnectionStore *connections, c
             [sync, fs, target, folder, connectionId, root, expectedRemote, live](const QList<RemoteItem> &files,
                                                                                 const QString &error, bool truncated) {
                 int added = 0;
-                const bool stillBound = target && RemoteRef::parse(target->folderRemote(folder)).toString() == expectedRemote;
+                // 子文件夹本身没有 folderRemote，要用 onlineFolderRef 拼出完整在线路径
+                const bool stillBound = target && RemoteRef::parse(target->onlineFolderRef(folder)).toString() == expectedRemote;
                 if (stillBound && live && error.isEmpty() && !truncated) {
                     const LiveResult result = applyLive(target, folder, connectionId, root, files);
                     added = result.added;
