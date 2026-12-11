@@ -27,18 +27,8 @@ constexpr int kActivityBarWidth = 48;
 constexpr int kActivityButtonSize = 38;
 constexpr int kAiIconSize = 18;
 
-QPainterPath sparkle(QPointF c, qreal r)
-{
-    QPainterPath path;
-    const qreal k = r * 0.18;
-    path.moveTo(c.x(), c.y() - r);
-    path.quadTo(c.x() + k, c.y() - k, c.x() + r, c.y());
-    path.quadTo(c.x() + k, c.y() + k, c.x(), c.y() + r);
-    path.quadTo(c.x() - k, c.y() + k, c.x() - r, c.y());
-    path.quadTo(c.x() - k, c.y() - k, c.x(), c.y() - r);
-    return path;
-}
-
+// AI 标签的图标：对称的「节点网」——四角实心点带一段拐弯的括号、两侧空心圆加往里的小横线、
+// 中间一列(点、环、点、小碗)、再加几条斜连线。整个画在 16x16 的坐标里(跟原图网格对齐)，最后缩成 18px
 QIcon aiIcon()
 {
     const qreal dpr = qMax<qreal>(2.0, qApp ? qApp->devicePixelRatio() : 1.0);
@@ -47,15 +37,71 @@ QIcon aiIcon()
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    QLinearGradient gradient(QPointF(1, kAiIconSize - 1), QPointF(kAiIconSize - 1, 1));
+    painter.scale(kAiIconSize / 16.0, kAiIconSize / 16.0);  // 16x16 的坐标 → 18px
+    QLinearGradient gradient(QPointF(1, 15), QPointF(15, 1));
     gradient.setColorAt(0.0, Theme::color(QStringLiteral("logBlue")));
     gradient.setColorAt(0.55, Theme::color(QStringLiteral("logPurple")));
     gradient.setColorAt(1.0, Theme::color(QStringLiteral("logPink")));
-    // 跟侧栏其它图标一样是描边（不是实心色块），只是描的线是渐变：保留「彩色闪光」，又跟别的是一套
-    painter.setPen(QPen(QBrush(gradient), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawPath(sparkle(QPointF(9.0, 10.0), 6.6));
-    painter.drawPath(sparkle(QPointF(14.6, 4.2), 2.6));
+    const QPen pen(QBrush(gradient), 0.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    auto dot = [&painter, &gradient](QPointF c, qreal r) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QBrush(gradient));
+        painter.drawEllipse(c, r, r);
+        painter.setBrush(Qt::NoBrush);
+    };
+    auto ring = [&painter, &pen](QPointF c, qreal r) {
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(c, r, r);
+    };
+    const qreal cx = 8.0;
+
+    // 一个角上的一整套(角点、括号、两组侧圆和横线、两条斜线)，转四次铺满四个角
+    for (int q = 0; q < 4; ++q) {
+        painter.save();
+        painter.translate(cx, 8.0);
+        painter.rotate(90.0 * q);
+        painter.translate(-cx, -8.0);
+        dot(QPointF(1.75, 1.75), 0.72);
+        QPainterPath bracket;
+        bracket.moveTo(2.5, 1.75);
+        bracket.lineTo(4.4, 1.75);
+        bracket.quadTo(5.0, 1.75, 5.0, 2.35);
+        bracket.lineTo(5.0, 2.7);
+        painter.setPen(pen);
+        painter.drawPath(bracket);
+        for (qreal y : {4.2, 7.9}) {
+            ring(QPointF(3.6, y), 0.55);
+            painter.setPen(pen);
+            painter.drawLine(QPointF(4.2, y), QPointF(5.6, y));
+        }
+        painter.drawLine(QPointF(4.4, 4.7), QPointF(6.6, 6.3));
+        painter.drawLine(QPointF(4.4, 7.4), QPointF(6.6, 8.9));
+        painter.restore();
+    }
+
+    // 中间那一列：画上半，再转 180 度画下半
+    for (int half = 0; half < 2; ++half) {
+        painter.save();
+        if (half == 1) {
+            painter.translate(cx, 8.0);
+            painter.rotate(180);
+            painter.translate(-cx, -8.0);
+        }
+        dot(QPointF(cx, 1.75), 0.62);
+        painter.setPen(pen);
+        painter.drawLine(QPointF(cx, 2.45), QPointF(cx, 3.3));
+        ring(QPointF(cx, 4.35), 0.62);
+        painter.setPen(pen);
+        painter.drawLine(QPointF(cx, 5.55), QPointF(cx, 6.0));
+        dot(QPointF(cx, 6.35), 0.36);
+        QPainterPath cup;
+        cup.moveTo(cx - 0.72, 7.2);
+        cup.quadTo(cx, 8.2, cx + 0.72, 7.2);
+        painter.setPen(pen);
+        painter.drawPath(cup);
+        painter.restore();
+    }
     return QIcon(pixmap);
 }
 
