@@ -272,7 +272,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     connect(m_moveSelected, &QPushButton::clicked, this, &FilePanel::moveSelected);
     m_checksumSelected = new QPushButton(tr("校验…"), m_selectBar);
     m_checksumSelected->setToolTip(tr("在校验计算器中计算选中文件的校验值"));
-    connect(m_checksumSelected, &QPushButton::clicked, this, [this] { emit checksumFilesRequested(selectedFileIds()); });
+    connect(m_checksumSelected, &QPushButton::clicked, this, [this] { checksumFiles(selectedFileIds()); });
     m_deleteSelected = new QPushButton(m_selectBar);
     m_deleteSelected->setObjectName(QStringLiteral("deleteSelectedFiles"));
     m_deleteSelected->setProperty("role", "dangerButton");
@@ -1000,7 +1000,7 @@ void FilePanel::fillFileMenu(QMenu *menu, const QString &id)
     connect(reveal, &QAction::triggered, this, [path = entry.path] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
     });
-    connect(menu->addAction(tr("校验文件…")), &QAction::triggered, this, [this, id] { emit checksumFilesRequested({id}); });
+    connect(menu->addAction(tr("校验文件…")), &QAction::triggered, this, [this, id] { checksumFiles({id}); });
 
     menu->addSeparator();
     const FileAreaOps::Kind kind = m_areaOps->fileKind(id);
@@ -1040,7 +1040,7 @@ void FilePanel::showContextMenu(const QPoint &pos)
         if (selected.size() > 1 && selected.contains(id)) {
             connect(menu.addAction(tr("移动到…")), &QAction::triggered, this, &FilePanel::moveSelected);
             connect(menu.addAction(tr("校验 %1 个文件…").arg(selected.size())), &QAction::triggered, this,
-                    [this, selected] { emit checksumFilesRequested(selected); });
+                    [this, selected] { checksumFiles(selected); });
             const bool real = std::any_of(selected.cbegin(), selected.cend(), [this](const QString &f) {
                 return m_areaOps->fileKind(f) != FileAreaOps::Kind::Loose;
             });
@@ -2160,10 +2160,50 @@ void FilePanel::rereadAfterChange(const QString &changed)
     refreshRemoteFolder(folder, false);
 }
 
+void FilePanel::checksumFiles(const QStringList &ids)
+{
+    downloadForChecksum(ids, 0, [this, ids] { emit checksumFilesRequested(ids); });
+}
+
+void FilePanel::downloadForChecksum(const QStringList &ids, int index, std::function<void()> done)
+{
+    while (index < ids.size()) {
+        const int at = m_store->indexOf(ids.at(index));
+        if (at < 0) {
+            ++index;
+            continue;
+        }
+        const FileEntry entry = m_store->at(at);
+        if (entry.remote.isEmpty() || QFileInfo(entry.path).isFile()) {
+            ++index;
+            continue;
+        }
+        showMessage(tr("正在下载在线文件以校验：%1").arg(entry.name));
+        updateFromRemote(entry.id, [this, ids, index, done](const QString &error) {
+            if (!error.isEmpty())
+                showMessage(tr("在线文件下载失败：%1").arg(error), true);
+            downloadForChecksum(ids, index + 1, done);
+        });
+        return;
+    }
+    done();
+}
+
 void FilePanel::checksumFolder(const QString &folder)
 {
+    auto finish = [this, folder] {
+        QStringList ids;
+        const QString prefix = folder + QLatin1Char('/');
+        for (int i = 0; i < m_store->count(); ++i) {
+            const FileEntry &entry = m_store->at(i);
+            if (folder.isEmpty() || entry.folder == folder || entry.folder.startsWith(prefix))
+                ids << entry.id;
+        }
+        downloadForChecksum(ids, 0, [this, folder] { emit checksumFolderRequested(folder); });
+    };
+
     if (!m_store->isOnlineFolder(folder)) {
-        emit checksumFolderRequested(folder);
+        finish();
         return;
     }
 
@@ -2174,17 +2214,17 @@ void FilePanel::checksumFolder(const QString &folder)
     RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error, false);
     if (!sync) {
         showMessage(tr("无法读取在线文件夹：%1").arg(error), true);
-        emit checksumFolderRequested(folder);
+        finish();
         return;
     }
     showMessage(tr("正在读取在线文件夹，完成后开始校验…"));
     connect(sync, &RemoteFolderSync::done, this,
-            [this, folder](int, const QString &error, bool truncated) {
+            [this, finish](int, const QString &error, bool truncated) {
         if (!error.isEmpty())
             showMessage(tr("在线文件夹读取失败：%1").arg(error), true);
         else if (truncated)
             showMessage(tr("在线文件夹文件过多，只校验已读取的部分"), true);
-        emit checksumFolderRequested(folder);
+        finish();
     });
     sync->start();
 }

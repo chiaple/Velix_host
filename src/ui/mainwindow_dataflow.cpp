@@ -737,7 +737,8 @@ void MainWindow::connectSending()
     };
     connect(m_filePanel, &FilePanel::checksumFilesRequested, this, checksumFiles);
     connect(m_filePanel, &FilePanel::checksumFolderRequested, this, checksumFolder);
-    connect(m_workspace, &Workspace::checksumFilesRequested, this, checksumFiles);
+    // 工作台文件管理器选中的文件也交给文件区：在线文件先下载再校验
+    connect(m_workspace, &Workspace::checksumFilesRequested, m_filePanel, &FilePanel::checksumFiles);
     // 工作台文件管理器的文件夹也交给文件区：在线文件夹先递归读完再校验
     connect(m_workspace, &Workspace::checksumFolderRequested, m_filePanel, &FilePanel::checksumFolder);
     connect(m_workspace, &Workspace::checksumDataRequested, this, [this](const QString &text) {

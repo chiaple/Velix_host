@@ -70,6 +70,8 @@ public:
     // 批量校验文件夹：在线文件夹先递归读完整个目录树，读完再发 checksumFolderRequested，
     // 避免未展开的子文件夹里文件还没进文件区、被漏掉
     void checksumFolder(const QString &folder);
+    // 批量校验文件：在线文件先下载到本机缓存，再发 checksumFilesRequested
+    void checksumFiles(const QStringList &ids);
     // 在线文件夹里刚上传、新建、删除过：马上重新读(不受 30 秒限制)，正在读的读完再读一次
     void rereadAfterChange(const QString &folder);
     // 在线文件保存到本机 / 释放本机副本 / 云端已删除的传回云端(文件管理器控件也用)
@@ -111,6 +113,7 @@ private:
     void showContextMenu(const QPoint &pos);
     void fillFolderMenu(QMenu *menu, const QString &folder, bool includeOpen);
     void fillFileMenu(QMenu *menu, const QString &id);
+    void downloadForChecksum(const QStringList &ids, int index, std::function<void()> done);
 
     QString fileInfoText(const FileEntry &entry, bool *missing);
     void edit(const QString &id, const QString &newPath = QString(), const QString &folder = QString());
