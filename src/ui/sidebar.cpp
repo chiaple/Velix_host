@@ -51,9 +51,11 @@ QIcon aiIcon()
     gradient.setColorAt(0.0, Theme::color(QStringLiteral("logBlue")));
     gradient.setColorAt(0.55, Theme::color(QStringLiteral("logPurple")));
     gradient.setColorAt(1.0, Theme::color(QStringLiteral("logPink")));
-    QPainterPath path = sparkle(QPointF(7.5, 10.5), 7.0);
-    path.addPath(sparkle(QPointF(14.5, 4.0), 3.2));
-    painter.fillPath(path, gradient);
+    // 跟侧栏其它图标一样是描边（不是实心色块），只是描的线是渐变：保留「彩色闪光」，又跟别的是一套
+    painter.setPen(QPen(QBrush(gradient), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(sparkle(QPointF(9.0, 10.0), 6.6));
+    painter.drawPath(sparkle(QPointF(14.6, 4.2), 2.6));
     return QIcon(pixmap);
 }
 
