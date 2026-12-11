@@ -15,8 +15,7 @@ namespace {
 constexpr int kSweepMs = 1800;
 constexpr int kRevealMs = 420;
 constexpr qreal kCornerRadius = 10.0;
-constexpr qreal kGlowWidth = 14.0;
-constexpr qreal kEdgeWidth = 3.5;
+constexpr qreal kEdgeWidth = 2.0;
 }
 
 void StartupCover::play(QWidget *mainWindow)
@@ -148,11 +147,6 @@ void StartupCover::paintEvent(QPaintEvent *)
         gradient.setColorAt(1.0, clear);
         painter.fillRect(rect(), gradient);
     };
-
-    painter.save();
-    painter.setClipPath(ring(kGlowWidth));
-    paintBand(band, 0.22);
-    painter.restore();
 
     painter.save();
     painter.setClipPath(ring(kEdgeWidth));
