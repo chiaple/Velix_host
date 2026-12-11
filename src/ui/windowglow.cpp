@@ -4,6 +4,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPropertyAnimation>
+#include <QTimer>
 #include <QVariantAnimation>
 
 #include "ui/theme.h"
@@ -47,7 +48,14 @@ void WindowGlowOverlay::start()
         m_progress = value.toReal();
         update();
     });
-    connect(animation, &QVariantAnimation::finished, this, [this] {
+    // 扫光期间持续置顶：启动过程中还会有控件显示 / 恢复，后显示的子控件可能盖到幕布上面
+    auto *raiseTimer = new QTimer(this);
+    raiseTimer->setInterval(30);
+    connect(raiseTimer, &QTimer::timeout, this, [this] { raise(); });
+    raiseTimer->start();
+
+    connect(animation, &QVariantAnimation::finished, this, [this, raiseTimer] {
+        raiseTimer->stop();
         // 扫光结束后，幕布再淡出一小段，避免界面突然跳出来
         if (!m_coverContent) {
             deleteLater();
