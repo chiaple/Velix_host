@@ -61,17 +61,32 @@ void StartupCover::start()
         m_progress = value.toReal();
         update();
     });
-    connect(m_animation, &QVariantAnimation::finished, this, [this] {
-        auto *effect = new QGraphicsOpacityEffect(this);
-        setGraphicsEffect(effect);
-        auto *fade = new QPropertyAnimation(effect, "opacity", this);
-        fade->setStartValue(1.0);
-        fade->setEndValue(0.0);
-        fade->setDuration(kFadeOutMs);
-        connect(fade, &QPropertyAnimation::finished, this, &StartupCover::finish);
-        fade->start(QAbstractAnimation::DeleteWhenStopped);
-    });
+    connect(m_animation, &QVariantAnimation::finished, this, &StartupCover::beginReveal);
     m_animation->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void StartupCover::beginReveal()
+{
+    if (m_revealing || m_finished)
+        return;
+    m_revealing = true;
+
+    // 先让真正的主窗口出现在覆盖窗口下面，再淡出覆盖窗口：
+    // 这样淡出过程中露出的是主窗口，而不是桌面，切换是无缝的。
+    if (m_mainWindow) {
+        m_mainWindow->show();
+        m_mainWindow->raise();
+    }
+    raise();  // 覆盖窗口仍然压在真正的主窗口上面
+
+    auto *effect = new QGraphicsOpacityEffect(this);
+    setGraphicsEffect(effect);
+    auto *fade = new QPropertyAnimation(effect, "opacity", this);
+    fade->setStartValue(1.0);
+    fade->setEndValue(0.0);
+    fade->setDuration(kFadeOutMs);
+    connect(fade, &QPropertyAnimation::finished, this, &StartupCover::finish);
+    fade->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void StartupCover::finish()
@@ -79,11 +94,8 @@ void StartupCover::finish()
     if (m_finished)
         return;
     m_finished = true;
-    if (m_mainWindow) {
-        m_mainWindow->show();
-        m_mainWindow->raise();
+    if (m_mainWindow)
         m_mainWindow->activateWindow();
-    }
     close();
 }
 
@@ -92,7 +104,7 @@ void StartupCover::mousePressEvent(QMouseEvent *event)
     Q_UNUSED(event);
     if (m_animation)
         m_animation->stop();
-    finish();
+    beginReveal();
 }
 
 void StartupCover::paintEvent(QPaintEvent *)

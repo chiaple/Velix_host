@@ -22,10 +22,12 @@ protected:
 private:
     StartupCover(QWidget *mainWindow, const QRect &geometry);
     void start();
+    void beginReveal();
     void finish();
 
     QWidget *m_mainWindow = nullptr;
     QVariantAnimation *m_animation = nullptr;
     qreal m_progress = 0.0;
     bool m_finished = false;
+    bool m_revealing = false;
 };
