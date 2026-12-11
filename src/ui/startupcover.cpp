@@ -1,5 +1,7 @@
 #include "ui/startupcover.h"
 
+#include <QCoreApplication>
+#include <QEventLoop>
 #include <QGraphicsOpacityEffect>
 #include <QMouseEvent>
 #include <QPainter>
@@ -21,7 +23,17 @@ void StartupCover::play(QWidget *mainWindow)
 {
     if (!mainWindow)
         return;
-    auto *cover = new StartupCover(mainWindow, mainWindow->frameGeometry());
+    // 主窗口还没显示时，macOS 的原生窗口还没按最终标题栏 / 屏幕位置调整，
+    // frameGeometry() 可能不是最终值。先透明显示一次，拿到真实 frameGeometry，再隐藏。
+    const qreal opacity = mainWindow->windowOpacity();
+    mainWindow->setWindowOpacity(0.0);
+    mainWindow->show();
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    const QRect frame = mainWindow->frameGeometry();
+    mainWindow->hide();
+    mainWindow->setWindowOpacity(opacity);
+
+    auto *cover = new StartupCover(mainWindow, frame);
     cover->show();
     cover->raise();
     cover->start();
