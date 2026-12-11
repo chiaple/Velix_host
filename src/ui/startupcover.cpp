@@ -13,7 +13,7 @@
 
 namespace {
 constexpr int kSweepMs = 1800;
-constexpr int kFadeOutMs = 220;
+constexpr int kRevealMs = 420;
 constexpr qreal kCornerRadius = 10.0;
 constexpr qreal kGlowWidth = 14.0;
 constexpr qreal kEdgeWidth = 3.5;
@@ -74,8 +74,17 @@ void StartupCover::beginReveal()
     // 先让真正的主窗口出现在覆盖窗口下面，再淡出覆盖窗口：
     // 这样淡出过程中露出的是主窗口，而不是桌面，切换是无缝的。
     if (m_mainWindow) {
+        // 主窗口在膜下面从透明淡到原来的不透明度，和膜的淡出同时进行
+        const qreal target = m_mainWindow->windowOpacity();
+        m_mainWindow->setWindowOpacity(0.0);
         m_mainWindow->show();
         m_mainWindow->raise();
+        auto *mainFade = new QPropertyAnimation(m_mainWindow, "windowOpacity", m_mainWindow);
+        mainFade->setStartValue(0.0);
+        mainFade->setEndValue(target);
+        mainFade->setDuration(kRevealMs);
+        mainFade->setEasingCurve(QEasingCurve::InOutQuad);
+        mainFade->start(QAbstractAnimation::DeleteWhenStopped);
     }
     raise();  // 覆盖窗口仍然压在真正的主窗口上面
 
@@ -84,7 +93,7 @@ void StartupCover::beginReveal()
     auto *fade = new QPropertyAnimation(effect, "opacity", this);
     fade->setStartValue(1.0);
     fade->setEndValue(0.0);
-    fade->setDuration(kFadeOutMs);
+    fade->setDuration(kRevealMs);
     connect(fade, &QPropertyAnimation::finished, this, &StartupCover::finish);
     fade->start(QAbstractAnimation::DeleteWhenStopped);
 }
