@@ -28,7 +28,7 @@ void StartupCover::play(QWidget *mainWindow)
     mainWindow->setWindowOpacity(0.0);
     mainWindow->show();
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    const QRect frame = mainWindow->frameGeometry();
+    const QRect frame = mainWindow->geometry();
     mainWindow->hide();
     mainWindow->setWindowOpacity(opacity);
 
@@ -39,8 +39,7 @@ void StartupCover::play(QWidget *mainWindow)
 }
 
 StartupCover::StartupCover(QWidget *mainWindow, const QRect &geometry)
-    : QWidget(nullptr, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
-                          | Qt::NoDropShadowWindowHint)
+    : QWidget(nullptr, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
     , m_mainWindow(mainWindow)
 {
     setAttribute(Qt::WA_TranslucentBackground);
