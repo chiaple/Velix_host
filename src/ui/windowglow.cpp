@@ -1,7 +1,9 @@
 #include "ui/windowglow.h"
 
+#include <QGraphicsOpacityEffect>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPropertyAnimation>
 #include <QVariantAnimation>
 
 #include "ui/theme.h"
@@ -23,11 +25,12 @@ WindowGlowOverlay::WindowGlowOverlay(QWidget *window)
     setGeometry(window->rect());
 }
 
-void WindowGlowOverlay::sweep(QWidget *window)
+void WindowGlowOverlay::sweep(QWidget *window, bool coverContent)
 {
     if (!window)
         return;
     auto *overlay = new WindowGlowOverlay(window);
+    overlay->m_coverContent = coverContent;
     overlay->show();
     overlay->raise();
     overlay->start();
@@ -44,7 +47,21 @@ void WindowGlowOverlay::start()
         m_progress = value.toReal();
         update();
     });
-    connect(animation, &QVariantAnimation::finished, this, &QWidget::deleteLater);
+    connect(animation, &QVariantAnimation::finished, this, [this] {
+        // 扫光结束后，幕布再淡出一小段，避免界面突然跳出来
+        if (!m_coverContent) {
+            deleteLater();
+            return;
+        }
+        auto *effect = new QGraphicsOpacityEffect(this);
+        setGraphicsEffect(effect);
+        auto *fadeOut = new QPropertyAnimation(effect, "opacity", this);
+        fadeOut->setStartValue(1.0);
+        fadeOut->setEndValue(0.0);
+        fadeOut->setDuration(220);
+        connect(fadeOut, &QPropertyAnimation::finished, this, &QWidget::deleteLater);
+        fadeOut->start(QAbstractAnimation::DeleteWhenStopped);
+    });
     animation->start(QAbstractAnimation::DeleteWhenStopped);
     update();
 }
@@ -53,6 +70,11 @@ void WindowGlowOverlay::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
+
+    // 启动幕布：扫光期间挡住主窗口内容，扫完再淡出。
+    // 以后启动动画可以画在这里。
+    if (m_coverContent)
+        painter.fillRect(rect(), Theme::color(QStringLiteral("windowBg")));
 
     // 窗口边上的那一圈：外框减去往里缩 width 的内框
     const QRectF outerRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
