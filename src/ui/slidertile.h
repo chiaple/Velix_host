@@ -50,7 +50,6 @@ protected:
     // 名字一直显示，用的是上面本来空着的地方，不占滑条的宽度
     QPoint titlePosition(const QSize &titleSize) const override;
     void titleSizeChanged(const QSize &titleSize) override;
-    void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;  // 没点过的滑条不吃滚轮
 
 private:
@@ -66,8 +65,7 @@ private:
     void scheduleSend();           // 100 ms 后发(已经在等了就不重新计时)，连续变化时最多每 100 ms 发一条
     void sendValue(bool force = false);  // 把现在的值填进命令发出去；force：值没变也发
     QString valueText() const;     // 现在的值按小数位数写成文字，填进命令的就是它
-    void refreshToolTip();
-    void placeValueBox();         // 鼠标停在滑条上显示会发什么命令(还没设置命令时显示怎么设置)
+    void refreshToolTip();         // 鼠标停在滑条上显示会发什么命令(还没设置命令时显示怎么设置)
     static QString noCommandHint();
     // 绑定的那条指令；没绑定、或者绑定的指令在侧边栏里删掉了，返回空指针
     const Command *boundCommand() const;
@@ -99,7 +97,6 @@ private:
     bool m_explicitTrigger = false; // 旧布局继续沿用原来的最终值去重行为
 
     double m_value = 0;
-    bool m_boxInTitle = false;
     double m_shownValue = 0;  // 滑条、数值框现在显示的值(过渡动画途中跟 m_value 不一样)
     QVariantAnimation *m_valueAnimation = nullptr;
     QString m_lastSent;  // 上次发出去的值(按小数位数写成的文字)，没变就不重复发；空 = 还没发过
