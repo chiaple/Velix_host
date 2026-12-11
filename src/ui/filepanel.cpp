@@ -861,11 +861,12 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
         connect(menu->addAction(tr("在此关联本机文件夹…")), &QAction::triggered, this,
                 [this, folder] { linkLocalFolder(folder); });
     }
-    const bool online = !folder.isEmpty() && !m_store->folderRemote(folder).isEmpty();
+    const bool online = !folder.isEmpty() && m_store->isOnlineFolder(folder);
     if (online) {
-        QAction *sync = menu->addAction(m_syncingFolders.contains(folder) ? tr("正在读取…") : tr("刷新"));
+        QAction *sync = menu->addAction(m_syncingFolders.contains(folder) ? tr("正在读取…")
+                                                                         : tr("刷新（含子文件夹）"));
         sync->setEnabled(!m_syncingFolders.contains(folder));
-        sync->setToolTip(tr("重新读取在线文件夹：新增的文件添加进来，在线已删除的移除"));
+        sync->setToolTip(tr("重新读取在线文件夹及其所有子文件夹：新增的文件添加进来，在线已删除的移除"));
         connect(sync, &QAction::triggered, this, [this, folder] { refreshRemoteFolder(folder, true); });
 
         if (m_folderSaving.contains(folder)) {
@@ -2239,7 +2240,8 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
     if (!manual && m_lastRefresh.contains(folder) && now - m_lastRefresh.value(folder) < kFreshMs)
         return nullptr;
     QString error;
-    RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error, true);
+    // 手动刷新读取整棵目录树；自动 / 打开文件夹仍只读当前层，避免每次打开都拉整个网盘
+    RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error, !manual);
     if (!sync) {
         if (manual)
             QMessageBox::warning(this, tr("无法读取"), error);
