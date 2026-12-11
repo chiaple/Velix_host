@@ -479,6 +479,8 @@ qt_add_executable(appVelixHost
     src/ui/screenstyle.h
     src/ui/parametertile.h
     src/ui/parametertile.cpp
+    src/ui/glass.h
+    src/ui/glass.cpp
     src/ui/joysticktile.h
     src/ui/joysticktile.cpp
     src/ui/waterfalltile.h
@@ -1189,6 +1191,7 @@ qt_add_executable(tst_parametertile tests/tst_parametertile.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/parametertile.cpp src/ui/parametertile.h
+    src/ui/glass.cpp src/ui/glass.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
 )
@@ -1368,6 +1371,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
 
     qt_add_executable(tst_videotile tests/tst_videotile.cpp
         src/ui/videotile.cpp src/ui/videotile.h
+        src/ui/glass.cpp src/ui/glass.h
         src/ui/localmediaserver.cpp src/ui/localmediaserver.h
         src/ui/tile.cpp src/ui/tile.h
         src/ui/revealhover.cpp src/ui/revealhover.h
