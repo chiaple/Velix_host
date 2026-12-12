@@ -121,8 +121,13 @@ void RemoteFolderSync::onListed(const QString &path, const QList<RemoteItem> &it
     listNext();
 }
 
+static FileStore::FileStat statOfItem(const RemoteItem &item)
+{
+    return {item.size, item.modified.isValid() ? item.modified.toMSecsSinceEpoch() : 0, 0};
+}
+
 int RemoteFolderSync::apply(FileStore *store, const QString &folder, const QString &connectionId,
-                            const QString &rootPath, const QList<RemoteItem> &files)
+                            const QString &rootPath, const QList<RemoteItem> &files, bool *statsChanged)
 {
     QString root = rootPath;
     if (root.size() > 1 && root.endsWith(QLatin1Char('/')))
@@ -133,12 +138,17 @@ int RemoteFolderSync::apply(FileStore *store, const QString &folder, const QStri
         if (!store->at(i).remote.isEmpty())
             existing.insert(store->at(i).remote);
     QList<FileEntry> added;
+    bool metadataChanged = false;
     for (const RemoteItem &item : files) {
         if (item.isDir || !item.path.startsWith(prefix))
             continue;
         const RemoteRef ref{connectionId, item.path};
         const QString remote = ref.toString();
-        if (remote.isEmpty() || existing.contains(remote))
+        if (remote.isEmpty())
+            continue;
+        if (store->rememberStat(remote, statOfItem(item)))
+            metadataChanged = true;
+        if (existing.contains(remote))
             continue;
         existing.insert(remote);
         // 在线的子文件夹 → 文件区的子文件夹：/Data/视频/2024/a.mp4 放进「<folder>/2024」
@@ -157,6 +167,10 @@ int RemoteFolderSync::apply(FileStore *store, const QString &folder, const QStri
         added.append(entry);
     }
     store->addMany(added);
+    if (statsChanged)
+        *statsChanged = metadataChanged;
+    if (added.isEmpty() && metadataChanged)
+        emit store->changed();
     return int(added.size());
 }
 
@@ -169,11 +183,6 @@ static QString remoteParent(const QString &path)
 
 // 在线位置上改了名的文件：这一层消失的文件区条目，上次读到的大小、修改时间跟某个新出现的在线文件一样且只有它一个，
 // 就把原来的记录(编号、标签、收藏)改指新的在线路径，本机副本跟着改名。读完把这次的大小、修改时间记下来
-static FileStore::FileStat statOfItem(const RemoteItem &item)
-{
-    return {item.size, item.modified.isValid() ? item.modified.toMSecsSinceEpoch() : 0, 0};
-}
-
 int RemoteFolderSync::followRenames(FileStore *store, const QString &folder, const QString &connectionId,
                                     const QString &root, const QList<RemoteItem> &files)
 {
@@ -225,9 +234,6 @@ int RemoteFolderSync::followRenames(FileStore *store, const QString &folder, con
         store->update(index, entry);
         ++renamed;
     }
-    for (const RemoteItem &item : files)
-        if (!item.isDir)
-            store->rememberStat(RemoteRef{connectionId, item.path}.toString(), statOfItem(item));
     return renamed;
 }
 
@@ -267,7 +273,8 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
         }
     }
     result.renamed = followRenames(store, folder, connectionId, root, files);
-    result.added = apply(store, folder, connectionId, root, files);
+    bool statsChanged = false;
+    result.added = apply(store, folder, connectionId, root, files, &statsChanged);
     for (int i = 0; i < store->count(); ++i) {  // 云端又有了(别人重新上传)：不再算「云端已删除」
         FileEntry entry = store->at(i);
         if (entry.remoteGone && onlineFiles.contains(RemoteRef::parse(entry.remote).path)
@@ -366,7 +373,8 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
         }
     }
     blocker.unblock();
-    if (result.added || result.removed || result.kept || result.renamed || remoteChanged || store->folders() != foldersBefore
+    if (result.added || result.removed || result.kept || result.renamed || remoteChanged || statsChanged
+        || store->folders() != foldersBefore
         || store->count() != countBefore)
         emit store->changed();
     return result;

@@ -196,7 +196,14 @@ public:
                    && (born == 0 || other.born == 0 || born == other.born);
         }
     };
-    void rememberStat(const QString &key, const FileStat &stat) { m_stats.insert(key, stat); }
+    bool rememberStat(const QString &key, const FileStat &stat)
+    {
+        const auto old = statOf(key);
+        if (old.size == stat.size && old.modified == stat.modified && old.born == stat.born)
+            return false;
+        m_stats.insert(key, stat);
+        return true;
+    }
     FileStat statOf(const QString &key) const { return m_stats.value(key); }
     // 登记了这个电脑上路径的文件(按绝对路径比)，没有返回 -1
     int indexOfLocalPath(const QString &path) const;

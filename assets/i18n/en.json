@@ -1102,6 +1102,7 @@
  "修改指令": "Edit command",
  "修改文件": "Edit file",
  "修改时发送": "Send on change",
+ "修改日期": "Date modified",
  "修改时间 %1": "Modified %1",
  "修改界面与系统设置": "",
  "俯仰反向": "Invert pitch",
@@ -2448,7 +2449,7 @@
  "换语言要重启程序才生效。现在重启吗？": "Changing the language takes effect after restarting the app. Restart now?",
  "排列控件": "",
  "排序": "Sort",
- "排序方式": "sort order",
+ "排序方式": "Sort by",
  "排队最久 %1 ms，最长延时 %2 ms": "waited up to %1 ms in the queue, max delay %2 ms",
  "排除末尾": "Exclude Tail",
  "接入你自己的 API Key（DeepSeek / OpenAI / 通义千问 / Claude / 本地 Ollama）。\n已开放软件内全权操控：连接与协议、工作台页面与控件拖动排列、通道与 JS function、指令、自动化流程与录制导出。\n可通过左下角「⋯」切换全权自动执行或附带终端日志；上方可切换、新建对话。": "Connect your own API key (DeepSeek / OpenAI / Qwen / Claude / local Ollama).\nFull in-app control is available: connections and protocols, workspace pages and tile arrangement, channels and JS functions, commands, automation flows, and recording export.\nUse \"⋯\" at the bottom left to toggle full auto-execution or terminal log attachment; switch or create conversations at the top.",
@@ -4692,5 +4693,7 @@
  "等待确认": "Waiting for confirmation",
  "等待外部任务": "Waiting for external task",
  "文件 %1 / %2": "File %1 / %2",
- "剩余 %1 秒": "%1 s remaining"
+ "剩余 %1 秒": "%1 s remaining",
+ "升序": "Ascending",
+ "降序": "Descending"
 }

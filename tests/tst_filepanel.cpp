@@ -45,6 +45,7 @@ private slots:
     void folderCountOnlineActionsAndDisconnect();
     void failedRemoteRefreshKeepsUnknownAndRetries();
     void viewToggleFavoriteAndMultiSelect();
+    void sortsFilesAndRestoresPreference();
     void movesFileViaDrop();
     void displaysTagsInListAndGrid();
     void removesFolderWithNestedFilesAndCaches();
@@ -509,6 +510,79 @@ void TestFilePanel::failedRemoteRefreshKeepsUnknownAndRetries()
 }
 
 // 视图切换记忆、收藏就地更新、多选与全选操作
+void TestFilePanel::sortsFilesAndRestoresPreference()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    QSettings settings;
+    settings.remove("files/sortBy");
+    settings.remove("files/sortDescending");
+    const auto cleanup = qScopeGuard([&] {
+        settings.remove("files/sortBy");
+        settings.remove("files/sortDescending");
+    });
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    FileStore store;
+    const QString folder = store.addFolder(QStringLiteral("Folder"));
+    const QDateTime old = QDateTime::fromSecsSinceEpoch(1735732800);
+    const auto addLocal = [&](const QString &name, int bytes, const QDateTime &modified) {
+        QFile file(dir.filePath(name));
+        if (!file.open(QIODevice::WriteOnly) || file.write(QByteArray(bytes, 'x')) != bytes || !file.flush()
+            || !file.setFileTime(modified, QFileDevice::FileModificationTime))
+            return false;
+        FileEntry entry;
+        entry.name = name;
+        entry.path = file.fileName();
+        store.add(entry);
+        return true;
+    };
+    QVERIFY(addLocal(QStringLiteral("file10.txt"), 64, old));
+    QVERIFY(addLocal(QStringLiteral("file2.bin"), 16, old.addDays(2)));
+    FileEntry missing;
+    missing.name = QStringLiteral("missing.dat");
+    missing.path = dir.filePath(missing.name);
+    store.add(missing);
+    RemoteItem remote{QStringLiteral("online.dat"), QStringLiteral("/data/online.dat"), false, 32, old.addDays(1)};
+    QCOMPARE(RemoteFolderSync::apply(&store, {}, QStringLiteral("conn"), QStringLiteral("/data"), {remote}), 1);
+
+    FilePanel panel(&store);
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    auto *button = panel.findChild<QToolButton *>(QStringLiteral("fileSortButton"));
+    QVERIFY(list && button && button->menu());
+    const auto orderOf = [](QListWidget *items) {
+        QStringList order;
+        for (int i = 0; i < items->count(); ++i)
+            order.append(items->item(i)->text());
+        return order;
+    };
+    const auto choose = [&](const char *id) {
+        auto *action = button->menu()->findChild<QAction *>(QString::fromLatin1(id));
+        QVERIFY(action);
+        action->trigger();
+    };
+    QCOMPARE(orderOf(list), (QStringList{folder, "file2.bin", "file10.txt", "missing.dat", "online"}));
+    choose("fileSortSize");
+    QCOMPARE(orderOf(list), (QStringList{folder, "file2.bin", "online", "file10.txt", "missing.dat"}));
+    choose("fileSortDescending");
+    QCOMPARE(orderOf(list), (QStringList{folder, "file10.txt", "online", "file2.bin", "missing.dat"}));
+    choose("fileSortModified");
+    QCOMPARE(orderOf(list), (QStringList{folder, "file2.bin", "online", "file10.txt", "missing.dat"}));
+    choose("fileSortType");
+    QCOMPARE(orderOf(list), (QStringList{folder, "file10.txt", "online", "missing.dat", "file2.bin"}));
+
+    FilePanel reopened(&store);
+    auto *reopenedList = reopened.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QVERIFY(reopenedList);
+    QCOMPARE(orderOf(reopenedList), orderOf(list));
+
+    choose("fileSortSize");
+    remote.size = 128;
+    QCOMPARE(RemoteFolderSync::apply(&store, {}, QStringLiteral("conn"), QStringLiteral("/data"), {remote}), 0);
+    choose("fileSortAscending");
+    QCOMPARE(orderOf(list), (QStringList{folder, "file2.bin", "file10.txt", "online", "missing.dat"}));
+}
+
 void TestFilePanel::viewToggleFavoriteAndMultiSelect()
 {
     QStandardPaths::setTestModeEnabled(true);

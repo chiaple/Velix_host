@@ -40,7 +40,7 @@ public:
     // files 里的文件放进 store 的 folder 文件夹；返回新添加的个数。
     // 文件夹不存在会建；在线路径不在 rootPath 下的跳过
     static int apply(FileStore *store, const QString &folder, const QString &connectionId,
-                     const QString &rootPath, const QList<RemoteItem> &files);
+                     const QString &rootPath, const QList<RemoteItem> &files, bool *statsChanged = nullptr);
     // 实时模式：items 是 rootPath 这一层(文件和子文件夹)。folder 里的在线文件、关联的子文件夹
     // 跟 items 对齐：新增的加进来，在线已删除的移除(子文件夹连同里面的在线文件一起去掉)。
     // 用户自己放进来的本机文件、别处的在线文件不动；在线删了但已保存到本机的留着，变成本机文件

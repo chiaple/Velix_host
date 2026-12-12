@@ -47,6 +47,8 @@ const KindInfo kKinds[] = {
 constexpr int kRoleId = Qt::UserRole;
 constexpr int kRolePath = Qt::UserRole + 1;
 constexpr int kRoleDir = Qt::UserRole + 2;
+constexpr int kRoleSize = Qt::UserRole + 3;
+constexpr int kRoleModified = Qt::UserRole + 4;
 
 // 地址补上协议、检查协议对不对。不对返回空，error 里写原因
 QString normalizedUrl(const QString &kind, const QString &text, QString *error)
@@ -664,6 +666,8 @@ void RemoteBrowserDialog::showItems(const QString &path, const QList<RemoteItem>
             entry.name, m_items);
         item->setData(kRolePath, entry.path);
         item->setData(kRoleDir, entry.isDir);
+        item->setData(kRoleSize, entry.size);
+        item->setData(kRoleModified, entry.modified.isValid() ? entry.modified.toMSecsSinceEpoch() : 0);
         QStringList tip{entry.path};
         if (entry.size >= 0)
             tip.append(locale.formattedDataSize(entry.size));
@@ -812,6 +816,7 @@ void RemoteBrowserDialog::addOnline()
         entry.name = QFileInfo(entry.path).completeBaseName();
         entry.remote = remote;
         entry.folder = m_folder;
+        m_files->rememberStat(remote, {item->data(kRoleSize).toLongLong(), item->data(kRoleModified).toLongLong()});
         m_files->add(entry);
         ++added;
     }

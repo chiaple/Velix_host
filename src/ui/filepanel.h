@@ -189,6 +189,11 @@ private:
     QTimer *m_linkTimer;
     QSet<QString> m_pendingSync;
     View m_view = View::Grid;
+    enum class SortBy { Name, Modified, Type, Size };
+    SortBy m_sortBy = SortBy::Name;
+    bool m_sortDescending = false;
+    void fillSortMenu(QMenu *menu);
+    void setSortOrder(SortBy by, bool descending);
     QString m_folder;
     bool m_favoritesOnly = false;
     int m_thumbSize = 116;

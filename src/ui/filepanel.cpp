@@ -2,6 +2,7 @@
 #include "data/remotefileops.h"
 #include "data/fileareaops.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QComboBox>
 #include <QCursor>
@@ -169,6 +170,16 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     navRow->addWidget(m_path, 1);
     navRow->addWidget(m_folderSave);
     navRow->addWidget(m_folderMore);
+    auto *sort = new QToolButton(this);
+    sort->setObjectName(QStringLiteral("fileSortButton"));
+    sort->setText(tr("排序"));
+    sort->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    sort->setToolTip(tr("排序方式"));
+    sort->setAutoRaise(true);
+    sort->setPopupMode(QToolButton::InstantPopup);
+    auto *sortMenu = new QMenu(sort);
+    sort->setMenu(sortMenu);
+    navRow->addWidget(sort);
 
     // 第二排工具栏：搜索 + 仅看收藏 / 方格 / 列表 + ＋(添加文件/文件夹) + ☁(在线位置)
     m_search->setPlaceholderText(tr("搜索名字、标签、文件夹"));
@@ -353,6 +364,11 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     // 视图设置：默认方格，记在 QSettings 里
     const QSettings settings;
     m_view = settings.value("files/view").toString() == QLatin1String("list") ? View::List : View::Grid;
+    const int sortBy = settings.value("files/sortBy", int(SortBy::Name)).toInt();
+    if (sortBy >= int(SortBy::Name) && sortBy <= int(SortBy::Size))
+        m_sortBy = SortBy(sortBy);
+    m_sortDescending = settings.value("files/sortDescending", false).toBool();
+    fillSortMenu(sortMenu);
     m_thumbSize = qBound(FileBrowserDelegate::kMinThumb, settings.value("files/thumbSize", kDefaultThumb).toInt(),
                          FileBrowserDelegate::kMaxThumb);
 
@@ -471,6 +487,55 @@ void FilePanel::setView(View view)
     m_view = view;
     QSettings().setValue("files/view", view == View::List ? QStringLiteral("list") : QStringLiteral("grid"));
     applyView();
+}
+
+void FilePanel::setSortOrder(SortBy by, bool descending)
+{
+    if (m_sortBy == by && m_sortDescending == descending)
+        return;
+    m_sortBy = by;
+    m_sortDescending = descending;
+    QSettings settings;
+    settings.setValue("files/sortBy", int(by));
+    settings.setValue("files/sortDescending", descending);
+    refresh();
+}
+
+void FilePanel::fillSortMenu(QMenu *menu)
+{
+    auto *keys = new QActionGroup(menu);
+    const auto addKey = [this, keys, menu](const QString &label, const QString &id, SortBy by) {
+        auto *action = keys->addAction(menu->addAction(label));
+        action->setObjectName(id);
+        action->setCheckable(true);
+        action->setData(int(by));
+        connect(action, &QAction::triggered, this, [this, by] { setSortOrder(by, m_sortDescending); });
+    };
+    addKey(tr("名称"), QStringLiteral("fileSortName"), SortBy::Name);
+    addKey(tr("修改日期"), QStringLiteral("fileSortModified"), SortBy::Modified);
+    addKey(tr("类型"), QStringLiteral("fileSortType"), SortBy::Type);
+    addKey(tr("大小"), QStringLiteral("fileSortSize"), SortBy::Size);
+
+    menu->addSeparator();
+    auto *directions = new QActionGroup(menu);
+    auto *ascending = directions->addAction(menu->addAction(tr("升序")));
+    auto *descending = directions->addAction(menu->addAction(tr("降序")));
+    ascending->setObjectName(QStringLiteral("fileSortAscending"));
+    descending->setObjectName(QStringLiteral("fileSortDescending"));
+    ascending->setCheckable(true);
+    descending->setCheckable(true);
+    connect(ascending, &QAction::triggered, this, [this] { setSortOrder(m_sortBy, false); });
+    connect(descending, &QAction::triggered, this, [this] { setSortOrder(m_sortBy, true); });
+
+    const auto syncChecks = [this, keys, ascending, descending] {
+        for (QAction *key : keys->actions()) {
+            if (key->data().toInt() == int(m_sortBy))
+                key->setChecked(true);
+        }
+        (m_sortDescending ? descending : ascending)->setChecked(true);
+    };
+    syncChecks();
+    connect(menu, &QMenu::aboutToShow, this, syncChecks);
 }
 
 void FilePanel::applyView()
@@ -665,26 +730,59 @@ void FilePanel::refresh()
             }
         }
 
-        QList<int> files;
+        struct FileRow
+        {
+            int index;
+            QFileInfo info;
+            QString name;
+            QString type;
+            std::optional<qint64> metric;
+        };
+        QList<FileRow> files;
         for (int i = 0; i < m_store->count(); ++i) {
             const FileEntry &entry = m_store->at(i);
             if (m_favoritesOnly && !entry.favorite)
                 continue;
             if (!search.isEmpty() ? !FileStore::matches(entry, search) : (!flat && entry.folder != m_folder))
                 continue;
-            files.append(i);
+            QFileInfo info(entry.path);
+            FileRow row{i, info, entry.name.isEmpty() ? info.fileName() : entry.name, {}, {}};
+            if (m_sortBy == SortBy::Type) {
+                row.type = info.suffix();
+            } else if (m_sortBy == SortBy::Modified || m_sortBy == SortBy::Size) {
+                const auto remote = m_store->statOf(entry.remote);
+                if (!entry.remote.isEmpty() && !entry.remoteGone) {
+                    if (m_sortBy == SortBy::Size && remote.size >= 0)
+                        row.metric = remote.size;
+                    else if (m_sortBy == SortBy::Modified && remote.modified != 0)
+                        row.metric = remote.modified;
+                } else if (info.isFile()) {
+                    if (m_sortBy == SortBy::Size)
+                        row.metric = info.size();
+                    else if (const auto modified = info.lastModified(); modified.isValid())
+                        row.metric = modified.toMSecsSinceEpoch();
+                }
+            }
+            files.append(std::move(row));
         }
-        std::stable_sort(files.begin(), files.end(), [this](int a, int b) {
-            const FileEntry &x = m_store->at(a);
-            const FileEntry &y = m_store->at(b);
-            return FileStore::naturalCompare(x.name.isEmpty() ? x.fileName() : x.name,
-                                             y.name.isEmpty() ? y.fileName() : y.name) < 0;
+        std::stable_sort(files.begin(), files.end(), [this](const FileRow &a, const FileRow &b) {
+            // 服务端没给大小 / 日期，或本机文件不存在时，排在有数据的文件之后。
+            if (a.metric.has_value() != b.metric.has_value())
+                return a.metric.has_value();
+            int order = 0;
+            if (a.metric != b.metric)
+                order = a.metric < b.metric ? -1 : 1;
+            else if (m_sortBy == SortBy::Type)
+                order = QString::compare(a.type, b.type, Qt::CaseInsensitive);
+            if (order == 0)
+                order = FileStore::naturalCompare(a.name, b.name);
+            return m_sortDescending ? order > 0 : order < 0;
         });
 
         QListWidgetItem *recurrent = nullptr;
-        for (int index : std::as_const(files)) {
-            const FileEntry &entry = m_store->at(index);
-            const QFileInfo info(entry.path);
+        for (const FileRow &row : std::as_const(files)) {
+            const FileEntry &entry = m_store->at(row.index);
+            const QFileInfo &info = row.info;
             const bool local = info.isFile();
             const RemoteRef remote = RemoteRef::parse(entry.remote);
             const bool remoteGone = entry.remoteGone && local;
@@ -703,7 +801,7 @@ void FilePanel::refresh()
             if (flat && !entry.folder.isEmpty())
                 meta = FileStore::folderName(entry.folder) + QStringLiteral(" · ") + meta;
 
-            auto *item = new QListWidgetItem(entry.name.isEmpty() ? entry.fileName() : entry.name, m_items);
+            auto *item = new QListWidgetItem(row.name, m_items);
             item->setData(FileBrowserDelegate::kIdRole, entry.id);
             item->setData(FileBrowserDelegate::kMetaRole, meta);
             item->setData(FileBrowserDelegate::kFavoriteRole, entry.favorite);
@@ -1089,6 +1187,7 @@ void FilePanel::showContextMenu(const QPoint &pos)
         connect(sync, &QAction::triggered, this, [this, targetFolder] { refreshRemoteFolder(targetFolder, true); });
     }
     menu.addSeparator();
+    fillSortMenu(menu.addMenu(tr("排序方式")));
     QAction *grid = menu.addAction(tr("方格视图"));
     grid->setCheckable(true);
     grid->setChecked(m_view == View::Grid);
