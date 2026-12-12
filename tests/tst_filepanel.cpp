@@ -25,9 +25,11 @@
 #include <QTimer>
 #include <QToolButton>
 
+#include "comm/remotefs.h"
 #include "data/fileareaops.h"
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
+#include "data/remotefileops.h"
 #include "data/remotefoldersync.h"
 #include "ui/breadcrumb.h"
 #include "ui/filebrowserdelegate.h"
@@ -43,7 +45,7 @@ private slots:
     void doubleClickActivatesVideo();
     void savesReleasesAndRemoteGonePreserved();
     void folderCountOnlineActionsAndDisconnect();
-    void remoteAutoSyncDefaultsOnAndKeepsOptOut();
+    void remoteAutoSyncIgnoresOldOptOut();
     void failedRemoteRefreshKeepsUnknownAndRetries();
     void viewToggleFavoriteAndMultiSelect();
     void sortsFilesAndRestoresPreference();
@@ -57,6 +59,14 @@ private slots:
 };
 
 namespace {
+
+class SuccessfulUploadFs : public WebDavFs
+{
+public:
+    using WebDavFs::WebDavFs;
+
+    void upload(const QString &, const QString &path) override { emit uploaded(path, {}); }
+};
 
 QListWidgetItem *itemById(QListWidget *list, const QString &id)
 {
@@ -511,8 +521,7 @@ void TestFilePanel::failedRemoteRefreshKeepsUnknownAndRetries()
     conns.remove(cid);
 }
 
-// 视图切换记忆、收藏就地更新、多选与全选操作
-void TestFilePanel::remoteAutoSyncDefaultsOnAndKeepsOptOut()
+void TestFilePanel::remoteAutoSyncIgnoresOldOptOut()
 {
     QStandardPaths::setTestModeEnabled(true);
     QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
@@ -525,25 +534,43 @@ void TestFilePanel::remoteAutoSyncDefaultsOnAndKeepsOptOut()
         else
             settings.remove(key);
     });
-    settings.remove(key);
+    settings.setValue(key, false);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile copy(dir.filePath(QStringLiteral("saved.txt")));
+    QVERIFY(copy.open(QIODevice::WriteOnly));
+    QCOMPARE(copy.write("original"), qint64(8));
+    copy.close();
 
     FileStore store;
     const QString folder = store.addFolder(QStringLiteral("Online"));
     store.setFolderRemote(folder, QStringLiteral("test-auto-sync:/online"));
+    FileEntry entry;
+    entry.name = QStringLiteral("saved.txt");
+    entry.path = copy.fileName();
+    entry.folder = folder;
+    entry.remote = QStringLiteral("test-auto-sync:/online/saved.txt");
+    entry.markSaved();
+    store.add(entry);
     FilePanel panel(&store);
+    panel.remoteOps()->setFsFactoryForTesting([](const QString &, QObject *parent) {
+        return new SuccessfulUploadFs(QString(), QString(), QString(), parent);
+    });
     panel.openFolder(folder);
     auto *more = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
     QVERIFY(more && more->menu());
     emit more->menu()->aboutToShow();
-    auto *action = more->menu()->findChild<QAction *>(QStringLiteral("autoSyncRemote"));
-    QVERIFY(action && action->isChecked());
-    action->trigger();
-    QVERIFY(settings.contains(key));
-    QVERIFY(!settings.value(key).toBool());
+    QVERIFY(!more->menu()->findChild<QAction *>(QStringLiteral("autoSyncRemote")));
 
-    emit more->menu()->aboutToShow();
-    action = more->menu()->findChild<QAction *>(QStringLiteral("autoSyncRemote"));
-    QVERIFY(action && !action->isChecked());
+    QVERIFY(copy.open(QIODevice::WriteOnly));
+    QCOMPARE(copy.write("updated"), qint64(7));
+    QVERIFY(copy.flush());
+    QVERIFY(copy.setFileTime(QDateTime::fromMSecsSinceEpoch(entry.savedAt).addSecs(5),
+                             QFileDevice::FileModificationTime));
+    copy.close();
+    QVERIFY(store.at(0).localCopyModified());
+    QTRY_VERIFY(!store.at(0).localCopyModified());
 }
 
 void TestFilePanel::sortsFilesAndRestoresPreference()

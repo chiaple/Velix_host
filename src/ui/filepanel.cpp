@@ -396,15 +396,13 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &FilePanel::scheduleRefresh);
     connect(ThumbnailCache::instance(), &ThumbnailCache::ready, m_items->viewport(), [this] { m_items->viewport()->update(); });
     connect(m_store, &FileStore::changed, this, &FilePanel::scheduleRefresh);
-    // 在线文件的本机副本被改了：列表标「本机已修改」；开了自动同步就等文件写完(停 1.5 秒)再上传
+    // 在线文件的本机副本被改了：列表标「本机已修改」，等文件写完(停 1.5 秒)再上传
     m_syncTimer->setSingleShot(true);
     m_syncTimer->setInterval(1500);
     connect(m_store, &FileStore::changed, this, scheduleWatches);
     connect(m_watcher, &QFileSystemWatcher::fileChanged, this, &FilePanel::localCopyChanged);
     connect(m_syncTimer, &QTimer::timeout, this, [this] {
         const QSet<QString> ids = std::exchange(m_pendingSync, {});
-        if (!autoSyncEnabled())
-            return;
         for (const QString &id : ids) {
             const int at = m_store->indexOf(id);
             if (at >= 0 && m_store->at(at).localCopyModified() && !m_store->at(at).remoteGone)
@@ -983,24 +981,6 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
                         [this, folder] { saveFolderLocally(folder); });
             }
         }
-    }
-    if (online) {
-        QAction *autoSync = menu->addAction(tr("本机修改后自动同步到在线位置"));
-        autoSync->setObjectName(QStringLiteral("autoSyncRemote"));
-        autoSync->setCheckable(true);
-        autoSync->setChecked(autoSyncEnabled());
-        autoSync->setToolTip(tr("在线文件的本机副本被修改并保存后，自动上传覆盖在线文件(对所有在线文件夹生效)"));
-        connect(autoSync, &QAction::toggled, this, [this](bool on) {
-            QSettings().setValue(QStringLiteral("files/autoSyncRemote"), on);
-            if (on) {
-                for (int i = 0; i < m_store->count(); ++i) {
-                    const FileEntry &e = m_store->at(i);
-                    if (RemoteRef::parse(e.remote).isValid() && !e.remoteGone && e.localCopyModified())
-                        m_pendingSync.insert(e.id);
-                }
-                m_syncTimer->start();
-            }
-        });
     }
     const bool onlineRoot = online
                             && (FileStore::folderParent(folder).isEmpty()
@@ -2706,11 +2686,6 @@ void FilePanel::syncFolderToRemote(const QString &folder)
     }
 }
 
-bool FilePanel::autoSyncEnabled()
-{
-    return QSettings().value(QStringLiteral("files/autoSyncRemote"), true).toBool();
-}
-
 void FilePanel::updateWatchedCopies()
 {
     QStringList wanted;
@@ -2738,8 +2713,6 @@ void FilePanel::localCopyChanged(const QString &path)
     if (QFileInfo(path).isFile() && !m_watcher->files().contains(path))
         m_watcher->addPath(path);
     scheduleRefresh();
-    if (!autoSyncEnabled())
-        return;
     for (int i = 0; i < m_store->count(); ++i) {
         const FileEntry &e = m_store->at(i);
         if (e.path == path && RemoteRef::parse(e.remote).isValid() && !e.remoteGone)

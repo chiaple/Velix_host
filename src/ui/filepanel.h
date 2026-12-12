@@ -150,7 +150,6 @@ private:
     void syncFolderToRemote(const QString &folder);
     void updateWatchedCopies();
     void localCopyChanged(const QString &path);
-    static bool autoSyncEnabled();
     void disconnectRemoteFolder(const QString &folder);
     QString placeTarget(const QString &folder) const;
     void unlinkLocalFolder(const QString &folder);
