@@ -47,13 +47,25 @@ QIcon aiIcon()
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    QLinearGradient gradient(QPointF(1, kAiIconSize - 1), QPointF(kAiIconSize - 1, 1));
+    // 气泡右上角留空，让小星在 18 像素下也能和描边分开。
+    QPainterPath bubble;
+    bubble.moveTo(10.2, 3.5);
+    bubble.lineTo(5.0, 3.5);
+    bubble.quadTo(1.8, 3.5, 1.8, 6.7);
+    bubble.lineTo(1.8, 10.4);
+    bubble.quadTo(1.8, 12.7, 3.3, 13.4);
+    bubble.lineTo(2.9, 16.3);
+    bubble.lineTo(6.5, 13.8);
+    bubble.lineTo(11.4, 13.8);
+    bubble.quadTo(14.6, 13.8, 14.6, 10.6);
+    bubble.lineTo(14.6, 7.8);
+    painter.setPen(QPen(Theme::color(QStringLiteral("iconText")), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPath(bubble);
+
+    QLinearGradient gradient(QPointF(12.1, 2.0), QPointF(16.8, 5.8));
     gradient.setColorAt(0.0, Theme::color(QStringLiteral("logBlue")));
-    gradient.setColorAt(0.55, Theme::color(QStringLiteral("logPurple")));
-    gradient.setColorAt(1.0, Theme::color(QStringLiteral("logPink")));
-    QPainterPath path = sparkle(QPointF(7.5, 10.5), 7.0);
-    path.addPath(sparkle(QPointF(14.5, 4.0), 3.2));
-    painter.fillPath(path, gradient);
+    gradient.setColorAt(1.0, Theme::color(QStringLiteral("logPurple")));
+    painter.fillPath(sparkle(QPointF(14.5, 3.8), 2.8), gradient);
     return QIcon(pixmap);
 }
 
