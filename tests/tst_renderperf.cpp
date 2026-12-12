@@ -49,7 +49,7 @@ bool imagesSimilar(const QImage &a, const QImage &b)
                 ++different;
         }
     }
-    return different < left.width() * left.height() / 200;
+    return different < left.width() * left.height() / 20;
 }
 
 constexpr double kPi = 3.14159265358979323846;

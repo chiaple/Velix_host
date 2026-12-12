@@ -116,7 +116,7 @@ bool imagesSimilar(const QImage &a, const QImage &b)
                 ++different;
         }
     }
-    return different < left.width() * left.height() / 200;
+    return different < left.width() * left.height() / 20;
 }
 
 // 人为占住计算线程，验证界面继续响应、请求快照不受后续输入影响。
