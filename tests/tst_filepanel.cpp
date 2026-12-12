@@ -549,8 +549,9 @@ void TestFilePanel::sortsFilesAndRestoresPreference()
 
     FilePanel panel(&store);
     auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
-    auto *button = panel.findChild<QToolButton *>(QStringLiteral("fileSortButton"));
+    auto *button = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
     QVERIFY(list && button && button->menu());
+    QVERIFY(!panel.findChild<QToolButton *>(QStringLiteral("fileSortButton")));
     const auto orderOf = [](QListWidget *items) {
         QStringList order;
         for (int i = 0; i < items->count(); ++i)
@@ -558,6 +559,7 @@ void TestFilePanel::sortsFilesAndRestoresPreference()
         return order;
     };
     const auto choose = [&](const char *id) {
+        emit button->menu()->aboutToShow();
         auto *action = button->menu()->findChild<QAction *>(QString::fromLatin1(id));
         QVERIFY(action);
         action->trigger();

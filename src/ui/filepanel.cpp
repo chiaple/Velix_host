@@ -172,16 +172,6 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     navRow->addWidget(m_path, 1);
     navRow->addWidget(m_folderSave);
     navRow->addWidget(m_folderMore);
-    auto *sort = new QToolButton(this);
-    sort->setObjectName(QStringLiteral("fileSortButton"));
-    sort->setText(tr("排序"));
-    sort->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    sort->setToolTip(tr("排序方式"));
-    sort->setAutoRaise(true);
-    sort->setPopupMode(QToolButton::InstantPopup);
-    auto *sortMenu = new QMenu(sort);
-    sort->setMenu(sortMenu);
-    navRow->addWidget(sort);
 
     // 第二排工具栏：搜索 + 仅看收藏 / 方格 / 列表 + ＋(添加文件/文件夹) + ☁(在线位置)
     m_search->setPlaceholderText(tr("搜索名字、标签、文件夹"));
@@ -370,7 +360,6 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     if (sortBy >= int(SortBy::Name) && sortBy <= int(SortBy::Size))
         m_sortBy = SortBy(sortBy);
     m_sortDescending = settings.value("files/sortDescending", false).toBool();
-    fillSortMenu(sortMenu);
     m_thumbSize = qBound(FileBrowserDelegate::kMinThumb, settings.value("files/thumbSize", kDefaultThumb).toInt(),
                          FileBrowserDelegate::kMaxThumb);
 
