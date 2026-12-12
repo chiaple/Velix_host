@@ -1315,15 +1315,18 @@ void MainWindow::setupShortcuts()
         {QStringLiteral("fullScreen"), [this] { setPresenting(!m_presenting); }},
     };
     for (const Shortcuts::Action &action : Shortcuts::actions()) {
-        auto *qaction = new QAction(action.title, this);
+        QAction *qaction = m_workspace->tileCatalogAction();
+        if (action.id != QLatin1String("tileCatalog")) {
+            qaction = new QAction(action.title, this);
+            const auto handler = handlers.value(action.id);
+            connect(qaction, &QAction::triggered, this, [handler] {
+                if (handler)
+                    handler();
+            });
+        }
         // 窗口级：焦点在命令行、侧边栏、控件里都能用(对话框开着时不触发)
         qaction->setShortcutContext(Qt::WindowShortcut);
-        const auto handler = handlers.value(action.id);
-        connect(qaction, &QAction::triggered, this, [handler] {
-            if (handler)
-                handler();
-        });
-        addAction(qaction);  // 加到窗口上快捷键才生效(不放进任何菜单)
+        addAction(qaction);
         m_shortcutActions.insert(action.id, qaction);
     }
     applyShortcuts();

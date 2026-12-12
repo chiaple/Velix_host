@@ -710,6 +710,7 @@ void TestVirtualGraphEditor::shortcutsSaveAndConflict()
 
     QHash<QString, QKeySequence> keys = Shortcuts::load();
     QCOMPARE(keys.value("connect"), QKeySequence("Ctrl+Shift+K"));
+    QCOMPARE(keys.value("tileCatalog"), QKeySequence("Ctrl+Shift+G"));
     QVERIFY(keys.value("checkUpdates").isEmpty());
 
     QSignalSpy changed(Shortcuts::notifier(), &Shortcuts::Notifier::changed);
@@ -762,6 +763,14 @@ void TestVirtualGraphEditor::shortcutsSaveAndConflict()
     keys = Shortcuts::load();
     QVERIFY(keys.value("commandPalette").isEmpty());
     QCOMPARE(keys.value("record"), QKeySequence("Ctrl+Shift+P"));
+    // 新增的控件库快捷键不覆盖用户已经自定义的同一组合键。
+    QSettings().setValue("shortcuts2", QJsonObject{{"record", "Ctrl+Shift+G"}});
+    keys = Shortcuts::load();
+    QVERIFY(keys.value("tileCatalog").isEmpty());
+    QCOMPARE(keys.value("record"), QKeySequence("Ctrl+Shift+G"));
+    keys.insert("tileCatalog", QKeySequence("F8"));
+    Shortcuts::save(keys);
+    QCOMPARE(Shortcuts::load().value("tileCatalog"), QKeySequence("F8"));
     QSettings().clear();
 }
 

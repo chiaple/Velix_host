@@ -267,6 +267,7 @@ TileCatalogDialog::TileCatalogDialog(const QList<TileCatalogEntry> &entries, QWi
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(Theme::notifier(), &Theme::Notifier::changed, this, &TileCatalogDialog::refreshPreviews);
     m_categories->setCurrentRow(0);
+    m_search->setFocus();
 }
 QString TileCatalogDialog::selectedType() const
 {

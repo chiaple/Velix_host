@@ -21,6 +21,7 @@ QList<Action> actions()
 {
     return {
         {QStringLiteral("commandPalette"), tr("命令面板"), QKeySequence(QStringLiteral("Ctrl+Shift+P"))},
+        {QStringLiteral("tileCatalog"), tr("打开控件库"), QKeySequence(QStringLiteral("Ctrl+Shift+G"))},
         {QStringLiteral("connect"), tr("连接 / 断开"), QKeySequence(QStringLiteral("Ctrl+Shift+K"))},
         {QStringLiteral("pause"), tr("暂停 / 继续"), QKeySequence(QStringLiteral("Ctrl+Shift+Space"))},
         {QStringLiteral("clear"), tr("清空数据"), QKeySequence(QStringLiteral("Ctrl+Shift+L"))},
@@ -40,6 +41,11 @@ QHash<QString, QKeySequence> load()
     QHash<QString, QKeySequence> keys;
     for (const Action &action : actions())
         keys.insert(action.id, action.defaultKey);
+    const QString catalogId = QStringLiteral("tileCatalog");
+    const auto skipConflictingCatalogDefault = [&] {
+        if (keys.keys(keys.value(catalogId)).size() > 1)
+            keys.insert(catalogId, QKeySequence());
+    };
 
     if (settings.contains(QString::fromLatin1(kSettingsKey))) {
         const QJsonObject saved = settings.value(QString::fromLatin1(kSettingsKey)).toJsonObject();
@@ -60,6 +66,8 @@ QHash<QString, QKeySequence> load()
                 }
             }
         }
+        if (!saved.contains(catalogId))
+            skipConflictingCatalogDefault();
         return keys;
     }
     // 老版本按名字存的：名字对得上的功能沿用当时填的按键(那时没填的保持默认)
@@ -74,6 +82,7 @@ QHash<QString, QKeySequence> load()
                 keys.insert(action.id, QKeySequence(key, QKeySequence::PortableText));
         }
     }
+    skipConflictingCatalogDefault();
     return keys;
 }
 

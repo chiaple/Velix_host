@@ -27,6 +27,7 @@ class TestLayoutLock : public QObject
 {
     Q_OBJECT
 private slots:
+    void doubleClickOnlyOpensCatalogOnBlankCanvas();
     void lockedButtonStillSends();
     void closeUndoKeepsStateAndLifetime();
     void resizeCanBeUndone();
@@ -39,6 +40,40 @@ private slots:
     void moveAndArrangeTilesUndoAtomically();
     void dragOutFloatsAndDragBackDocks();     // 拖出窗口变成独立窗口，拖回页面上放回；在独立窗口里关掉可撤销
 };
+
+void TestLayoutLock::doubleClickOnlyOpensCatalogOnBlankCanvas()
+{
+    TileCanvas canvas;
+    canvas.resize(800, 400);
+    auto *empty = new QWidget;
+    auto *layout = new QHBoxLayout(empty);
+    auto *quickAdd = new QPushButton(QStringLiteral("添加终端"), empty);
+    layout->addWidget(quickAdd);
+    canvas.setEmptyWidget(empty);
+    canvas.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+
+    QSignalSpy opened(&canvas, &TileCanvas::blankDoubleClicked);
+    const QPoint blank(650, 280);
+    QTest::mouseDClick(&canvas, Qt::LeftButton, Qt::NoModifier, blank);
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(opened.takeFirst().first().toPoint(), blank);
+
+    const QPoint buttonPos = quickAdd->mapTo(&canvas, quickAdd->rect().center());
+    QTest::mouseDClick(&canvas, Qt::LeftButton, Qt::NoModifier, buttonPos);
+    QTest::mouseDClick(&canvas, Qt::RightButton, Qt::NoModifier, blank);
+    QVERIFY(opened.isEmpty());
+
+    auto *tile = new ButtonTile(QStringLiteral("test"));
+    canvas.addTile(tile, QRect(0, 0, 90, 40));
+    const QPoint tilePos = tile->geometry().center();
+    QTest::mouseDClick(&canvas, Qt::LeftButton, Qt::NoModifier, tilePos);
+    QVERIFY(opened.isEmpty());
+
+    canvas.setLayoutLocked(true);
+    QTest::mouseDClick(&canvas, Qt::LeftButton, Qt::NoModifier, blank);
+    QVERIFY(opened.isEmpty());
+}
 
 void TestLayoutLock::lockedButtonStillSends()
 {

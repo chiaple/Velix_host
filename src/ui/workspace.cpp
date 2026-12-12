@@ -220,12 +220,14 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     connect(m_undoGroup, &QUndoGroup::indexChanged, m_closeNotice, &QWidget::hide);
     // 保留统一的工作台菜单，撤销入口与之并列。
     auto *addMenu = new QMenu(this);
-    auto *catalogAction = addMenu->addAction(tr("更多控件…"), this, [this] { showTileCatalog(); });
-    catalogAction->setObjectName(QStringLiteral("addTileCatalog"));
-    catalogAction->setToolTip(tr("打开控件库，按分类浏览、搜索和预览控件"));
-    connect(addMenu, &QMenu::aboutToShow, this, [this, addMenu, catalogAction] {
+    m_catalogAction = addMenu->addAction(tr("更多控件…"), this, [this] { showTileCatalog(); });
+    m_catalogAction->setObjectName(QStringLiteral("addTileCatalog"));
+    m_catalogAction->setToolTip(tr("打开控件库，按分类浏览、搜索和预览控件"));
+    m_catalogAction->setAutoRepeat(false);
+    m_catalogAction->setShortcutVisibleInContextMenu(true);
+    connect(addMenu, &QMenu::aboutToShow, this, [this, addMenu] {
         for (auto *action : std::as_const(m_quickActions)) delete action;
-        m_quickActions = fillQuickMenu(addMenu, catalogAction);
+        m_quickActions = fillQuickMenu(addMenu, m_catalogAction);
     });
     // 只有一页时标签栏(连同右边的「＋」)是藏起来的，新建页面放在这里也能找到
     addMenu->addSeparator();
@@ -556,10 +558,15 @@ void Workspace::addPage(const QString &name)
     connect(canvas, &QWidget::customContextMenuRequested, this, [this, canvas](const QPoint &pos) {
         showContextMenu(canvas, pos);
     });
+    connect(canvas, &TileCanvas::blankDoubleClicked, canvas, [this, canvas](const QPoint &pos) {
+        if (canvas == currentCanvas())
+            showTileCatalog(canvas, pos);
+    }, Qt::QueuedConnection);
 
     // 空页面：说明 + 快捷按钮，点一下放一个占满页面的命令行 / 波形
     auto *empty = new QWidget;
-    auto *hint = new QLabel(tr("空白页面\n右键空白处，或者点上面的「工作台」菜单放控件"), empty);
+    auto *hint = new QLabel(tr("空白页面\n双击空白处打开控件库"), empty);
+    hint->setAttribute(Qt::WA_TransparentForMouseEvents);
     hint->setProperty("role", "note");
     HelpText::attach(hint);
     hint->setAlignment(Qt::AlignCenter);

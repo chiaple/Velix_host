@@ -114,6 +114,7 @@ public:
     void revealConsole();  // 跳到有命令行控件的那一页；哪页都没有就在当前页放一个
     void setLayoutLocked(bool locked);
     bool isLayoutLocked() const { return m_layoutLocked; }
+    QAction *tileCatalogAction() const { return m_catalogAction; }
     // 所有波形图共用的横轴，导出 CSV 时读测量游标的位置
     TimeWindow *timeWindow() const { return m_window; }
     // 通道方案(设备发 #ID 代号时按代号记通道名)：跟布局一起存
@@ -266,6 +267,7 @@ private:
     bool m_layoutLocked = false;
     QPushButton *m_addButton = nullptr;  // 「工作台 ▾」
     QAction *m_lockAction = nullptr;     // 它菜单最下面的「锁定布局」(可以打勾)
+    QAction *m_catalogAction = nullptr;
     QAction *m_clearAction = nullptr;
     QAction *m_saveTemplateAction = nullptr;
     QAction *m_undoAction = nullptr;     // 「工作台」菜单里的撤销 / 重做(也有快捷键)

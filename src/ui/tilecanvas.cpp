@@ -1169,9 +1169,16 @@ void TileCanvas::dockTile(Tile *tile)
 
 void TileCanvas::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    const QPoint pos = event->position().toPoint();
+    const QWidget *child = childAt(pos);
+    if (m_layoutLocked || event->button() != Qt::LeftButton || (child && child != m_emptyWidget)) {
+        QWidget::mouseDoubleClickEvent(event);
+        return;
+    }
     // 双击占位：放回工作台
     for (auto it = m_floating.cbegin(); it != m_floating.cend(); ++it) {
-        if (!m_layoutLocked && cellsToPixels(it.key()->gridRect()).contains(event->position().toPoint())) {
+        if (cellsToPixels(it.key()->gridRect()).contains(pos)) {
+            event->accept();
             QTimer::singleShot(0, this, [this, guarded = QPointer<Tile>(it.key())] {
                 if (guarded)
                     dockTile(guarded);
@@ -1179,7 +1186,8 @@ void TileCanvas::mouseDoubleClickEvent(QMouseEvent *event)
             return;
         }
     }
-    QWidget::mouseDoubleClickEvent(event);
+    event->accept();
+    emit blankDoubleClicked(pos);
 }
 
 void TileCanvas::dockAll()

@@ -50,6 +50,7 @@ void MainWindow::setupCommands()
             command.title = action.title;
             command.keyText = qaction->shortcut().toString(QKeySequence::NativeText);
             command.run = [qaction] { qaction->trigger(); };
+            command.enabled = [qaction] { return qaction->isEnabled(); };
             result.append(command);
         }
         return result;

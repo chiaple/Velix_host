@@ -69,12 +69,13 @@ public:
 
 signals:
     void historyActivated(); // 撤销/重做时，工作台先切回这个画布。
+    void blankDoubleClicked(const QPoint &pos);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
-    void mouseDoubleClickEvent(QMouseEvent *event) override;  // 双击独立窗口控件的占位：放回工作台
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
 
 private:
     enum class DragMode { None, Move, Resize };
