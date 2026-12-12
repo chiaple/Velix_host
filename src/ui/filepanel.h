@@ -113,6 +113,7 @@ private:
     void updateStatus();
     void activate(QListWidgetItem *item);
     void showContextMenu(const QPoint &pos);
+    void fillAreaMenu(QMenu *menu, bool includeFolderActions);
     void fillFolderMenu(QMenu *menu, const QString &folder, bool includeOpen);
     void fillFileMenu(QMenu *menu, const QString &id);
     void downloadForChecksum(const QStringList &ids, int index, std::function<void()> done);

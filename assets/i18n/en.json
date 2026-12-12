@@ -2661,6 +2661,7 @@
  "文件夹名称不能为空，也不能包含 / 或 \\": "The folder name cannot be empty or contain / or \\",
  "文件夹名称：": "Folder name:",
  "文件夹操作": "Folder actions",
+ "文件区操作": "File area actions",
  "文件夹来源": "Folder source",
  "文件夹路径": "Folder path",
  "文件夹里的文件太多，翻到一部分就停了，可以选小一点的文件夹再找一次": "The folder has too many files and the search stopped partway; try again with a smaller folder",

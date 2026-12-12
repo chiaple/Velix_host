@@ -153,14 +153,16 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_folderMore->setProperty("role", "folderMore");
     m_folderMore->setAutoRaise(true);
     Theme::setButtonIcon(m_folderMore, QStringLiteral("more"), QStringLiteral("mutedText"), 14, QStringLiteral("text"));
-    m_folderMore->setToolTip(tr("文件夹操作"));
+    m_folderMore->setToolTip(tr("文件区操作"));
+    m_folderMore->setAccessibleName(tr("文件区操作"));
     m_folderMore->setPopupMode(QToolButton::InstantPopup);
     m_folderMore->setMenu(m_folderMenu);
-    m_folderMore->hide();
     connect(m_folderMenu, &QMenu::aboutToShow, this, [this] {
+        // clear() 会移除子菜单的入口，子菜单仍是菜单的子对象，重建前一起释放。
+        for (QMenu *submenu : m_folderMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly))
+            delete submenu;
         m_folderMenu->clear();
-        if (!m_folder.isEmpty())
-            fillFolderMenu(m_folderMenu, m_folder, false);
+        fillAreaMenu(m_folderMenu, true);
     });
 
     auto *navRow = new QHBoxLayout;
@@ -610,7 +612,6 @@ void FilePanel::updateFolderBar()
     const bool flat = !m_search->text().trimmed().isEmpty() || m_favoritesOnly;
     const bool inFolder = !flat && !m_folder.isEmpty() && m_store->folders().contains(m_folder);
     const bool online = inFolder && !m_store->folderRemote(m_folder).isEmpty();
-    m_folderMore->setVisible(inFolder);
     m_folderSave->setVisible(online);
     if (online) {
         const bool saving = m_folderSaving.contains(m_folder);
@@ -1158,51 +1159,61 @@ void FilePanel::showContextMenu(const QPoint &pos)
         return;
     }
 
+    fillAreaMenu(&menu, false);
+    menu.exec(m_items->mapToGlobal(pos));
+}
+
+void FilePanel::fillAreaMenu(QMenu *menu, bool includeFolderActions)
+{
     const QString targetFolder = !m_search->text().trimmed().isEmpty() || m_favoritesOnly ? QString() : m_folder;
+    if (includeFolderActions && !targetFolder.isEmpty()) {
+        fillFolderMenu(menu, targetFolder, false);
+    } else {
 #ifdef Q_OS_MACOS
-    connect(menu.addAction(tr("添加文件或文件夹…")), &QAction::triggered, this,
-            [this, targetFolder] { addFilesOrFolders(targetFolder); });
+        connect(menu->addAction(tr("添加文件或文件夹…")), &QAction::triggered, this,
+                [this, targetFolder] { addFilesOrFolders(targetFolder); });
 #else
-    connect(menu.addAction(tr("添加文件…")), &QAction::triggered, this, [this, targetFolder] { addFile(targetFolder); });
-    connect(menu.addAction(tr("添加文件夹…")), &QAction::triggered, this,
-            [this, targetFolder] { addLocalFolder(targetFolder); });
+        connect(menu->addAction(tr("添加文件…")), &QAction::triggered, this, [this, targetFolder] { addFile(targetFolder); });
+        connect(menu->addAction(tr("添加文件夹…")), &QAction::triggered, this,
+                [this, targetFolder] { addLocalFolder(targetFolder); });
 #endif
-    if (!isSourceFolder(targetFolder)) {  // 关联 / 在线文件夹里不再关联别的目录或在线位置
-        QAction *fromRemote = menu.addAction(tr("从在线位置添加…"));
-        fromRemote->setObjectName(QStringLiteral("addFromRemote"));
-        connect(fromRemote, &QAction::triggered, this, [this, targetFolder] { openRemote(targetFolder); });
-        QAction *link = menu.addAction(tr("关联本机文件夹…"));
-        link->setObjectName(QStringLiteral("linkLocalFolderHere"));
-        connect(link, &QAction::triggered, this, [this, targetFolder] { linkLocalFolder(targetFolder); });
+        if (!isSourceFolder(targetFolder)) {  // 关联 / 在线文件夹里不再关联别的目录或在线位置
+            QAction *fromRemote = menu->addAction(tr("从在线位置添加…"));
+            fromRemote->setObjectName(QStringLiteral("addFromRemote"));
+            connect(fromRemote, &QAction::triggered, this, [this, targetFolder] { openRemote(targetFolder); });
+            QAction *link = menu->addAction(tr("关联本机文件夹…"));
+            link->setObjectName(QStringLiteral("linkLocalFolderHere"));
+            connect(link, &QAction::triggered, this, [this, targetFolder] { linkLocalFolder(targetFolder); });
+        }
+        menu->addSeparator();
+        QAction *create = menu->addAction(targetFolder.isEmpty() ? tr("新建文件夹…") : tr("新建子文件夹…"));
+        create->setObjectName(QStringLiteral("newAreaFolder"));
+        connect(create, &QAction::triggered, this, [this, targetFolder] { newFolder(targetFolder); });
+        if (m_store->isLinkedFolder(targetFolder))
+            connect(menu->addAction(tr("刷新当前文件夹")), &QAction::triggered, this,
+                    [this, targetFolder] { refreshLinkedFolder(targetFolder, true); });
+        if (!targetFolder.isEmpty() && !m_store->folderRemote(targetFolder).isEmpty()) {
+            QAction *sync = menu->addAction(m_syncingFolders.contains(targetFolder) ? tr("正在读取…") : tr("刷新当前文件夹"));
+            sync->setEnabled(!m_syncingFolders.contains(targetFolder));
+            connect(sync, &QAction::triggered, this, [this, targetFolder] { refreshRemoteFolder(targetFolder, true); });
+        }
     }
-    menu.addSeparator();
-    connect(menu.addAction(targetFolder.isEmpty() ? tr("新建文件夹…") : tr("新建子文件夹…")), &QAction::triggered,
-            this, [this, targetFolder] { newFolder(targetFolder); });
-    if (m_store->isLinkedFolder(targetFolder))
-        connect(menu.addAction(tr("刷新当前文件夹")), &QAction::triggered, this,
-                [this, targetFolder] { refreshLinkedFolder(targetFolder, true); });
-    if (!targetFolder.isEmpty() && !m_store->folderRemote(targetFolder).isEmpty()) {
-        QAction *sync = menu.addAction(m_syncingFolders.contains(targetFolder) ? tr("正在读取…") : tr("刷新当前文件夹"));
-        sync->setEnabled(!m_syncingFolders.contains(targetFolder));
-        connect(sync, &QAction::triggered, this, [this, targetFolder] { refreshRemoteFolder(targetFolder, true); });
-    }
-    menu.addSeparator();
-    fillSortMenu(menu.addMenu(tr("排序方式")));
-    QAction *grid = menu.addAction(tr("方格视图"));
+    menu->addSeparator();
+    fillSortMenu(menu->addMenu(tr("排序方式")));
+    QAction *grid = menu->addAction(tr("方格视图"));
     grid->setCheckable(true);
     grid->setChecked(m_view == View::Grid);
     connect(grid, &QAction::triggered, this, [this] { setView(View::Grid); });
-    QAction *list = menu.addAction(tr("列表视图"));
+    QAction *list = menu->addAction(tr("列表视图"));
     list->setCheckable(true);
     list->setChecked(m_view == View::List);
     connect(list, &QAction::triggered, this, [this] { setView(View::List); });
     if (m_store->count() > 0) {
-        menu.addSeparator();
-        QAction *select = menu.addAction(m_selecting ? tr("退出多选") : tr("多选…"));
+        menu->addSeparator();
+        QAction *select = menu->addAction(m_selecting ? tr("退出多选") : tr("多选…"));
         select->setObjectName(QStringLiteral("selectFiles"));
         connect(select, &QAction::triggered, this, [this] { setSelecting(!m_selecting); });
     }
-    menu.exec(m_items->mapToGlobal(pos));
 }
 
 QString FilePanel::fileInfoText(const FileEntry &entry, bool *missing)

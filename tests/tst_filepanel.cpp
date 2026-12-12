@@ -46,6 +46,7 @@ private slots:
     void failedRemoteRefreshKeepsUnknownAndRetries();
     void viewToggleFavoriteAndMultiSelect();
     void sortsFilesAndRestoresPreference();
+    void areaMenuAccessibleWithFullList();
     void movesFileViaDrop();
     void displaysTagsInListAndGrid();
     void removesFolderWithNestedFilesAndCaches();
@@ -581,6 +582,54 @@ void TestFilePanel::sortsFilesAndRestoresPreference()
     QCOMPARE(RemoteFolderSync::apply(&store, {}, QStringLiteral("conn"), QStringLiteral("/data"), {remote}), 0);
     choose("fileSortAscending");
     QCOMPARE(orderOf(list), (QStringList{folder, "file2.bin", "file10.txt", "online", "missing.dat"}));
+}
+
+void TestFilePanel::areaMenuAccessibleWithFullList()
+{
+    FileStore store;
+    const QString folder = store.addFolder(QStringLiteral("Firmware"));
+    QList<FileEntry> files;
+    for (int i = 0; i < 60; ++i) {
+        FileEntry entry;
+        entry.name = QStringLiteral("fw%1.bin").arg(i);
+        entry.path = QStringLiteral("/nonexistent/") + entry.name;
+        entry.folder = folder;
+        files.append(entry);
+    }
+    store.addMany(files);
+
+    FilePanel panel(&store);
+    panel.resize(320, 420);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *more = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
+    auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
+    QVERIFY(more && more->isVisible() && more->menu() && list);
+    emit more->menu()->aboutToShow();
+    QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("newAreaFolder")));
+    QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("fileSortName")));
+
+    panel.openFolder(folder);
+    QTRY_VERIFY(list->verticalScrollBar()->maximum() > 0);
+    QCOMPARE(list->count(), 60);
+    bool opened = false;
+    bool hasActions = false;
+    QTimer::singleShot(0, more, [&] {
+        auto *menu = more->menu();
+        opened = menu->isVisible();
+        hasActions = menu->findChild<QAction *>(QStringLiteral("fileSortName"))
+                     && menu->findChild<QAction *>(QStringLiteral("selectFiles"));
+        menu->hide();
+    });
+    more->showMenu();
+    QVERIFY(opened && hasActions);
+    QCOMPARE(more->menu()->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly).size(), 1);
+
+    panel.openFolder(QString());
+    emit more->menu()->aboutToShow();
+    QVERIFY(more->isVisible());
+    QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("newAreaFolder")));
+    QCOMPARE(more->menu()->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly).size(), 1);
 }
 
 void TestFilePanel::viewToggleFavoriteAndMultiSelect()
