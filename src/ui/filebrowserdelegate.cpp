@@ -1,5 +1,6 @@
 #include "ui/filebrowserdelegate.h"
 
+#include <QCoreApplication>
 #include <QCursor>
 #include <QFileInfo>
 #include <QListWidget>
@@ -8,6 +9,42 @@
 
 #include "ui/theme.h"
 #include "ui/thumbnailcache.h"
+
+static QString syncStateText(FileEntry::SyncState state)
+{
+    using Sync = FileEntry::SyncState;
+    switch (state) {
+    case Sync::Pending: return QCoreApplication::translate("FilePanel", "待同步");
+    case Sync::Uploading: return QCoreApplication::translate("FilePanel", "正在同步…");
+    case Sync::Failed: return QCoreApplication::translate("FilePanel", "同步失败，点击重试");
+    case Sync::Idle: return {};
+    }
+    return {};
+}
+
+void FileBrowserDelegate::setItemTags(QListWidgetItem *item, const QStringList &tags)
+{
+    item->setData(kTagsRole, tags);
+    updateFileToolTip(item);
+}
+
+void FileBrowserDelegate::setItemSyncState(QListWidgetItem *item, FileEntry::SyncState state)
+{
+    item->setData(kSyncStateRole, int(state));
+    updateFileToolTip(item);
+}
+
+void FileBrowserDelegate::updateFileToolTip(QListWidgetItem *item)
+{
+    QString toolTip = item->data(kFileToolTipRole).toString();
+    const QString status = syncStateText(FileEntry::SyncState(item->data(kSyncStateRole).toInt()));
+    if (!status.isEmpty())
+        toolTip += QLatin1Char('\n') + status;
+    const QStringList tags = item->data(kTagsRole).toStringList();
+    if (!tags.isEmpty())
+        toolTip += QCoreApplication::translate("FilePanel", "\n标签：%1").arg(tags.join(QStringLiteral(", ")));
+    item->setToolTip(toolTip);
+}
 
 namespace {
 
@@ -182,10 +219,13 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     const bool syncError = folder && index.data(kSyncErrorRole).toBool();
     const bool dropTarget = index.data(kDropTargetRole).toBool();
     const int save = index.data(kSaveRole).toInt();
+    const auto sync = FileEntry::SyncState(index.data(kSyncStateRole).toInt());
+    const QString syncStatus = syncStateText(sync);
+    const bool uploadFailed = sync == FileEntry::SyncState::Failed;
     const QString path = index.data(kPathRole).toString();
     const QString remote = index.data(kRemoteRole).toString();
     const QString name = index.data().toString();
-    const QString meta = index.data(kMetaRole).toString();
+    const QString meta = syncStatus.isEmpty() ? index.data(kMetaRole).toString() : syncStatus;
     const QStringList tags = folder ? QStringList() : index.data(kTagsRole).toStringList();
     const auto kind = folder ? ThumbnailCache::Kind::None
                              : ThumbnailCache::kindOf(path.isEmpty() ? remote : path);
@@ -217,8 +257,9 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
              : state == Unsaved ? QStringLiteral("cloud")
                                 : QStringLiteral("arrow-up");
     };
-    auto saveColorFor = [](int state, bool over) {
-        return state == Saved      ? QStringLiteral("success")
+    auto saveColorFor = [uploadFailed](int state, bool over) {
+        return uploadFailed        ? QStringLiteral("danger")
+             : state == Saved      ? QStringLiteral("success")
              : state == RemoteGone || state == Modified ? QStringLiteral("accent")
              : over                ? QStringLiteral("text")
                                    : QStringLiteral("mutedText");
@@ -227,7 +268,7 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     if (view == View::Grid) {
         const QRectF thumbRect(card.left() + 6, card.top() + 6, card.width() - 12, imageHeight() - 4);
         const QVariant progress = index.data(kProgressRole);
-        const bool showGridTags = !tags.isEmpty() && !progress.isValid();
+        const bool showGridTags = !tags.isEmpty() && !progress.isValid() && syncStatus.isEmpty();
         const qreal chipHeight = QFontMetricsF(metaFont).height() + 2;
         if (!image.isNull()) {
             drawCover(painter, thumbRect, image, 5);
@@ -284,16 +325,17 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
             const bool overSave = hover && saveRect.contains(cursorLocal);
             drawBadge(painter, saveIconFor(save), saveColorFor(save, overSave), QRectF(saveRect).center(), 12);
         }
-        if (progress.isValid()) {
+        if (progress.isValid() || !syncStatus.isEmpty()) {
             QColor shade = Theme::color(QStringLiteral("tileBg"));
             shade.setAlphaF(0.82);
             painter->setPen(Qt::NoPen);
             painter->setBrush(shade);
             painter->drawRoundedRect(QRectF(thumbRect.left(), thumbRect.bottom() - 34, thumbRect.width(), 34), 5, 5);
-            drawProgressBar(painter, QRectF(thumbRect.left() + 6, thumbRect.bottom() - 9, thumbRect.width() - 12, 4),
-                            progress.toDouble());
+            if (progress.isValid())
+                drawProgressBar(painter, QRectF(thumbRect.left() + 6, thumbRect.bottom() - 9, thumbRect.width() - 12, 4),
+                                progress.toDouble());
             painter->setFont(metaFont);
-            painter->setPen(Theme::color(QStringLiteral("text")));
+            painter->setPen(Theme::color(uploadFailed ? QStringLiteral("danger") : QStringLiteral("text")));
             const QRectF label(thumbRect.left() + 4, thumbRect.bottom() - 30, thumbRect.width() - 8, 18);
             painter->drawText(label, Qt::AlignHCenter | Qt::AlignVCenter,
                               QFontMetrics(metaFont).elidedText(meta, Qt::ElideRight, int(label.width())));
@@ -331,7 +373,7 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         }
         painter->setFont(metaFont);
         const int metaWidth = QFontMetrics(metaFont).horizontalAdvance(meta);
-        painter->setPen(Theme::color(syncError || save == RemoteGone ? QStringLiteral("danger") : QStringLiteral("mutedText")));
+        painter->setPen(Theme::color(syncError || uploadFailed || save == RemoteGone ? QStringLiteral("danger") : QStringLiteral("mutedText")));
         painter->drawText(text, Qt::AlignRight | Qt::AlignVCenter, meta);
         text.setRight(text.right() - metaWidth - 10);
         if (favorite) {

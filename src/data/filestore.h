@@ -19,6 +19,7 @@
 // 改完固件重新编译、覆盖了同名文件，下次发的就是新的，不用重新添加
 struct FileEntry
 {
+    enum class SyncState { Idle, Pending, Uploading, Failed };
     QString id;    // 唯一编号，流程的「传输文件」步骤认它
     QString name;  // 列表里显示的名字，比如"固件"
     // 标签，可以有好几个，比如 {"0x1234", "Flash"}。流程按标签找文件，名字就能随便起。
@@ -34,6 +35,7 @@ struct FileEntry
     qint64 savedAt = 0;
     // 云端已经删了、但本机副本下载后被修改过：留着等用户决定(上传回云端或移除)，别的都跟云端走
     bool remoteGone = false;
+    SyncState syncState = SyncState::Idle;  // 当前会话的上传状态
     bool favorite = false;  // 收藏：文件区和视频控件的列表里带星标，视频控件里排在前面
     // 老版本在文件上设的传输方式(界面上不再显示，原样存回去)：老流程里没设传输方式的「传输文件」步骤用它，
     // 编辑这种步骤时先填上它；手动发第一次也先填上它。新加的文件没有
@@ -211,6 +213,9 @@ public:
     // 一次添加好几个(添加在线文件夹时可能几千个)，只发一次 changed
     void addMany(QList<FileEntry> files);
     void update(int index, const FileEntry &file);
+    void setTags(int index, const QStringList &tags);
+    void setSyncState(const QString &fileId, FileEntry::SyncState state);
+    void notifyListingChanged();  // 批量修改期间屏蔽信号，全部完成后通知一次
     void remove(int index);
     // 一次移除好几个(多选删除)，只发一次 changed
     void removeFiles(const QStringList &ids);
@@ -240,6 +245,9 @@ public:
 
 signals:
     void changed();
+    void listingChanged();
+    void tagsChanged(const QString &fileId, const QStringList &tags);
+    void syncStateChanged(const QString &fileId, FileEntry::SyncState state);
     void favoriteChanged(const QString &fileId, bool favorite);
     void progressChanged(const QString &fileId);
 

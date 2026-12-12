@@ -107,6 +107,7 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     : Tile(title, parent)
     , m_store(store)
     , m_table(new QTableWidget(this))
+    , m_search(new QLineEdit(this))
     , m_status(new QLabel(this))
     , m_timer(new QTimer(this))
 {
@@ -150,6 +151,11 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     auto *layout = new QVBoxLayout(m_content);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
+    m_search->setObjectName(QStringLiteral("parameterSearch"));
+    m_search->setPlaceholderText(tr("搜索名称或通道"));
+    m_search->setClearButtonEnabled(true);
+    layout->addWidget(m_search);
+    connect(m_search, &QLineEdit::textChanged, this, &ParameterTile::filterRows);
     layout->addWidget(m_table, 1);
 
     // 写其他参数：要写的不在表里(Modbus：只写不读、没加进读取列表的寄存器)，填名字或地址直接写
@@ -390,6 +396,39 @@ void ParameterTile::refresh()
         m_status->setText(tr("尚无通道：连接设备后此处列出各通道的当前值。Modbus 连接中配置的每个点对应一行"));
     else if (m_status->text().startsWith(tr("尚无通道")))
         m_status->clear();
+    if (!m_search->text().isEmpty())
+        filterRows();
+}
+
+void ParameterTile::filterRows()
+{
+    const QString query = m_search->text().trimmed();
+    for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
+        const int index = m_listed.at(row);
+        if (index >= m_store->count())
+            continue;
+        const auto &channel = m_store->channel(index);
+        const QString address = channel.address.isEmpty() ? QStringLiteral("CH%1").arg(index) : channel.address;
+        const bool matches = query.isEmpty() || nameText(channel).contains(query, Qt::CaseInsensitive)
+                             || address.contains(query, Qt::CaseInsensitive)
+                             || deviceName(index).contains(query, Qt::CaseInsensitive);
+        m_table->setRowHidden(row, !matches);
+    }
+}
+
+void ParameterTile::setReadOnly(bool readOnly)
+{
+    m_readOnly = readOnly;
+    const QSignalBlocker blocker(m_table);
+    m_table->horizontalHeaderItem(ValueColumn)->setToolTip(readOnly ? QString()
+        : tr("双击这一格填要写入的值，按回车发送"));
+    for (int row = 0; row < m_table->rowCount(); ++row) {
+        auto *value = m_table->item(row, ValueColumn);
+        const auto flags = value->flags();
+        value->setFlags(readOnly ? flags & ~Qt::ItemIsEditable : flags | Qt::ItemIsEditable);
+        value->setToolTip(readOnly ? QString() : tr("双击这一格填要写入的值，按回车发送"));
+    }
+    refreshOtherRow();
 }
 
 QString ParameterTile::formatValue(double value, Format format, int decimals)
@@ -438,10 +477,11 @@ void ParameterTile::rebuild()
         m_table->setItem(row, AddressColumn, address);
         // 当前值：平时显示设备发来的值，双击就能填要写入的数，回车发送(见 itemChanged)
         auto *value = new QTableWidgetItem;
-        value->setFlags(Qt::ItemIsEnabled | Qt::ItemIsEditable);
+        value->setFlags(m_readOnly ? Qt::ItemIsEnabled : Qt::ItemIsEnabled | Qt::ItemIsEditable);
         value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        value->setToolTip(tr("双击填要写入的值，按回车发送，${name} 换成「%1」").arg(name));
+        if (!m_readOnly)
+            value->setToolTip(tr("双击填要写入的值，按回车发送，${name} 换成「%1」").arg(name));
         m_table->setItem(row, ValueColumn, value);
         auto *unit = new QTableWidgetItem(m_store->channel(channel).unit);
         unit->setFlags(readOnly);
@@ -458,7 +498,7 @@ void ParameterTile::rebuild()
 // 空着不发；下一轮刷新会把设备发来的当前值填回去，所以这一格不会留着用户打的字
 void ParameterTile::writeValue(int row, const QString &value)
 {
-    if (row < 0 || row >= m_listed.size())
+    if (m_readOnly || row < 0 || row >= m_listed.size())
         return;
     if (value.isEmpty()) {
         m_status->setText(tr("「%1」没有填写要写入的值").arg(m_store->channel(m_listed.at(row)).name));
@@ -471,8 +511,9 @@ void ParameterTile::writeValue(int row, const QString &value)
 
 void ParameterTile::refreshOtherRow()
 {
-    if (m_direct->isHidden() == m_showOther)
-        m_direct->setVisible(m_showOther);
+    const bool showOther = m_showOther && !m_readOnly;
+    if (m_direct->isHidden() == showOther)
+        m_direct->setVisible(showOther);
     if (!m_directAddress->placeholderText().isEmpty())
         return;
     // 填什么都换成写命令模板里的 ${name}：Modbus 填地址(40101)或点名，别的设备填参数名
@@ -484,6 +525,8 @@ void ParameterTile::refreshOtherRow()
 
 void ParameterTile::writeDirect()
 {
+    if (m_readOnly)
+        return;
     const QString address = m_directAddress->text().trimmed();
     const QString value = m_directValue->text().trimmed();
     if (address.isEmpty() || value.isEmpty()) {
@@ -554,6 +597,8 @@ void ParameterTile::exportToFile()
 
 void ParameterTile::writeFromFile()
 {
+    if (m_readOnly)
+        return;
     const QString path = QFileDialog::getOpenFileName(this, tr("从文件写入参数"), QString(), tr("参数文件 (*.json)"));
     if (path.isEmpty())
         return;
@@ -575,7 +620,7 @@ void ParameterTile::writeFromFile()
         preview << tr("…共 %1 条").arg(commands.size());
     if (QMessageBox::question(this, tr("从文件写入参数"),
                               tr("要给设备发这 %1 条命令：\n\n%2").arg(commands.size()).arg(preview.join(QLatin1Char('\n'))))
-        != QMessageBox::Yes)
+        != QMessageBox::Yes || m_readOnly)
         return;
     for (const QByteArray &command : commands)
         emit commandRequested(command);
@@ -584,8 +629,12 @@ void ParameterTile::writeFromFile()
 
 void ParameterTile::fillContextMenu(QMenu *menu)
 {
+    auto *readOnly = menu->addAction(tr("只读监看"));
+    readOnly->setCheckable(true);
+    readOnly->setChecked(m_readOnly);
+    connect(readOnly, &QAction::toggled, this, &ParameterTile::setReadOnly);
     menu->addAction(tr("导出当前值…"), this, &ParameterTile::exportToFile)->setEnabled(!m_listed.isEmpty());
-    menu->addAction(tr("从文件写入…"), this, &ParameterTile::writeFromFile);
+    menu->addAction(tr("从文件写入…"), this, &ParameterTile::writeFromFile)->setEnabled(!m_readOnly);
 }
 
 void ParameterTile::openSettings()
@@ -675,7 +724,7 @@ QJsonObject ParameterTile::saveSettings() const
         widths.append(width);
     return {{"showAll", m_showAll}, {"channels", channels}, {"command", m_template},
             {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}, {"format", int(m_format)},
-            {"notes", notes}, {"showOther", m_showOther}, {"columnWidths", widths}};
+            {"notes", notes}, {"showOther", m_showOther}, {"readOnly", m_readOnly}, {"columnWidths", widths}};
 }
 
 void ParameterTile::loadSettings(const QJsonObject &settings)
@@ -690,6 +739,7 @@ void ParameterTile::loadSettings(const QJsonObject &settings)
     m_decimals = qBound(0, settings.value("decimals").toInt(3), 8);
     m_format = Format(qBound(0, settings.value("format").toInt(0), 2));
     m_showOther = settings.value("showOther").toBool(true);
+    setReadOnly(settings.value("readOnly").toBool());
     m_columnWidths.clear();
     const QJsonArray widths = settings.value("columnWidths").toArray();
     if (widths.size() == ColumnCount) {

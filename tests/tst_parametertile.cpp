@@ -32,6 +32,7 @@ private slots:
     void notes();
     void latestValidValue();
     void addressColumn();
+    void searchesAndMonitorsReadOnly();
     void columnWidths();
     void hiddenTimerDefersUntilShown();
 };
@@ -329,6 +330,49 @@ void TestParameterTile::addressColumn()
     emit directValue->returnPressed();
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("W 40101 5"));
+}
+
+void TestParameterTile::searchesAndMonitorsReadOnly()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    ParameterTile tile(QStringLiteral("监看"), store.get());
+    auto *table = tile.findChild<QTableWidget *>();
+    auto *search = tile.findChild<QLineEdit *>(QStringLiteral("parameterSearch"));
+    QVERIFY(table && search);
+    search->setText(QStringLiteral("ch1"));
+    QVERIFY(table->isRowHidden(0));
+    QVERIFY(!table->isRowHidden(1));
+    store->setAddresses({QStringLiteral("40001"), QStringLiteral("40002")});
+    store->setAlias(0, QStringLiteral("比例系数"));
+    search->setText(QStringLiteral("40001"));
+    QVERIFY(!table->isRowHidden(0));
+    QVERIFY(table->isRowHidden(1));
+    search->setText(QStringLiteral("比例"));
+    QVERIFY(!table->isRowHidden(0));
+    QVERIFY(table->isRowHidden(1));
+    search->clear();
+    QVERIFY(!table->isRowHidden(1));
+
+    QLineEdit *directValue = nullptr;
+    for (QLineEdit *edit : tile.findChildren<QLineEdit *>()) {
+        if (edit->placeholderText() == QStringLiteral("值"))
+            directValue = edit;
+    }
+    QVERIFY(directValue);
+    QVERIFY(directValue->isVisibleTo(&tile));
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"readOnly", true}}}});
+    QVERIFY(!(table->item(0, 2)->flags() & Qt::ItemIsEditable));
+    QVERIFY(!directValue->isVisibleTo(&tile));
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    table->item(0, 2)->setText(QStringLiteral("99"));
+    emit directValue->returnPressed();
+    QCOMPARE(sent.size(), 0);
+    store->appendFrames({{2.0f, 500.0f}});
+    tile.refresh();
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("2.000"));
+    ParameterTile restored(QStringLiteral("备份"), store.get());
+    restored.loadJson(tile.toJson());
+    QVERIFY(!(restored.findChild<QTableWidget *>()->item(0, 2)->flags() & Qt::ItemIsEditable));
 }
 
 // 列宽自己拖：拖过的存进布局再读回；没拖过不存

@@ -344,7 +344,7 @@ bool FlowRunner::runTagStep(const Step &step, int index, QString *error)
             continue;
         FileEntry other = m_files->at(owners.at(i));
         other.tags.removeAll(adding.at(i));
-        m_files->update(owners.at(i), other);
+        m_files->setTags(owners.at(i), other.tags);
         emit logMessage(tr("标签「%1」从文件「%2」转移过来").arg(adding.at(i), other.name));
     }
     tags.append(adding);
@@ -352,8 +352,7 @@ bool FlowRunner::runTagStep(const Step &step, int index, QString *error)
         emit logMessage(tr("文件「%1」的标签无需改动(%2)").arg(entry.name, tags.join(QStringLiteral(", "))));
         return true;
     }
-    entry.tags = tags;
-    m_files->update(index, entry);
+    m_files->setTags(index, tags);
     emit logMessage(tr("文件「%1」的标签：%2").arg(entry.name, tags.isEmpty() ? tr("(无)") : tags.join(QStringLiteral(", "))));
     return true;
 }

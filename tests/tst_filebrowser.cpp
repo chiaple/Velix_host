@@ -90,6 +90,15 @@ void TestFileBrowser::browsesFoldersAndFilters()
     QCOMPARE(texts(list), QStringList({"旧录像"}));  // 在子文件夹里也搜得到
     search->clear();
     QCOMPARE(texts(list), QStringList({"2024", "第2段", "第10段"}));
+    const QPersistentModelIndex originalRow(list->model()->index(1, 0));
+    files.setTags(files.indexOf(QStringLiteral("c")), {QStringLiteral("reviewed")});
+    QVERIFY(originalRow.isValid());
+    QCOMPARE(list->item(1)->data(FileBrowserTile::kTagsRole).toStringList(), QStringList{QStringLiteral("reviewed")});
+    search->setText(QStringLiteral("reviewed"));
+    QCOMPARE(texts(list), QStringList({QStringLiteral("第2段")}));
+    files.setTags(files.indexOf(QStringLiteral("c")), {});
+    QTRY_VERIFY(texts(list).isEmpty());
+    search->clear();
 
     // 只看收藏。收藏只发 favoriteChanged(文件多时不让整个文件区列表重建)
     QSignalSpy changed(&files, &FileStore::changed);

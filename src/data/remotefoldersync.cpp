@@ -170,7 +170,7 @@ int RemoteFolderSync::apply(FileStore *store, const QString &folder, const QStri
     if (statsChanged)
         *statsChanged = metadataChanged;
     if (added.isEmpty() && metadataChanged)
-        emit store->changed();
+        store->notifyListingChanged();
     return int(added.size());
 }
 
@@ -376,7 +376,7 @@ RemoteFolderSync::LiveResult RemoteFolderSync::applyLive(FileStore *store, const
     if (result.added || result.removed || result.kept || result.renamed || remoteChanged || statsChanged
         || store->folders() != foldersBefore
         || store->count() != countBefore)
-        emit store->changed();
+        store->notifyListingChanged();
     return result;
 }
 

@@ -108,6 +108,7 @@ private:
     QToolButton *m_add = nullptr;     // 添加文件 / 文件夹(带菜单)
     QToolButton *m_remote = nullptr;  // 在线位置
     QListWidget *m_items;
+    QHash<QString, QListWidgetItem *> m_fileItems;
     QLabel *m_status;
     QString m_message;
     bool m_messageError = false;

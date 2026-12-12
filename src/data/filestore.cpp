@@ -30,8 +30,7 @@ void FileEntry::markSaved()
 bool FileEntry::localCopyModified() const
 {
     const QFileInfo info(path);
-    // 差 2 秒以内不算(FAT、SMB 上的时间只精确到 2 秒)
-    return savedAt > 0 && info.isFile() && qAbs(info.lastModified().toMSecsSinceEpoch() - savedAt) > 2000;
+    return savedAt > 0 && info.isFile() && info.lastModified().toMSecsSinceEpoch() != savedAt;
 }
 
 bool FileEntry::read(QByteArray *data, QString *error) const
@@ -347,7 +346,7 @@ QString FileStore::addFolder(const QString &name, const QString &parent)
     if (m_folders.contains(path))
         return QString();
     rememberFolder(path);
-    emit changed();
+    notifyListingChanged();
     return path;
 }
 
@@ -363,7 +362,7 @@ bool FileStore::renameFolder(const QString &path, const QString &newName)
         return true;
     if (!renameFolderOnly(path, target))
         return false;
-    emit changed();
+    notifyListingChanged();
     return true;
 }
 
@@ -456,7 +455,7 @@ bool FileStore::renameFolderWithSource(const QString &path, const QString &newNa
             swap(file.path, oldDir, newDir);
     }
     renameFolderOnly(path, target);
-    emit changed();
+    notifyListingChanged();
     return true;
 }
 
@@ -490,7 +489,7 @@ void FileStore::removeFolder(const QString &path)
     m_folderRemote.remove(path);  // 关联的是这个文件夹本身；里面的子文件夹挪上去，关联跟着走
     m_folderLocal.remove(path);
     rebaseFolderRemote(path, parent);
-    emit changed();
+    notifyListingChanged();
 }
 
 bool FileStore::moveFolder(const QString &path, const QString &newParent, const QString &anchor, bool after)
@@ -535,7 +534,7 @@ bool FileStore::moveFolder(const QString &path, const QString &newParent, const 
             file.folder = rebase(file.folder, path, target);
     }
     rebaseFolderRemote(path, target);
-    emit changed();
+    notifyListingChanged();
     return true;
 }
 
@@ -600,7 +599,7 @@ void FileStore::setFolderRemote(const QString &folder, const QString &remote)
         m_folderRemote.remove(folder);
     else
         m_folderRemote.insert(folder, remote);
-    emit changed();
+    notifyListingChanged();
 }
 
 void FileStore::rebaseFolderRemote(const QString &from, const QString &to)
@@ -639,7 +638,7 @@ void FileStore::setFolderLocalPath(const QString &folder, const QString &dir)
         m_folderLocal.remove(folder);
     else
         m_folderLocal.insert(folder, QDir::cleanPath(dir));
-    emit changed();
+    notifyListingChanged();
 }
 
 bool FileStore::isIgnoredLocalFile(const QString &fileName)
@@ -793,7 +792,7 @@ FileStore::LocalSyncResult FileStore::syncLinkedFolder(const QString &folder)
         changedAny = true;
     }
     if (changedAny)
-        emit changed();
+        notifyListingChanged();
     return result;
 }
 
@@ -812,7 +811,7 @@ void FileStore::unlinkFolder(const QString &folder)
             m_folders.removeAt(i);
         }
     }
-    emit changed();
+    notifyListingChanged();
 }
 
 int FileStore::naturalCompare(const QString &a, const QString &b)
@@ -902,7 +901,7 @@ void FileStore::moveToFolder(const QString &fileId, const QString &folder)
         return;
     m_files[index].folder = folder.trimmed();
     rememberFolder(m_files[index].folder);
-    emit changed();
+    notifyListingChanged();
 }
 
 bool FileStore::matches(const FileEntry &file, const QString &text)
@@ -932,7 +931,7 @@ QString FileStore::add(FileEntry file)
         file.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     rememberFolder(file.folder);
     m_files.append(file);
-    emit changed();
+    notifyListingChanged();
     return file.id;
 }
 
@@ -946,7 +945,7 @@ void FileStore::addMany(QList<FileEntry> files)
         rememberFolder(file.folder);
         m_files.append(file);
     }
-    emit changed();
+    notifyListingChanged();
 }
 
 void FileStore::update(int index, const FileEntry &file)
@@ -959,10 +958,39 @@ void FileStore::update(int index, const FileEntry &file)
         settled.folder = m_files.at(index).folder;  // 三种文件不混：挪不过去就留在原处
     if (!isOnlineFolder(settled.folder) && !settleOutsideOnline(settled))
         settled.folder = m_files.at(index).folder;
+    const FileEntry &previous = m_files.at(index);
+    settled.syncState = settled.remote == previous.remote && settled.path == previous.path && settled.savedAt > 0
+                            ? previous.syncState : FileEntry::SyncState::Idle;
     m_files[index] = settled;
     m_files[index].id = id;
     rememberFolder(settled.folder);
+    notifyListingChanged();
+}
+
+void FileStore::notifyListingChanged()
+{
+    emit listingChanged();
     emit changed();
+}
+
+void FileStore::setTags(int index, const QStringList &tags)
+{
+    if (index < 0 || index >= count() || m_files.at(index).tags == tags)
+        return;
+    FileEntry &file = m_files[index];
+    file.tags = tags;
+    const QString id = file.id;
+    emit tagsChanged(id, tags);
+    emit changed();
+}
+
+void FileStore::setSyncState(const QString &fileId, FileEntry::SyncState state)
+{
+    const int index = indexOf(fileId);
+    if (index < 0 || m_files.at(index).syncState == state)
+        return;
+    m_files[index].syncState = state;
+    emit syncStateChanged(fileId, state);
 }
 
 void FileStore::remove(int index)
@@ -970,14 +998,14 @@ void FileStore::remove(int index)
     if (index < 0 || index >= count())
         return;
     m_files.removeAt(index);
-    emit changed();
+    notifyListingChanged();
 }
 
 void FileStore::removeFiles(const QStringList &ids)
 {
     const auto removed = m_files.removeIf([&ids](const FileEntry &file) { return ids.contains(file.id); });
     if (removed > 0)
-        emit changed();
+        notifyListingChanged();
 }
 
 void FileStore::clear()
@@ -986,7 +1014,7 @@ void FileStore::clear()
     m_folders.clear();
     m_folderRemote.clear();
     m_folderLocal.clear();
-    emit changed();
+    notifyListingChanged();
 }
 
 // 每个存成 {"id": "...", "name": "固件", "path": "E:/fw/app.bin", "tags": ["0x1234"], "transfer": {"protocol": "ymodem", ...}}
@@ -1073,7 +1101,7 @@ void FileStore::loadJson(const QJsonArray &array)
     for (int i = int(m_files.size()) - 1; i >= 0; --i)
         if (!isOnlineFolder(m_files.at(i).folder) && !settleOutsideOnline(m_files[i]))
             m_files.removeAt(i);
-    emit changed();
+    notifyListingChanged();
 }
 
 QJsonArray FileStore::mergeJson(const QList<QJsonArray> &arrays)

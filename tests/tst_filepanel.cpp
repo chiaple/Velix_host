@@ -1,10 +1,12 @@
 #include <QTest>
+#include <QAbstractItemModel>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -46,6 +48,7 @@ private slots:
     void savesReleasesAndRemoteGonePreserved();
     void folderCountOnlineActionsAndDisconnect();
     void remoteAutoSyncIgnoresOldOptOut();
+    void remoteAutoSyncQueuesTheLatestSave();
     void failedRemoteRefreshKeepsUnknownAndRetries();
     void viewToggleFavoriteAndMultiSelect();
     void sortsFilesAndRestoresPreference();
@@ -66,6 +69,23 @@ public:
     using WebDavFs::WebDavFs;
 
     void upload(const QString &, const QString &path) override { emit uploaded(path, {}); }
+};
+
+class HeldUploadFs : public WebDavFs
+{
+public:
+    using WebDavFs::WebDavFs;
+
+    void upload(const QString &localFile, const QString &remote) override
+    {
+        path = remote;
+        QFile file(localFile);
+        if (file.open(QIODevice::ReadOnly))
+            contents = file.readAll();
+    }
+
+    QString path;
+    QByteArray contents;
 };
 
 QListWidgetItem *itemById(QListWidget *list, const QString &id)
@@ -573,6 +593,69 @@ void TestFilePanel::remoteAutoSyncIgnoresOldOptOut()
     QTRY_VERIFY(!store.at(0).localCopyModified());
 }
 
+void TestFilePanel::remoteAutoSyncQueuesTheLatestSave()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("saved.txt"));
+    const auto originalTime = QDateTime::currentDateTime().addSecs(-10);
+    const auto writeCopy = [&](const QByteArray &contents, qint64 offset) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size() && file.flush()
+               && file.setFileTime(originalTime.addMSecs(offset), QFileDevice::FileModificationTime);
+    };
+    QVERIFY(writeCopy("original", 0));
+
+    FileStore store;
+    FileEntry entry;
+    entry.name = QStringLiteral("saved.txt");
+    entry.path = path;
+    entry.folder = store.addFolder(QStringLiteral("Online"));
+    store.setFolderRemote(entry.folder, QStringLiteral("test-auto-sync:/online"));
+    entry.remote = QStringLiteral("test-auto-sync:/online/saved.txt");
+    entry.markSaved();
+    const QString id = store.add(entry);
+    FilePanel panel(&store);
+    int uploads = 0;
+    QPointer<HeldUploadFs> active;
+    panel.remoteOps()->setFsFactoryForTesting([&](const QString &, QObject *parent) {
+        ++uploads;
+        auto *fs = new HeldUploadFs(QString(), QString(), QString(), parent);
+        active = fs;
+        return fs;
+    });
+
+    using Sync = FileEntry::SyncState;
+    QVERIFY(writeCopy("first", 500));
+    QTRY_COMPARE(store.at(0).syncState, Sync::Pending);
+    QTRY_COMPARE(uploads, 1);
+    QCOMPARE(store.at(0).syncState, Sync::Uploading);
+    QCOMPARE(active->contents, QByteArray("first"));
+    const qint64 firstVersion = QFileInfo(path).lastModified().toMSecsSinceEpoch();
+
+    QVERIFY(writeCopy("second", 1000));
+    QTest::qWait(1700);
+    QCOMPARE(uploads, 1);
+    emit active->uploaded(active->path, {});
+    QCOMPARE(store.at(0).savedAt, firstVersion);
+    QCOMPARE(store.at(0).syncState, Sync::Pending);
+    QVERIFY(store.at(0).localCopyModified());
+    QTRY_COMPARE(uploads, 2);
+    QCOMPARE(active->contents, QByteArray("second"));
+
+    emit active->uploaded(active->path, QStringLiteral("temporary failure"));
+    QCOMPARE(store.at(0).syncState, Sync::Failed);
+    QVERIFY(store.at(0).localCopyModified());
+    panel.uploadToCloud(id);
+    QCOMPARE(uploads, 3);
+    QCOMPARE(active->contents, QByteArray("second"));
+    emit active->uploaded(active->path, {});
+    QCOMPARE(store.at(0).syncState, Sync::Idle);
+    QVERIFY(!store.at(0).localCopyModified());
+}
+
 void TestFilePanel::sortsFilesAndRestoresPreference()
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -858,6 +941,18 @@ void TestFilePanel::displaysTagsInListAndGrid()
         gridShot.save(out + QStringLiteral("/filepanel_tags_grid.png"));
         listShot.save(out + QStringLiteral("/filepanel_tags_list.png"));
     }
+    const QPersistentModelIndex originalRow(list->model()->index(list->row(tItem), 0));
+    QSignalSpy rowsRemoved(list->model(), &QAbstractItemModel::rowsRemoved);
+    list->setCurrentItem(tItem);
+    const QStringList newTags{QStringLiteral("NewTag")};
+    store.setTags(store.indexOf(tagged.id), newTags);
+    QCoreApplication::processEvents();
+    QVERIFY(originalRow.isValid());
+    QCOMPARE(rowsRemoved.size(), 0);
+    QCOMPARE(list->currentItem(), tItem);
+    QCOMPARE(tItem->data(FileBrowserDelegate::kTagsRole).toStringList(), newTags);
+    QVERIFY(tItem->toolTip().contains(QStringLiteral("NewTag")));
+    QVERIFY(!tItem->toolTip().contains(QStringLiteral("CRC-A1B2C3")));
 }
 
 // 删除普通文件夹时，连同子文件夹和其中的文件条目一起从文件区移除，不放回未分类；电脑原文件不动，在线缓存清理

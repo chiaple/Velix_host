@@ -150,6 +150,7 @@ private:
     void syncFolderToRemote(const QString &folder);
     void updateWatchedCopies();
     void localCopyChanged(const QString &path);
+    void queueSync(const QString &id);
     void disconnectRemoteFolder(const QString &folder);
     QString placeTarget(const QString &folder) const;
     void unlinkLocalFolder(const QString &folder);
@@ -180,7 +181,7 @@ private:
     RemoteConnectionStore *m_remote;
     RemoteFileOps *m_ops;
     FileAreaOps *m_areaOps;
-    // 在线文件的本机副本：被改了就刷新列表(标「本机已修改」)，开了自动同步就上传
+    // 在线文件的本机副本：被改了就安排自动上传
     QFileSystemWatcher *m_watcher;
     QSet<QString> m_pendingLinked;
     QTimer *m_syncTimer;
@@ -271,6 +272,7 @@ private:
     QLabel *m_missingText = nullptr;
     QLabel *m_hint = nullptr;
     QListWidget *m_items = nullptr;
+    QHash<QString, QListWidgetItem *> m_fileItems;
     QLabel *m_status = nullptr;
     QString m_message;
     bool m_messageError = false;

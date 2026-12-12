@@ -56,7 +56,8 @@ void RemoteFileOps::upload(const QString &fileId, Done done)
         done(tr("「%1」不是在线文件").arg(entry.name));
         return;
     }
-    if (!QFileInfo(entry.path).isFile()) {
+    const QFileInfo source(entry.path);
+    if (!source.isFile()) {
         done(tr("「%1」在本机没有副本").arg(entry.name));
         return;
     }
@@ -66,17 +67,19 @@ void RemoteFileOps::upload(const QString &fileId, Done done)
         done(error);
         return;
     }
+    const qint64 uploadedAt = source.lastModified().toMSecsSinceEpoch();
     m_jobs.insert(fileId, fs);
     emit busyChanged(fileId);
-    connect(fs, &RemoteFs::uploaded, this, [this, fileId, done](const QString &, const QString &error) {
-        finish(fileId);
+    connect(fs, &RemoteFs::uploaded, this, [this, fileId, entry, uploadedAt, done](const QString &, const QString &error) {
         const int at = m_files->indexOf(fileId);
-        if (error.isEmpty() && at >= 0) {
+        if (error.isEmpty() && at >= 0 && m_files->at(at).path == entry.path && m_files->at(at).remote == entry.remote) {
             FileEntry saved = m_files->at(at);
             saved.remoteGone = false;
-            saved.markSaved();
+            // 上传过程中又保存了文件时，用上传开始的时间作基准，保留新的本机修改。
+            saved.savedAt = uploadedAt;
             m_files->update(at, saved);
         }
+        finish(fileId);
         done(error);
     });
     fs->upload(entry.path, ref.path);
@@ -124,6 +127,7 @@ void RemoteFileOps::download(const QString &fileId, Done done)
             saved.markSaved();
             saved.remoteGone = false;
             m_files->update(at, saved);
+            m_files->setSyncState(fileId, FileEntry::SyncState::Idle);
         }
         done(error);
     });

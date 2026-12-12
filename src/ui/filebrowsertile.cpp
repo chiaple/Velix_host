@@ -160,7 +160,26 @@ FileBrowserTile::FileBrowserTile(const QString &title, FileStore *files, QWidget
     // 缩略图生成好了：重画看得见的部分就行
     connect(ThumbnailCache::instance(), &ThumbnailCache::ready, m_items->viewport(), [this] { m_items->viewport()->update(); });
     if (m_files) {
-        connect(m_files, &FileStore::changed, this, &FileBrowserTile::scheduleRefresh);
+        connect(m_files, &FileStore::listingChanged, this, &FileBrowserTile::scheduleRefresh);
+        connect(m_files, &FileStore::tagsChanged, this, [this](const QString &id, const QStringList &tags) {
+            auto *item = m_fileItems.value(id);
+            const QString search = m_search->text().trimmed();
+            if (!search.isEmpty()) {
+                const int index = m_files->indexOf(id);
+                const bool matches = index >= 0 && (!m_favoritesOnly || m_files->at(index).favorite)
+                                     && FileStore::matches(m_files->at(index), search);
+                if (matches != (item != nullptr)) {
+                    scheduleRefresh();
+                    return;
+                }
+            }
+            if (item)
+                FileBrowserDelegate::setItemTags(item, tags);
+        });
+        connect(m_files, &FileStore::syncStateChanged, this, [this](const QString &id, FileEntry::SyncState state) {
+            if (auto *item = m_fileItems.value(id))
+                FileBrowserDelegate::setItemSyncState(item, state);
+        });
         // 保存到本机的进度：只改那一项(不重新列)；保存完 / 失败了重新列，换回大小和图标
         connect(m_files, &FileStore::progressChanged, this, [this](const QString &id) {
             if (!m_files->hasProgress(id)) {
@@ -264,6 +283,7 @@ void FileBrowserTile::refresh()
 {
     m_dirty = false;
     const QString selectedId = m_items->currentItem() ? m_items->currentItem()->data(kIdRole).toString() : QString();
+    m_fileItems.clear();
     m_items->clear();
     if (!m_files) {
         updateStatus();
@@ -347,14 +367,13 @@ void FileBrowserTile::refresh()
         if (flat && !entry.folder.isEmpty())
             meta = FileStore::folderName(entry.folder) + QStringLiteral(" · ") + meta;
         auto *item = new QListWidgetItem(entry.name.isEmpty() ? entry.fileName() : entry.name, m_items);
+        m_fileItems.insert(entry.id, item);
         item->setData(kIdRole, entry.id);
         item->setData(kMetaRole, meta);
         item->setData(kFavoriteRole, entry.favorite);
         item->setData(kPathRole, entry.path);
         item->setData(kRemoteRole, entry.remote);
         item->setData(kMissingRole, !local && entry.remote.isEmpty());
-        if (!entry.tags.isEmpty())
-            item->setData(kTagsRole, entry.tags);
         if (m_files->hasProgress(entry.id)) {
             const FileStore::Progress progress = m_files->progress(entry.id);
             item->setData(kProgressRole, progress.total > 0 ? double(progress.received) / double(progress.total) : -1.0);
@@ -367,9 +386,10 @@ void FileBrowserTile::refresh()
                                                              : Unsaved);
         QString tip = entry.fileName().isEmpty() ? entry.name : entry.fileName();
         tip += QLatin1Char('\n') + meta;
-        if (!entry.tags.isEmpty())
-            tip += tr("\n标签：%1").arg(entry.tags.join(QStringLiteral(", ")));
-        item->setToolTip(tip);
+        item->setData(FileBrowserDelegate::kFileToolTipRole, tip);
+        FileBrowserDelegate::setItemTags(item, entry.tags);
+        if (entry.syncState != FileEntry::SyncState::Idle)
+            FileBrowserDelegate::setItemSyncState(item, entry.syncState);
         if (entry.id == selectedId)
             reselect = item;
     }
@@ -466,7 +486,9 @@ void FileBrowserTile::fillContextMenu(QMenu *menu)
             if (save != NotOnline) {
                 QAction *saveItem = menu->addAction(save == Unsaved ? tr("保存到本机")
                                                     : save == Saved ? tr("释放本机副本")
+                                                    : entry.syncState == FileEntry::SyncState::Failed ? tr("重试同步")
                                                                     : tr("上传回云端"));
+                saveItem->setEnabled(entry.syncState != FileEntry::SyncState::Uploading);
                 connect(saveItem, &QAction::triggered, this, [this, id, save] { saveAction(id, save); });
             }
             QAction *reveal = menu->addAction(tr("在系统文件管理器中显示"));
