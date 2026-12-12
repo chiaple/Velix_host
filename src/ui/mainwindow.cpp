@@ -49,6 +49,7 @@
 #include <QProgressDialog>
 #include "comm/appupdater.h"
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStyle>
@@ -144,6 +145,34 @@
 #include <climits>
 #include <memory>
 #include <utility>
+
+namespace {
+
+// 这个工具栏项始终是一个空白占位。状态作为子控件画在剩余空间里，
+// 文字、进度条出现或消失时都不参与工具栏的最小尺寸和高度计算。
+class ToolbarTaskSpace : public QWidget
+{
+public:
+    explicit ToolbarTaskSpace(QWidget *parent)
+        : QWidget(parent), task(new QWidget(this))
+    {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    }
+
+    QWidget *const task;
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        constexpr int rightPadding = 8;
+        const int available = qMax(0, width() - rightPadding);
+        const int taskWidth = qMin(available, 336);
+        task->setGeometry(available - taskWidth, 0, taskWidth, height());
+    }
+};
+
+}  // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -645,23 +674,18 @@ void MainWindow::setupToolBar()
     bar->addWidget(m_recordButton);
 
     // 空闲时右边留给拖动窗口，运行流程时借这块空间显示任务。
-    auto *spacer = new QWidget(bar);
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto *spacer = new ToolbarTaskSpace(bar);
     spacer->setAttribute(Qt::WA_TransparentForMouseEvents);
     bar->addWidget(spacer);
 
-    auto *task = new QWidget(spacer);
+    auto *task = spacer->task;
     task->setObjectName(QStringLiteral("toolbarFlowTask"));
-    task->setMaximumWidth(336);
-    task->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto *taskRow = new QHBoxLayout(spacer);
-    taskRow->setContentsMargins(0, 0, 8, 0);
-    taskRow->addStretch();
-    taskRow->addWidget(task, 1);
 
     auto *taskLayout = new QVBoxLayout(task);
+    taskLayout->setSizeConstraint(QLayout::SetNoConstraint);
     taskLayout->setContentsMargins(0, 0, 0, 0);
     taskLayout->setSpacing(1);
+    taskLayout->setAlignment(Qt::AlignVCenter);
     auto *taskTitle = new ElidedLabel({}, task);
     auto *taskDetail = new ElidedLabel({}, task);
     taskDetail->setObjectName(QStringLiteral("toolbarFlowDetail"));
