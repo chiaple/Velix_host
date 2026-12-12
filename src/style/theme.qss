@@ -1406,6 +1406,20 @@ QProgressBar::chunk {
     border-radius: 3px;
 }
 
+QLabel#toolbarFlowDetail {
+    color: @mutedText;
+}
+
+QWidget#toolbarFlowTask QProgressBar {
+    min-width: 0;
+    border: none;
+    border-radius: 1px;
+}
+
+QWidget#toolbarFlowTask QProgressBar::chunk {
+    border-radius: 1px;
+}
+
 /* 录制为图标按钮，和工具栏其他按钮同高。 */
 QPushButton#recordButton {
     padding: 6px;

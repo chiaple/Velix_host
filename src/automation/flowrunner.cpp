@@ -402,6 +402,38 @@ QString FlowRunner::currentFlowId() const
     return m_stack.isEmpty() ? QString() : m_stack.first().flow->id;
 }
 
+FlowRunner::TaskProgress FlowRunner::taskProgress() const
+{
+    TaskProgress progress;
+    if (!isRunning())
+        return progress;
+
+    // 子流程也要显示调用它的文件循环。嵌套遍历时取最内层。
+    for (auto frame = m_stack.crbegin(); frame != m_stack.crend() && progress.fileCount == 0; ++frame) {
+        for (auto block = frame->blocks.crbegin(); block != frame->blocks.crend(); ++block) {
+            if (block->items && !block->items->isEmpty()) {
+                progress.fileNumber = block->iteration;
+                progress.fileCount = int(block->items->size());
+                break;
+            }
+        }
+    }
+    switch (m_waiting) {
+    case Waiting::None: progress.activity = tr("运行中"); break;
+    case Waiting::Line: progress.activity = tr("等待设备数据"); break;
+    case Waiting::Delay: progress.activity = tr("延时"); break;
+    case Waiting::Transfer: progress.activity = tr("传输文件"); break;
+    case Waiting::User: progress.activity = tr("等待确认"); break;
+    case Waiting::External: progress.activity = tr("等待外部任务"); break;
+    case Waiting::Checksum: progress.activity = tr("计算校验"); break;
+    case Waiting::Prepare: progress.activity = m_prepareActivity; break;
+    case Waiting::Modbus: progress.activity = tr("等待 Modbus 应答"); break;
+    }
+    if (m_waiting != Waiting::None && m_waitLimitMs > 0 && m_waitClock.isValid())
+        progress.remainingMs = qMax<qint64>(0, m_waitLimitMs - m_waitClock.elapsed());
+    return progress;
+}
+
 QString FlowRunner::stepLabel(const Step &step) const
 {
     return step.id.isEmpty() ? stepTypeName(step.type) : step.id;
@@ -1330,6 +1362,7 @@ bool FlowRunner::prepareFiles(const Step &step)
                             queue.append(f);
                 }
                 m_waiting = Waiting::Prepare;
+                m_prepareActivity = tr("刷新在线文件夹");
                 m_waitClock.start();
                 m_waitLimitMs = 0;
                 ++m_prepareGeneration;
@@ -1399,6 +1432,7 @@ bool FlowRunner::startDownload(const Step &step)
     if (entry.remote.isEmpty() || QFileInfo(entry.path).isFile())
         return false;
     emit logMessage(tr("正在下载在线文件「%1」…").arg(entry.name));
+    m_prepareActivity = tr("下载在线文件");
     if (m_waiting != Waiting::Prepare) {
         m_waiting = Waiting::Prepare;
         m_waitClock.start();

@@ -97,6 +97,7 @@ void FlowRunner::waitFileOp(const Step &step, const std::function<void(const std
                             const std::function<void()> &onSuccess)
 {
     m_waiting = Waiting::Prepare;
+    m_prepareActivity = tr("处理文件");
     m_waitClock.start();
     m_waitLimitMs = 0;
     const quint64 generation = ++m_prepareGeneration;

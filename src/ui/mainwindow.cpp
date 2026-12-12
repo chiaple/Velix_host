@@ -130,6 +130,7 @@
 #include "ui/consoletile.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
+#include "ui/elidedlabel.h"
 #include "ui/sidebar.h"
 #include "ui/soundplayer.h"
 #include "ui/theme.h"
@@ -643,10 +644,76 @@ void MainWindow::setupToolBar()
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_recordButton);
 
-    // 设置在右侧垂直 ActivityBar，顶部工具栏只放连接、协议与录制
+    // 空闲时右边留给拖动窗口，运行流程时借这块空间显示任务。
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    spacer->setAttribute(Qt::WA_TransparentForMouseEvents);
     bar->addWidget(spacer);
+
+    auto *task = new QWidget(spacer);
+    task->setObjectName(QStringLiteral("toolbarFlowTask"));
+    task->setMaximumWidth(336);
+    task->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto *taskRow = new QHBoxLayout(spacer);
+    taskRow->setContentsMargins(0, 0, 8, 0);
+    taskRow->addStretch();
+    taskRow->addWidget(task, 1);
+
+    auto *taskLayout = new QVBoxLayout(task);
+    taskLayout->setContentsMargins(0, 0, 0, 0);
+    taskLayout->setSpacing(1);
+    auto *taskTitle = new ElidedLabel({}, task);
+    auto *taskDetail = new ElidedLabel({}, task);
+    taskDetail->setObjectName(QStringLiteral("toolbarFlowDetail"));
+    taskTitle->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    taskDetail->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto *taskProgress = new QProgressBar(task);
+    taskProgress->setTextVisible(false);
+    taskProgress->setRange(0, 1000);
+    taskProgress->setFixedHeight(3);
+    taskLayout->addWidget(taskTitle);
+    taskLayout->addWidget(taskDetail);
+    taskLayout->addWidget(taskProgress);
+    task->hide();
+
+    auto *taskTimer = new QTimer(task);
+    taskTimer->setInterval(200);
+    const auto updateTask = [this, taskTitle, taskDetail, taskProgress] {
+        const auto progress = m_runner->taskProgress();
+        QStringList detail{progress.activity};
+        int value = -1;
+        if (progress.fileCount > 0) {
+            detail.append(tr("文件 %1 / %2").arg(progress.fileNumber).arg(progress.fileCount));
+            value = (progress.fileNumber - 1) * 1000 / progress.fileCount;
+        }
+        if (progress.remainingMs >= 0)
+            detail.append(tr("剩余 %1 秒").arg((progress.remainingMs + 999) / 1000));
+        if (m_transfer && m_transferFromFlow && m_transferProgress && m_transferProgress->value() > 0) {
+            value = m_transferProgress->value();
+            detail.append(tr("%1%").arg(value / 10));
+        }
+        const QString title = m_runner->currentPath();
+        const QString status = detail.join(QStringLiteral(" · "));
+        if (taskTitle->fullText() != title)
+            taskTitle->setFullText(title);
+        if (taskDetail->fullText() != status)
+            taskDetail->setFullText(status);
+        if (value >= 0)
+            taskProgress->setValue(value);
+        taskProgress->setVisible(value >= 0);
+    };
+    connect(taskTimer, &QTimer::timeout, this, updateTask);
+    connect(m_runner, &Automation::FlowRunner::runningChanged, this,
+            [spacer, task, taskTimer, updateTask](bool running) {
+        if (running) {
+            updateTask();
+            taskTimer->start();
+        } else {
+            taskTimer->stop();
+        }
+        task->setVisible(running);
+        spacer->setAttribute(Qt::WA_TransparentForMouseEvents, !running);
+    });
 
     // 窗口窄、按钮放不下时，右边的 » 展开：工具栏临时变高、盖在下面的内容上。
     // 平时工具栏底色可能是半透明的(背景图 / 毛玻璃 + 面板不透明度)，展开那部分会透出底下的标签页，

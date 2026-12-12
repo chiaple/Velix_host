@@ -1363,9 +1363,13 @@ void TestAutomation::flowMonitorAndResume()
     QVERIFY2(text.contains(QStringLiteral("READY")) && text.contains(QStringLiteral(" / 0.3 s"))
                  && text.contains(QStringLiteral("第 1/2 次")) && text.contains(QStringLiteral("共 ")),
              qPrintable(text));
+    const auto waiting = runner.taskProgress();
+    QCOMPARE(waiting.activity, QStringLiteral("等待设备数据"));
+    QVERIFY(waiting.remainingMs >= 0 && waiting.remainingMs <= 300);
     QVERIFY(finished.wait(3000));
     QCOMPARE(finished.at(0).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Success);
     QCOMPARE(runner.lastFailedStep(), -1);
+    QVERIFY(runner.taskProgress().activity.isEmpty());
 
     // 设备不回：停在第 2 步(下标 1)超时
     device.received.clear();
@@ -4340,7 +4344,15 @@ void TestAutomation::forEachFolder()
         {"id": "NoFolder", "steps": [{"type": "repeat", "forEach": {"folder": "不存在"}, "steps": []}]},
         {"id": "NoDir", "steps": [{"type": "repeat", "forEach": {"dir": "${DIR}/none"}, "steps": []}]}])json"));
     QStringList log;
+    QList<QPair<int, int>> fileProgress;
+    const auto monitor = connect(&runner, &FlowRunner::stepChanged, this, [&] {
+        const auto task = runner.taskProgress();
+        if (task.fileCount > 0)
+            fileProgress.append({task.fileNumber, task.fileCount});
+    });
     QCOMPARE(runFlow(runner, "Area", &log), FlowRunner::Result::Success);
+    disconnect(monitor);
+    QCOMPARE(fileProgress, (QList<QPair<int, int>>{{1, 2}, {2, 2}}));
     // 自然排序：a2 在 a10 前面
     QVERIFY2(log.contains("item 1 a2.bin 6 " + files.at(1).id), qPrintable(log.join('|')));
     QVERIFY2(log.contains("item 2 a10.bin 7 " + idA10), qPrintable(log.join('|')));

@@ -139,6 +139,14 @@ public:
     // 运行监视：现在在等什么、等了多久 / 最多等多久、第几次、这次运行一共多久。
     // 「等「OK」· 已等 1.2 s / 5 s · 第 2/3 次 · 共 12.3 s」；没在运行是空的
     QString monitorText() const;
+    struct TaskProgress
+    {
+        QString activity;
+        int fileNumber = 0;
+        int fileCount = 0;
+        qint64 remainingMs = -1;
+    };
+    TaskProgress taskProgress() const;
     // 上一次运行失败 / 超时停在最外层的第几步(从 0 数)，跟它是哪个流程；成功、取消、还没跑过是 -1
     int lastFailedStep() const { return m_failedStep; }
     QString lastFailedFlow() const { return m_failedFlow; }
@@ -317,6 +325,7 @@ private:
     const Step *m_preparedStep = nullptr;
     quint64 m_prepareGeneration = 0;
     QPointer<RemoteFolderSync> m_prepareSync;
+    QString m_prepareActivity;
     bool prepareFiles(const Step &step);
     void refreshNextFolder(const Step &step, QStringList queue, int visited);
     bool startDownload(const Step &step);
