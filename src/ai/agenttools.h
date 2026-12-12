@@ -28,6 +28,14 @@ class TimeWindow;
 
 namespace Ai {
 
+struct ToolResult
+{
+    bool ok = false;
+    QString output;
+};
+
+using ToolDone = std::function<void(ToolResult)>;
+
 struct ToolHost
 {
     // 核心数据与业务对象（均属于 velixcore，无界面依赖）
@@ -71,13 +79,8 @@ struct ToolHost
 
     // 文件传输、录制、数据导出、终端与界面/设置操控
     std::function<bool(const QString &action, const QJsonObject &args, QJsonObject *result, QString *error)> controlTransferAndRecording;
+    std::function<bool(const QString &action, const QJsonObject &args, ToolDone done)> startFileAction;
     std::function<bool(const QString &action, const QJsonObject &args, QJsonObject *result, QString *error)> controlUiAndSettings;
-};
-
-struct ToolResult
-{
-    bool ok = false;
-    QString output;
 };
 
 QList<ToolSpec> defaultTools();
@@ -86,6 +89,7 @@ QString toolDisplayTitle(const QString &name);
 // 确认卡片上的说明：要做什么；会停止正在运行的流程时附上提醒
 QString describeApproval(const ToolCall &call, const ToolHost &host = {});
 ToolResult executeTool(const ToolCall &call, const ToolHost &host);
+void executeTool(const ToolCall &call, const ToolHost &host, ToolDone done);
 QString defaultSystemPrompt();
 // 系统提示词里附的完整示例流程(代码视图写法)；单元测试检查它始终能被解析器接受
 QString exampleFlowCode();

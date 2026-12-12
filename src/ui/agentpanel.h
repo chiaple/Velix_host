@@ -50,6 +50,7 @@ private:
     void sendUserInput(const QString &overridePrompt = QString());
     void startModelTurn();
     void processNextPendingTool();
+    void executePendingTool(const Ai::ToolCall &call, Ai::ToolDone done);
     void finishPendingTool(const Ai::ToolCall &call, const QString &resultText, bool ok);
     void clearConversation();       // 清掉界面上的卡片和进行中的状态(不删除记录)
     void newConversation();

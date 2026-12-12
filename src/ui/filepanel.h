@@ -66,7 +66,8 @@ public:
     // 在线文件夹实时读取：读在线文件夹这一层，让文件区跟在线的一致(新增的补上、在线删掉的去掉)；
     // 在后台读，进度写在文件夹项和底部状态栏上。
     // manual：用户点了「刷新」——不管刚读过没有都读，出错弹窗；否则 30 秒内读过就不再读。
-    RemoteFolderSync *refreshRemoteFolder(const QString &folder, bool manual = false);
+    RemoteFolderSync *refreshRemoteFolder(const QString &folder, bool manual = false,
+                                          std::function<void(const QString &)> done = {});
     // 批量校验文件夹：在线文件夹先递归读完整个目录树，读完再发 checksumFolderRequested，
     // 避免未展开的子文件夹里文件还没进文件区、被漏掉
     void checksumFolder(const QString &folder);
@@ -76,6 +77,7 @@ public:
     void rereadAfterChange(const QString &folder);
     // 在线文件保存到本机 / 释放本机副本 / 云端已删除的传回云端(文件管理器控件也用)
     void saveToLocal(const QString &id) { updateFromRemote(id); }
+    void saveOnlineFile(const QString &id, std::function<void(const QString &)> done) { updateFromRemote(id, done); }
     void releaseLocal(const QString &id) { releaseLocalCopy(id); }
     void uploadToCloud(const QString &id) { uploadBack(id); }
     // 关联本机目录(#14)：选一个目录，在 parent 旁边建同名文件夹镜像它(子目录、文件跟着电脑上的目录走)

@@ -2230,11 +2230,15 @@ void FilePanel::checksumFolder(const QString &folder)
     sync->start();
 }
 
-RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool manual)
+RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool manual,
+                                                std::function<void(const QString &)> done)
 {
     const RemoteRef ref = RemoteRef::parse(m_store->onlineFolderRef(folder));
-    if (!ref.isValid() || m_syncingFolders.contains(folder))
+    if (!ref.isValid() || m_syncingFolders.contains(folder)) {
+        if (done)
+            done(!ref.isValid() ? tr("此文件夹没有关联在线位置") : tr("此文件夹正在刷新"));
         return nullptr;
+    }
     constexpr qint64 kFreshMs = 30000;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (!manual && m_lastRefresh.contains(folder) && now - m_lastRefresh.value(folder) < kFreshMs)
@@ -2243,7 +2247,9 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
     // 手动刷新读取整棵目录树；自动 / 打开文件夹仍只读当前层，避免每次打开都拉整个网盘
     RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error, !manual);
     if (!sync) {
-        if (manual)
+        if (done)
+            done(error);
+        else if (manual)
             QMessageBox::warning(this, tr("无法读取"), error);
         else
             setSyncNote(folder, tr("无法读取"), error);
@@ -2253,7 +2259,7 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
     m_activeSyncs.insert(folder, sync);
     setSyncNote(folder, tr("正在读取…"));
     connect(sync, &RemoteFolderSync::done, this,
-            [this, sync, folder, manual](int added, const QString &error, bool truncated) {
+            [this, sync, folder, manual, done](int added, const QString &error, bool truncated) {
         m_syncingFolders.remove(folder);
         if (m_activeSyncs.value(folder) == sync)
             m_activeSyncs.remove(folder);
@@ -2268,7 +2274,7 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
         const int removed = sync->removed();
         if (!error.isEmpty()) {
             setSyncNote(folder, tr("无法连接"), error);
-            if (manual)
+            if (manual && !done)
                 QMessageBox::warning(this, tr("读取失败"), tr("在线文件夹「%1」读取失败：\n%2").arg(FileStore::folderName(folder), error));
         } else if (truncated) {
             setSyncNote(folder, tr("文件过多，仅显示前 %1 个").arg(RemoteFolderSync::kMaxFiles));
@@ -2286,6 +2292,8 @@ RemoteFolderSync *FilePanel::refreshRemoteFolder(const QString &folder, bool man
                     setSyncNote(folder, QString());
             });
         }
+        if (done)
+            done(truncated && error.isEmpty() ? tr("文件过多，只刷新了已读取的部分") : error);
     });
     sync->start();
     return sync;
@@ -2302,10 +2310,11 @@ void FilePanel::updateFromRemote(const QString &id, std::function<void(const QSt
     const int index = m_store->indexOf(id);
     if (index < 0 || m_updating.contains(id)) {
         if (done)
-            done(QString());
+            done(index < 0 ? tr("文件区中没有此文件") : tr("此文件正在下载"));
         return;
     }
-    const RemoteRef ref = RemoteRef::parse(m_store->at(index).remote);
+    const QString remote = m_store->at(index).remote;
+    const RemoteRef ref = RemoteRef::parse(remote);
     const auto connection = m_remote->find(ref.connectionId);
     if (!connection) {
         fail(tr("此文件所属的在线位置连接已删除。"));
@@ -2363,14 +2372,19 @@ void FilePanel::updateFromRemote(const QString &id, std::function<void(const QSt
     });
     watchdog->start();
 
-    connect(fs, &RemoteFs::downloaded, this, [this, fs, id, done](const QString &, const QString &localFile, const QString &error) {
+    connect(fs, &RemoteFs::downloaded, this, [this, fs, id, remote, done](const QString &, const QString &localFile, const QString &error) {
         disconnect(fs, &RemoteFs::downloaded, this, nullptr);
         fs->deleteLater();
         m_updating.remove(id);
         m_speed.remove(id);
         m_store->clearProgress(id);
         const int at = m_store->indexOf(id);
-        if (error.isEmpty() && at >= 0) {
+        QString result = error;
+        if (result.isEmpty() && (at < 0 || m_store->at(at).remote != remote))
+            result = tr("下载期间文件区中的在线文件已变化");
+        if (result.isEmpty() && !QFileInfo(localFile).isFile())
+            result = tr("下载完成，但找不到本机副本");
+        if (result.isEmpty()) {
             FileEntry entry = m_store->at(at);
             entry.path = localFile;
             entry.markSaved();
@@ -2380,9 +2394,9 @@ void FilePanel::updateFromRemote(const QString &id, std::function<void(const QSt
             scheduleRefresh();
         }
         if (done)
-            done(error);
-        else if (!error.isEmpty())
-            QMessageBox::warning(this, tr("无法保存到本机"), tr("下载失败：%1").arg(error));
+            done(result);
+        else if (!result.isEmpty())
+            QMessageBox::warning(this, tr("无法保存到本机"), tr("下载失败：%1").arg(result));
     });
     fs->download(ref.path, RemoteConnectionStore::cachePath(ref));
 }

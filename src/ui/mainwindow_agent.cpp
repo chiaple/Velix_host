@@ -1,4 +1,4 @@
-// MainWindow 对接 AI 全权助手的宿主实现（非阻塞操作软件内全部功能，避免在 velixcore 中引入界面依赖）
+// MainWindow 将 AI 工具接到现有界面和业务操作，保持 velixcore 无界面依赖
 #include "ui/mainwindow.h"
 
 #include <QComboBox>
@@ -9,10 +9,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStatusBar>
 #include <QUuid>
+#include <memory>
 
 #include "ai/agenttools.h"
 #include "automation/automationstore.h"
@@ -42,6 +44,7 @@
 #include "ui/commandpanel.h"
 #include "ui/connection/connectionpanel.h"
 #include "ui/consolepanel.h"
+#include "ui/filepanel.h"
 #include "ui/helptext.h"
 #include "ui/sidebar.h"
 #include "ui/smoothing.h"
@@ -258,15 +261,16 @@ bool MainWindow::exportCsvTo(const QString &path, const QList<int> &channels, qi
     return true;
 }
 
-bool MainWindow::sendFileNonInteractive(const QString &fileIdOrKey, const QString &protocol, QString *error)
+void MainWindow::sendFileNonInteractive(const QString &fileIdOrKey, const QString &protocol,
+                                        std::function<void(const QString &)> done)
 {
+    QString error;
     int index = m_files->indexOf(fileIdOrKey);
     if (index < 0)
-        index = m_files->find(fileIdOrKey, FileStore::Match::Any, error);
+        index = m_files->find(fileIdOrKey, FileStore::Match::Any, &error);
     if (index < 0) {
-        if (error && error->isEmpty())
-            *error = tr("找不到文件「%1」").arg(fileIdOrKey);
-        return false;
+        done(error.isEmpty() ? tr("找不到文件「%1」").arg(fileIdOrKey) : error);
+        return;
     }
     const FileEntry file = m_files->at(index);
     TransferOptions options;
@@ -279,20 +283,53 @@ bool MainWindow::sendFileNonInteractive(const QString &fileIdOrKey, const QStrin
     if (!protocol.trimmed().isEmpty()) {
         TransferOptions::Protocol proto;
         if (!TransferOptions::protocolFromName(protocol.trimmed().toLower(), &proto)) {
-            if (error) *error = tr("未知传输协议：%1").arg(protocol);
-            return false;
+            done(tr("未知传输协议：%1").arg(protocol));
+            return;
         }
         options.protocol = proto;
     }
     const QString label = tr("%1 · %2").arg(file.name, options.describe());
-    if (!confirmManualSend(label)) {
-        if (error) *error = tr("流程正在运行，用户取消了发送");
-        return false;
+    const bool needsDevice = options.protocol != TransferOptions::Protocol::Programmer;
+    const QPointer<DataSource> source = activeSource();
+    if ((needsDevice && !source) || m_transfer) {
+        done(m_transfer ? tr("「%1」尚未传输完成").arg(m_transferLabel) : tr("未连接"));
+        return;
     }
-    QByteArray data;
-    if (!file.read(&data, error))
-        return false;
-    return startTransfer(data, file.fileName(), options, label, false, error);
+
+    // 下载期间断开再接上(即使仍是同一个 DataSource)，原来的发送请求也不能继续。
+    const auto disconnected = std::make_shared<bool>(false);
+    const auto watch = needsDevice ? connect(source, &DataSource::closed, this, [disconnected] { *disconnected = true; })
+                                   : QMetaObject::Connection{};
+    const auto send = [this, file, options, label, needsDevice, source, watch, disconnected, done](const QString &downloadError) {
+        const auto connectionChanged = [&] { return needsDevice && (*disconnected || !source || activeSource() != source); };
+        QString error = downloadError;
+        if (error.isEmpty() && connectionChanged())
+            error = tr("设备连接已变化，未发送文件");
+        const int at = m_files->indexOf(file.id);
+        if (error.isEmpty() && (at < 0 || m_files->at(at).remote != file.remote))
+            error = tr("文件区中的文件已变化，未发送文件");
+        if (error.isEmpty()) {
+            const FileEntry ready = m_files->at(at);
+            if (!confirmManualSend(label)) {
+                error = tr("用户取消了文件发送");
+            } else if (connectionChanged()) {
+                error = tr("设备连接已变化，未发送文件");
+            } else {
+                QByteArray data;
+                if (ready.read(&data, &error) && !startTransfer(data, ready.fileName(), options, label, false, &error)
+                    && error.isEmpty())
+                    error = tr("无法启动文件传输");
+            }
+        }
+        disconnect(watch);
+        done(error);
+    };
+
+    if (!file.remote.isEmpty() && !QFileInfo(file.path).isFile()) {
+        m_filePanel->saveOnlineFile(file.id, send);
+        return;
+    }
+    send(QString());
 }
 
 bool MainWindow::exportConfigTo(const QString &path, const QList<ConfigBundle::Part> &parts, QString *error)
@@ -485,37 +522,11 @@ Ai::ToolHost MainWindow::makeAgentHost()
     host.isFlowRunning = [this] { return m_runner && m_runner->isRunning(); };
 
     host.startFlow = [this](const QString &flowId, QString *error) {
-        if (!m_automation || !m_automation->findFlow(flowId)) {
-            if (error) *error = tr("找不到指定流程");
-            return false;
-        }
-        if (!activeSource()) {
-            if (error) *error = tr("未连接设备，无法运行流程");
-            return false;
-        }
-        if (m_runner && m_runner->isRunning()) {
-            if (error) *error = tr("已有流程正在运行");
-            return false;
-        }
-        startFlow(flowId);
-        return true;
+        return startFlow(flowId, 0, QString(), QString(), 0, false, error);
     };
 
     host.startFlowFromStep = [this](const QString &flowId, int fromStep, QString *error) {
-        if (!m_automation || !m_automation->findFlow(flowId)) {
-            if (error) *error = tr("找不到指定流程");
-            return false;
-        }
-        if (!activeSource()) {
-            if (error) *error = tr("未连接设备，无法运行流程");
-            return false;
-        }
-        if (m_runner && m_runner->isRunning()) {
-            if (error) *error = tr("已有流程正在运行");
-            return false;
-        }
-        startFlow(flowId, 0, QString(), QString(), fromStep);
-        return true;
+        return startFlow(flowId, 0, QString(), QString(), fromStep, false, error);
     };
 
     host.stopFlow = [this] {
@@ -579,8 +590,7 @@ Ai::ToolHost MainWindow::makeAgentHost()
                     if (error) *error = tr("未知连接方式「%1」").arg(kind);
                     return false;
                 }
-                const bool busy = activeSource() != nullptr || connectingSource() != nullptr;
-                if (busy && idx != m_connectionBox->currentIndex()) {
+                if ((activeSource() || connectingSource()) && idx != m_connectionBox->currentIndex()) {
                     if (action == QLatin1String("connect")) {
                         if (DataSource *s = activeSource()) s->close();
                         if (DataSource *c = connectingSource()) c->close();
@@ -590,8 +600,13 @@ Ai::ToolHost MainWindow::makeAgentHost()
                         return false;
                     }
                 }
-                if (!busy)
+                if (idx != m_connectionBox->currentIndex()) {
+                    if (activeSource() || connectingSource()) {
+                        if (error) *error = tr("原连接正在关闭，请断开后重新连接");
+                        return false;
+                    }
                     m_connectionBox->setCurrentIndex(idx);
+                }
             }
             ConnectionPanel *panel = currentPanel();
             if (panel && !settings.isEmpty()) {
@@ -899,11 +914,58 @@ Ai::ToolHost MainWindow::makeAgentHost()
         return true;
     };
 
+    host.startFileAction = [this](const QString &action, const QJsonObject &args, Ai::ToolDone done) {
+        if (action == QLatin1String("send_file")) {
+            sendFileNonInteractive(args.value(QStringLiteral("id")).toString(), args.value(QStringLiteral("protocol")).toString(),
+                                   [this, done](const QString &error) {
+                done({error.isEmpty(), error.isEmpty() ? tr("已启动文件传输，请查看传输进度") : error});
+            });
+            return true;
+        }
+        if (action == QLatin1String("refresh_folder")) {
+            m_filePanel->refreshRemoteFolder(args.value(QStringLiteral("folder")).toString(), true,
+                                             [this, done](const QString &error) {
+                done({error.isEmpty(), error.isEmpty() ? tr("已刷新在线文件夹列表") : error});
+            });
+            return true;
+        }
+        if (action == QLatin1String("save_to_local")) {
+            const QString key = args.value(QStringLiteral("id")).toString();
+            QString error;
+            const int index = m_files->find(key, FileStore::Match::Any, &error);
+            if (index < 0) {
+                done({false, error});
+            } else {
+                const FileEntry entry = m_files->at(index);
+                if (entry.remote.isEmpty())
+                    done({false, tr("此文件不属于在线位置")});
+                else if (QFileInfo(entry.path).isFile())
+                    done({true, tr("已有本机副本：%1").arg(entry.path)});
+                else
+                    m_filePanel->saveOnlineFile(entry.id, [this, done](const QString &error) {
+                        done({error.isEmpty(), error.isEmpty() ? tr("在线文件已保存到本机") : error});
+                    });
+            }
+            return true;
+        }
+        return false;
+    };
+
     host.controlTransferAndRecording = [this](const QString &action, const QJsonObject &args,
                                               QJsonObject *result, QString *error) -> bool {
-        if (action == QLatin1String("send_file")) {
-            return sendFileNonInteractive(args.value(QStringLiteral("id")).toString(),
-                                          args.value(QStringLiteral("protocol")).toString(), error);
+        if (action == QLatin1String("checksum_folder")) {
+            if (!args.value(QStringLiteral("folder")).isString()) {
+                if (error) *error = tr("请指定要校验的文件夹");
+                return false;
+            }
+            const QString folder = args.value(QStringLiteral("folder")).toString();
+            if (!folder.isEmpty() && !m_files->folders().contains(folder)) {
+                if (error) *error = tr("文件区中没有文件夹「%1」").arg(folder);
+                return false;
+            }
+            m_filePanel->checksumFolder(folder);
+            if (result) result->insert(QStringLiteral("message"), tr("已请求批量校验，请在校验计算器中查看进度和结果"));
+            return true;
         }
         if (action == QLatin1String("cancel_transfer")) {
             if (!m_transfer) {
@@ -924,7 +986,7 @@ Ai::ToolHost MainWindow::makeAgentHost()
         }
         if (action == QLatin1String("add_marker"))
             return addRecordingMarkerText(args.value(QStringLiteral("text")).toString(), error);
-        if (action == QLatin1String("export_csv")) {
+        if (action == QLatin1String("export_csv") || action == QLatin1String("export_mdf")) {
             QList<int> cols;
             for (const QJsonValue &v : args.value(QStringLiteral("channels")).toArray()) {
                 if (v.isDouble()) {
@@ -940,7 +1002,14 @@ Ai::ToolHost MainWindow::makeAgentHost()
             const qint64 f0 = args.contains(QStringLiteral("first_frame")) ? args.value(QStringLiteral("first_frame")).toInteger(-1) : -1;
             const qint64 f1 = args.contains(QStringLiteral("last_frame")) ? args.value(QStringLiteral("last_frame")).toInteger(-1) : -1;
             QString msg;
-            if (!exportCsvTo(args.value(QStringLiteral("path")).toString(), cols, f0, f1, &msg, error))
+            QString path = args.value(QStringLiteral("path")).toString().trimmed();
+            if (action == QLatin1String("export_mdf")) {
+                if (path.isEmpty())
+                    path = QDir::home().filePath(tr("Velix 数据 %1.mf4").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+                else if (!path.endsWith(QLatin1String(".mf4"), Qt::CaseInsensitive))
+                    path += QStringLiteral(".mf4");
+            }
+            if (!exportCsvTo(path, cols, f0, f1, &msg, error))
                 return false;
             if (result) result->insert(QStringLiteral("message"), msg);
             return true;

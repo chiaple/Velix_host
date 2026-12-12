@@ -515,7 +515,8 @@ QList<ToolSpec> defaultTools()
         {
             QStringLiteral("manage_files_and_recording"),
             QStringLiteral("Manage file area, file transfer, recording (.vxrec), CSV/MF4 data export, and terminal state (non-blocking). "
-                           "action: add_file | update_file | remove_file | add_folder | rename_folder | remove_folder | move_file | find_missing | send_file | cancel_transfer | start_recording | stop_recording | add_marker | export_csv | clear_terminal | set_terminal_options."),
+                           "action: add_file | update_file | remove_file | add_folder | rename_folder | remove_folder | move_file | find_missing | refresh_folder | save_to_local | checksum_folder | send_file | cancel_transfer | start_recording | stop_recording | add_marker | export_csv | export_mdf | clear_terminal | set_terminal_options. "
+                           "refresh_folder lists an online folder without downloading its contents. checksum_folder opens the batch checksum panel and can download its online files."),
             makeSchema({
                 {QStringLiteral("action"), stringProp(QStringLiteral("Action name"))},
                 {QStringLiteral("id"), stringProp(QStringLiteral("File ID / name / tag"))},
@@ -526,9 +527,9 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("tags"), arrProp(QStringLiteral("String tags array"))},
                 {QStringLiteral("favorite"), boolProp(QStringLiteral("For update_file: mark / unmark the file as a favorite (shown with a star; favorites come first in the video tile's list)"))},
                 {QStringLiteral("protocol"), stringProp(QStringLiteral("Transfer protocol: raw | xmodem | ymodem | stm32isp | programmer"))},
-                {QStringLiteral("channels"), arrProp(QStringLiteral("For export_csv: optional array of channel indices or names (omit = all)"))},
-                {QStringLiteral("first_frame"), intProp(QStringLiteral("For export_csv: optional start frame"))},
-                {QStringLiteral("last_frame"), intProp(QStringLiteral("For export_csv: optional end frame"))},
+                {QStringLiteral("channels"), arrProp(QStringLiteral("For data export: optional array of channel indices or names (omit = all)"))},
+                {QStringLiteral("first_frame"), intProp(QStringLiteral("For data export: optional start frame"))},
+                {QStringLiteral("last_frame"), intProp(QStringLiteral("For data export: optional end frame"))},
                 {QStringLiteral("text"), stringProp(QStringLiteral("For add_marker: marker label"))},
                 {QStringLiteral("hex_display"), boolProp(QStringLiteral("For set_terminal_options"))},
                 {QStringLiteral("terminal_mode"), boolProp(QStringLiteral("For set_terminal_options"))},
@@ -1977,12 +1978,20 @@ QString exampleFlowCode()
         "}\n");
 }
 
+void executeTool(const ToolCall &call, const ToolHost &host, ToolDone done)
+{
+    if (call.name == QLatin1String("manage_files_and_recording") && host.startFileAction
+        && host.startFileAction(call.arguments.value(QStringLiteral("action")).toString().trimmed(), call.arguments, done))
+        return;
+    done(executeTool(call, host));
+}
+
 QString defaultSystemPrompt()
 {
     return QStringLiteral(
-        "You are the full-privilege built-in AI engineering assistant inside Velix, a hardware serial/protocol/oscilloscope/automation host.\n"
+        "You are the built-in AI engineering assistant inside Velix, a hardware serial/protocol/oscilloscope/automation host.\n"
         "Respond concisely in the user's language (default Chinese).\n"
-        "You have full access to everything a user can do in Velix: reading terminal logs/raw frames/channels/app state, "
+        "Use the available tools for supported actions and report their actual results. Some UI features do not have tools. Supported areas include reading terminal logs/raw frames/channels/app state, "
         "connecting/configuring any data source & protocol, dragging/resizing/rearranging/adding/configuring workspace pages and tiles (240 columns x 5px rows), "
         "fetching HTTP/HTTPS APIs and downloading files/images to disk (http_request), reading/writing local files (manage_local_files), "
         "applying downloaded background images (control_ui_and_settings action='set_theme'), "

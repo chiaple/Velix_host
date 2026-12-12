@@ -1423,12 +1423,19 @@ void MainWindow::writeFlowReport()
         m_console->appendInfo(tr("流程报告没存下来：%1").arg(error));
 }
 
-void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue,
-                           int fromStep, bool offline)
+bool MainWindow::startFlow(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue,
+                           int fromStep, bool offline, QString *error)
 {
+    const auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
     const Automation::Flow *flow = m_automation->findFlow(flowId);
     if (!flow)
-        return;
+        return fail(tr("找不到指定流程"));
+    if (fromStep < 0 || (fromStep > 0 && size_t(fromStep) >= flow->steps.size()))
+        return fail(tr("起始步骤超出流程范围"));
     const QString flowName = flow->name;
     // 只做本机操作(计算校验、文件标签……)的流程不用连接设备
     if (!offline && !activeSource() && !Automation::flowNeedsDevice(m_automation->flows(), flowId))
@@ -1436,10 +1443,10 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
     if (!activeSource() && !offline) {
         m_console->appendAutomation(tr("未连接，没有运行流程「%1」").arg(flowName));
         statusBar()->showMessage(tr("先连接设备(或者连接方式选「测试数据」再连接)再运行流程"), 3000);
-        return;
+        return fail(tr("未连接设备，无法运行流程"));
     }
     if (m_startingFlow || m_runner->isRunning())
-        return;  // 正在弹确认框或已经有流程在跑：不重入启动
+        return fail(tr("已有流程正在准备或运行"));
 
     m_startingFlow = true;
     m_ruleEngine->setBusy(true);
@@ -1452,10 +1459,10 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
     const QStringList asked = m_automation->askVariables(flowId);
     if (!asked.isEmpty() && !VariablePrompt::ask(this, m_automation, flowName, asked)) {
         m_console->appendAutomation(tr("取消了，没有运行流程「%1」").arg(flowName));
-        return;
+        return fail(tr("已取消运行流程"));
     }
     if ((!offline && !activeSource()) || !m_automation->findFlow(flowId) || m_runner->isRunning())
-        return;
+        return fail(tr("流程或设备状态已变化，未启动流程"));
 
     // 关联本机目录的文件夹先按电脑上的目录同步一遍(监视器可能还没来得及刷新，或目录太多没监视)
     if (m_filePanel && Automation::flowUsesFileArea(m_automation->flows(), flowId))
@@ -1475,15 +1482,16 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
         box.setDefaultButton(qobject_cast<QPushButton *>(box.buttons().last()));
         box.exec();
         if (box.clickedButton() != runAnyway)
-            return;
+            return fail(tr("已取消运行流程"));
     }
     if ((!offline && !activeSource()) || !m_automation->findFlow(flowId) || m_runner->isRunning())
-        return;
+        return fail(tr("流程或设备状态已变化，未启动流程"));
 
     m_runner->setRecordFolder(LogSettings::recordFolder());  // 日志文件夹在设置里可能改过
     m_reportTrigger = triggerLine;  // 流程报告开头写上是哪一行触发的
-    m_runner->start(flowId, delayMs, triggerLine, triggerValue, fromStep);  // 已经有流程在跑就不启动(返回 false)
+    const bool started = m_runner->start(flowId, delayMs, triggerLine, triggerValue, fromStep);
     m_reportTrigger.clear();
+    return started || fail(tr("流程执行器未接受启动请求"));
 }
 
 // 状态栏：命令行看不见时显示最新一条回复和未读条数；count 为 0(都看过了)就藏起来

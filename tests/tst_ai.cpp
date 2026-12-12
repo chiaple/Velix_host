@@ -125,6 +125,37 @@ private slots:
         QDir(Ai::ConversationStore().directory()).removeRecursively();
     }
 
+    void fileToolWaitsForCompletion()
+    {
+        Ai::ToolHost host;
+        Ai::ToolDone completeDownload;
+        host.startFileAction = [&completeDownload](const QString &action, const QJsonObject &, Ai::ToolDone done) {
+            if (action != QLatin1String("send_file"))
+                return false;
+            completeDownload = std::move(done);
+            return true;
+        };
+        QList<Ai::ToolResult> results;
+        const auto record = [&results](Ai::ToolResult result) { results.append(result); };
+        const QString tool = QStringLiteral("manage_files_and_recording");
+        Ai::executeTool({QStringLiteral("send"), tool, {{QStringLiteral("action"), QStringLiteral("send_file")}}},
+                        host, record);
+        QVERIFY(completeDownload);
+        QVERIFY(results.isEmpty());
+        completeDownload({false, QStringLiteral("Download failed")});
+        QCOMPARE(results.size(), 1);
+        QVERIFY(!results.first().ok);
+        QCOMPARE(results.first().output, QStringLiteral("Download failed"));
+
+        host.controlTransferAndRecording = [](const QString &action, const QJsonObject &, QJsonObject *, QString *) {
+            return action == QLatin1String("export_mdf");
+        };
+        Ai::executeTool({QStringLiteral("export"), tool, {{QStringLiteral("action"), QStringLiteral("export_mdf")}}},
+                        host, record);
+        QCOMPARE(results.size(), 2);
+        QVERIFY(results.last().ok);
+    }
+
     // 对话记录：存盘、读回、列表、重命名、删除
     void conversationStoreRoundTrip()
     {

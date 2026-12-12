@@ -21,7 +21,6 @@
 #include <QPointer>
 #include <QPropertyAnimation>
 #include <QPushButton>
-#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -943,7 +942,7 @@ void AgentPanel::startModelTurn()
 
 void AgentPanel::processNextPendingTool()
 {
-    while (!m_pendingTools.isEmpty()) {
+    if (!m_pendingTools.isEmpty()) {
         const Ai::ToolCall call = m_pendingTools.takeFirst();
         if (!autoApprove() && Ai::toolRequiresApproval(call.name)) {
             m_awaitingApproval = true;
@@ -951,21 +950,29 @@ void AgentPanel::processNextPendingTool()
             appendApprovalCard(call);
             return;
         }
-        const QPointer<AgentPanel> guard(this);
-        m_executingTool = true;
-        auto resetFlag = qScopeGuard([guard] {
-            if (guard)
-                guard->m_executingTool = false;
+        executePendingTool(call, [this, call](Ai::ToolResult res) {
+            appendToolPill(Ai::toolDisplayTitle(call.name), res.ok, res.output.left(240));
+            finishPendingTool(call, res.output, res.ok);
         });
-        const Ai::ToolResult res = Ai::executeTool(call, m_host);
-        if (!guard)
-            return;
-        appendToolPill(Ai::toolDisplayTitle(call.name), res.ok, res.output.left(240));
-        Ai::Message result{QStringLiteral("tool"), res.output, {}, call.id, call.name, {}};
-        result.toolOk = res.ok;
-        m_history.append(result);
+        return;
     }
     startModelTurn();
+}
+
+void AgentPanel::executePendingTool(const Ai::ToolCall &call, Ai::ToolDone done)
+{
+    const QPointer<AgentPanel> guard(this);
+    m_executingTool = true;
+    m_sendButton->setEnabled(false);
+    m_input->setReadOnly(true);
+    Ai::executeTool(call, m_host, [guard, done = std::move(done)](Ai::ToolResult result) {
+        if (!guard)
+            return;
+        QTimer::singleShot(0, guard, [guard, done, result = std::move(result)] {
+            guard->m_executingTool = false;
+            done(result);
+        });
+    });
 }
 
 void AgentPanel::finishPendingTool(const Ai::ToolCall &call, const QString &resultText, bool ok)
@@ -1238,18 +1245,13 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
         rejectBtn->setEnabled(false);
         approveBtn->hide();
         rejectBtn->hide();
-        const QPointer<AgentPanel> guard(this);
-        m_executingTool = true;
-        auto resetFlag = qScopeGuard([guard] {
-            if (guard)
-                guard->m_executingTool = false;
-        });
-        const Ai::ToolResult res = Ai::executeTool(call, m_host);
-        if (!guard)
-            return;
-        status->setText(res.ok ? tr("✓ 已执行：%1").arg(res.output) : tr("✕ 执行失败：%1").arg(res.output));
+        status->setText(tr("正在执行…"));
         status->show();
-        finishPendingTool(call, res.output, res.ok);
+        executePendingTool(call, [this, call, status = QPointer<QLabel>(status)](Ai::ToolResult res) {
+            if (status)
+                status->setText(res.ok ? tr("✓ 已执行：%1").arg(res.output) : tr("✕ 执行失败：%1").arg(res.output));
+            finishPendingTool(call, res.output, res.ok);
+        });
     });
     connect(rejectBtn, &QPushButton::clicked, this, [this, call, approveBtn, rejectBtn, status] {
         approveBtn->setEnabled(false);
@@ -1522,12 +1524,12 @@ void AgentPanel::renameConversation()
 
 void AgentPanel::deleteConversation()
 {
-    if (m_conversation.id.isEmpty())
+    if (m_executingTool || m_conversation.id.isEmpty())
         return;
     const auto answer = QMessageBox::question(this, tr("删除对话"),
                                               tr("确定删除对话「%1」？删除后无法恢复。").arg(m_conversation.title),
                                               QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-    if (answer != QMessageBox::Yes)
+    if (answer != QMessageBox::Yes || m_executingTool)
         return;
     if (m_client->isBusy())
         m_client->abort();
