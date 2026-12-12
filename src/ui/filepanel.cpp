@@ -403,6 +403,8 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     connect(m_watcher, &QFileSystemWatcher::fileChanged, this, &FilePanel::localCopyChanged);
     connect(m_syncTimer, &QTimer::timeout, this, [this] {
         const QSet<QString> ids = std::exchange(m_pendingSync, {});
+        if (!autoSyncEnabled())
+            return;
         for (const QString &id : ids) {
             const int at = m_store->indexOf(id);
             if (at >= 0 && m_store->at(at).localCopyModified() && !m_store->at(at).remoteGone)
@@ -984,6 +986,7 @@ void FilePanel::fillFolderMenu(QMenu *menu, const QString &folder, bool includeO
     }
     if (online) {
         QAction *autoSync = menu->addAction(tr("本机修改后自动同步到在线位置"));
+        autoSync->setObjectName(QStringLiteral("autoSyncRemote"));
         autoSync->setCheckable(true);
         autoSync->setChecked(autoSyncEnabled());
         autoSync->setToolTip(tr("在线文件的本机副本被修改并保存后，自动上传覆盖在线文件(对所有在线文件夹生效)"));
@@ -2705,7 +2708,7 @@ void FilePanel::syncFolderToRemote(const QString &folder)
 
 bool FilePanel::autoSyncEnabled()
 {
-    return QSettings().value(QStringLiteral("files/autoSyncRemote"), false).toBool();
+    return QSettings().value(QStringLiteral("files/autoSyncRemote"), true).toBool();
 }
 
 void FilePanel::updateWatchedCopies()

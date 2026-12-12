@@ -43,6 +43,7 @@ private slots:
     void doubleClickActivatesVideo();
     void savesReleasesAndRemoteGonePreserved();
     void folderCountOnlineActionsAndDisconnect();
+    void remoteAutoSyncDefaultsOnAndKeepsOptOut();
     void failedRemoteRefreshKeepsUnknownAndRetries();
     void viewToggleFavoriteAndMultiSelect();
     void sortsFilesAndRestoresPreference();
@@ -511,6 +512,40 @@ void TestFilePanel::failedRemoteRefreshKeepsUnknownAndRetries()
 }
 
 // 视图切换记忆、收藏就地更新、多选与全选操作
+void TestFilePanel::remoteAutoSyncDefaultsOnAndKeepsOptOut()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    QSettings settings;
+    const QString key = QStringLiteral("files/autoSyncRemote");
+    const QVariant previous = settings.value(key);
+    const auto restore = qScopeGuard([&] {
+        if (previous.isValid())
+            settings.setValue(key, previous);
+        else
+            settings.remove(key);
+    });
+    settings.remove(key);
+
+    FileStore store;
+    const QString folder = store.addFolder(QStringLiteral("Online"));
+    store.setFolderRemote(folder, QStringLiteral("test-auto-sync:/online"));
+    FilePanel panel(&store);
+    panel.openFolder(folder);
+    auto *more = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
+    QVERIFY(more && more->menu());
+    emit more->menu()->aboutToShow();
+    auto *action = more->menu()->findChild<QAction *>(QStringLiteral("autoSyncRemote"));
+    QVERIFY(action && action->isChecked());
+    action->trigger();
+    QVERIFY(settings.contains(key));
+    QVERIFY(!settings.value(key).toBool());
+
+    emit more->menu()->aboutToShow();
+    action = more->menu()->findChild<QAction *>(QStringLiteral("autoSyncRemote"));
+    QVERIFY(action && !action->isChecked());
+}
+
 void TestFilePanel::sortsFilesAndRestoresPreference()
 {
     QStandardPaths::setTestModeEnabled(true);
