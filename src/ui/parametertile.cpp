@@ -151,12 +151,12 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     auto *layout = new QVBoxLayout(m_content);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
+    layout->addWidget(m_table, 1);
     m_search->setObjectName(QStringLiteral("parameterSearch"));
     m_search->setPlaceholderText(tr("搜索名称或通道"));
     m_search->setClearButtonEnabled(true);
     layout->addWidget(m_search);
     connect(m_search, &QLineEdit::textChanged, this, &ParameterTile::filterRows);
-    layout->addWidget(m_table, 1);
 
     // 写其他参数：要写的不在表里(Modbus：只写不读、没加进读取列表的寄存器)，填名字或地址直接写
     m_direct = new QWidget(this);

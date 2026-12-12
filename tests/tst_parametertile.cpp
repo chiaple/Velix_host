@@ -339,6 +339,14 @@ void TestParameterTile::searchesAndMonitorsReadOnly()
     auto *table = tile.findChild<QTableWidget *>();
     auto *search = tile.findChild<QLineEdit *>(QStringLiteral("parameterSearch"));
     QVERIFY(table && search);
+    tile.loadJson(QJsonObject{{"chrome", QJsonObject{{"title", "always"}, {"controls", "always"}}}});
+    tile.resize(600, 320);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    QVERIFY(search->isVisible());
+    QVERIFY(search->geometry().top() > table->geometry().bottom());
+    QCOMPARE(tile.childAt(search->mapTo(&tile, QPoint(15, search->height() / 2))), search);
+
     search->setText(QStringLiteral("ch1"));
     QVERIFY(table->isRowHidden(0));
     QVERIFY(!table->isRowHidden(1));
