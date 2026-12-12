@@ -814,8 +814,12 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 
 void MainWindow::changeEvent(QEvent *event)
 {
-    if (event->type() == QEvent::WindowStateChange && m_titleBarInset)
+    if (event->type() == QEvent::WindowStateChange && m_titleBarInset) {
         m_titleBarInset->setVisible(!isFullScreen());
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        MacWindow::setTitleBarToolbarVisible(this, !isFullScreen() && !m_presenting);
+#endif
+    }
     // 全屏显示页面时被系统退出了全屏(macOS 绿色按钮、切桌面)：界面也还原
     if (event->type() == QEvent::WindowStateChange && m_presenting && !isFullScreen())
         QTimer::singleShot(0, this, [this] {
@@ -1261,6 +1265,9 @@ void MainWindow::setPresenting(bool on)
         if (m_activityBar)
             m_activityBar->hide();
         m_mainSplitter->setContentsMargins(0, 0, 0, 0);
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        MacWindow::setTitleBarToolbarVisible(this, false);
+#endif
         showFullScreen();
         return;
     }
@@ -1269,6 +1276,10 @@ void MainWindow::setPresenting(bool on)
     m_mainSplitter->setContentsMargins(12, 12, 12, 12);
     applySidebarWidth();  // 侧边栏、主区、活动栏照状态恢复回来
     m_wasMaximized ? showMaximized() : showNormal();
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    if (!isFullScreen())
+        MacWindow::setTitleBarToolbarVisible(this, true);
+#endif
 }
 
 void MainWindow::applyShortcuts()

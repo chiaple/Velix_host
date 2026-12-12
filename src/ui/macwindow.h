@@ -14,6 +14,8 @@ namespace MacWindow {
 //   - 红黄绿按钮上下居中：系统标题栏只有 28pt 高，按钮贴在顶上；挂一个空的「统一工具栏」，
 //     系统就把标题栏区域当成 52pt 高的工具栏，按钮放在正中，跟下面的工具栏对齐
 void adjustTitleBar(QWidget *window);
+// 全屏时隐藏为普通窗口红黄绿按钮预留高度的原生工具栏。
+void setTitleBarToolbarVisible(QWidget *window, bool visible);
 
 // 主窗口实际使用的系统圆角半径，覆盖窗口按这个值绘制才能对得上。
 qreal windowCornerRadius(QWidget *window);

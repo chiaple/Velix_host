@@ -30,6 +30,12 @@ void adjustTitleBar(QWidget *window)
     nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
 }
 
+void setTitleBarToolbarVisible(QWidget *window, bool visible)
+{
+    NSView *view = reinterpret_cast<NSView *>(window->winId());
+    view.window.toolbar.visible = visible ? YES : NO;
+}
+
 qreal windowCornerRadius(QWidget *window)
 {
     NSView *view = reinterpret_cast<NSView *>(window->winId());
