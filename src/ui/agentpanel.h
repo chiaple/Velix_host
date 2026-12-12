@@ -82,7 +82,7 @@ private:
     void stopFollowing();            // 用户往上翻、拖滚动条：停止自动跟随
     void finalizeInterruptedReply(bool aborted);
 
-    QLabel *appendMessageCard(const QString &senderTag, const QString &text, bool isUser);
+    void appendUserMessage(const QString &text);
     // AI 回复卡片：右上角「复制」，正文是支持原生渐显的 WrapLabel 容器。返回正文容器
     QWidget *appendReplyCard();
     void appendToolPill(const QString &title, bool ok, const QString &detail);

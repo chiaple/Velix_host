@@ -1040,7 +1040,7 @@ QFrame[role="commandRow"]:hover {
     border-color: transparent;
 }
 
-/* 静态卡片（AI 聊天消息、审批卡片、流程参数面板）：细边框，不做整行悬停变色 */
+/* 静态卡片（审批卡片、流程参数面板）：细边框，不做整行悬停变色 */
 QFrame[role="staticCard"] {
     background: transparent;
     border: 1px solid @cardBorder;
@@ -1427,6 +1427,24 @@ QPushButton#recordButton {
 }
 
 /* ---------- AI 助手面板 ---------- */
+
+QFrame#aiUserMessage {
+    background: @accentSoft;
+    border: 1px solid @accent;
+    border-radius: 10px;
+}
+
+QLabel#aiUserMessageSender {
+    color: @text;
+    font-weight: 600;
+    font-size: 11px;
+}
+
+QFrame#aiReplyCard {
+    background: @inputBg;
+    border: 1px solid @cardBorder;
+    border-radius: 8px;
+}
 
 QFrame#aiComposer {
     background: @inputBg;

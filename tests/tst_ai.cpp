@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <QFrame>
 #include <QToolButton>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -308,6 +309,18 @@ private slots:
         };
         QVERIFY(labelTexts().contains(QStringLiteral("第一句话")));
         QVERIFY(labelTexts().contains(QStringLiteral("收到")));
+        panel.resize(280, 420);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto *chat = panel.findChild<QScrollArea *>()->widget();
+        auto *userMessage = chat->findChild<QFrame *>(QStringLiteral("aiUserMessage"));
+        auto *reply = chat->findChild<QFrame *>(QStringLiteral("aiReplyCard"));
+        QVERIFY(userMessage && reply);
+        QTRY_VERIFY(userMessage->width() < reply->width());
+        const QPoint userLeft = userMessage->mapTo(chat, QPoint());
+        QCOMPARE(reply->x(), 0);
+        QVERIFY(userLeft.x() > reply->x());
+        QCOMPARE(userLeft.x() + userMessage->width(), reply->x() + reply->width());
         auto *title = panel.findChild<QPushButton *>(QStringLiteral("aiConversationButton"));
         QVERIFY(title && title->text().contains(QStringLiteral("第一句话")));
 

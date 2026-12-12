@@ -880,7 +880,7 @@ void AgentPanel::sendUserInput(const QString &overridePrompt)
 
     const bool wasWelcome = m_welcome->isVisible();
     m_welcome->hide();
-    appendMessageCard(tr("你"), text, true);
+    appendUserMessage(text);
     if (wasWelcome) {
         if (m_chatBody->layout())
             m_chatBody->layout()->activate();
@@ -1127,7 +1127,7 @@ void AgentPanel::stopFollowing()
 QWidget *AgentPanel::appendReplyCard()
 {
     auto *card = new QFrame(m_chatBody);
-    card->setProperty("role", "staticCard");
+    card->setObjectName(QStringLiteral("aiReplyCard"));
     auto *layout = new QVBoxLayout(card);
     layout->setContentsMargins(8, 6, 8, 6);
     layout->setSpacing(4);
@@ -1142,7 +1142,7 @@ QWidget *AgentPanel::appendReplyCard()
     bodyLayout->setSpacing(0);
     auto *copy = new QPushButton(tr("复制"), card);
     copy->setObjectName(QStringLiteral("aiCopyButton"));
-    copy->setProperty("size", "small");
+    copy->setProperty("role", "aiGhost");
     copy->setToolTip(tr("复制这段回答"));
     connect(copy, &QPushButton::clicked, body, [body, copy] {
         QGuiApplication::clipboard()->setText(body->property("fullText").toString());
@@ -1162,30 +1162,37 @@ QWidget *AgentPanel::appendReplyCard()
     return body;
 }
 
-QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &text, bool isUser)
+void AgentPanel::appendUserMessage(const QString &text)
 {
-    auto *card = new QFrame(m_chatBody);
-    card->setProperty("role", "staticCard");
+    auto *row = new QWidget(m_chatBody);
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->setSpacing(0);
+    auto *card = new QFrame(row);
+    card->setObjectName(QStringLiteral("aiUserMessage"));
     auto *layout = new QVBoxLayout(card);
-    layout->setContentsMargins(8, 6, 8, 6);
-    layout->setSpacing(4);
+    layout->setContentsMargins(10, 6, 10, 8);
+    layout->setSpacing(3);
 
-    auto *tag = new QLabel(senderTag, card);
-    tag->setProperty("role", isUser ? "sectionTitle" : "commandTag");
-    tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    auto *tag = new QLabel(tr("你"), card);
+    tag->setObjectName(QStringLiteral("aiUserMessageSender"));
+    tag->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
     auto *body = new WrapLabel(text, card);
     body->setTextFormat(Qt::PlainText);
-    body->setWordWrap(true);
     body->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    body->ensurePolished();
+    const int textWidth = body->fontMetrics().size(Qt::TextExpandTabs, text).width();
+    card->setMaximumWidth(qMax(80, textWidth) + layout->contentsMargins().left() + layout->contentsMargins().right()
+                          + 2 * card->frameWidth());
 
     layout->addWidget(tag);
     layout->addWidget(body);
-    m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
+    rowLayout->addStretch(1);
+    rowLayout->addWidget(card, 4);
+    m_chatLayout->insertWidget(m_chatLayout->count() - 1, row);
     fadeIn(card);
-    scrollToBottom(isUser);
-    return body;
+    scrollToBottom(true);
 }
 
 void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &detail)
@@ -1589,7 +1596,7 @@ void AgentPanel::renderHistory()
             const int cut = text.indexOf(QStringLiteral("\n\n[Recent terminal output]\n"));
             if (cut >= 0)
                 text = text.left(cut);
-            appendMessageCard(tr("你"), text, true);
+            appendUserMessage(text);
             any = true;
         } else if (m.role == QLatin1String("assistant")) {
             if (m.content.trimmed().isEmpty())
