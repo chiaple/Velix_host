@@ -29,6 +29,7 @@
 #include "automation/flowcode.h"
 #include "data/filestore.h"
 #include "ui/codeeditor.h"
+#include "ui/elidedlabel.h"
 #include "ui/flowcodehighlighter.h"
 #include "ui/stepdialog.h"
 #include "ui/theme.h"
@@ -243,6 +244,8 @@ void FlowDialog::rebuild()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
     layout->addWidget(createVariablesPanel());
+    if (auto *globals = createReferencedGlobalsPanel())
+        layout->addWidget(globals);
     layout->addWidget(createRunInputsPanel());
     addStepList(&m_flow.steps, QString(), layout);
 
@@ -374,6 +377,45 @@ QWidget *FlowDialog::createVariablesPanel()
         empty->setProperty("role", "note");
         empty->setWordWrap(true);
         layout->addWidget(empty);
+    }
+    return panel;
+}
+
+QWidget *FlowDialog::createReferencedGlobalsPanel()
+{
+    QStringList names;
+    Automation::expandVariables(m_flow.toJson(false), {}, &names);
+    if (m_flow.runInputs)
+        names.append(m_flow.runInputs->keys());
+    names.removeDuplicates();
+
+    const auto globals = globalVariables();
+    const auto params = m_flow.paramNames();
+    const auto locals = m_flow.localNames();
+    names.removeIf([&](const QString &name) {
+        return !globals.contains(name) || params.contains(name) || locals.contains(name);
+    });
+    if (names.isEmpty())
+        return nullptr;
+
+    auto *panel = new QFrame;
+    panel->setProperty("role", "staticCard");
+    auto *layout = new QGridLayout(panel);
+    layout->setContentsMargins(10, 8, 8, 8);
+    layout->setSpacing(6);
+    layout->setColumnStretch(2, 1);
+
+    auto *title = new QLabel(tr("引用的全局变量"), panel);
+    title->setProperty("role", "sectionTitle");
+    layout->addWidget(title, 0, 0, 1, 3);
+    int row = 1;
+    for (const QString &name : std::as_const(names)) {
+        layout->addWidget(new ElidedLabel(name, panel), row, 0);
+        layout->addWidget(new QLabel(QStringLiteral("="), panel), row, 1);
+        auto *value = new ElidedLabel(globals.value(name), panel);
+        value->setObjectName(QStringLiteral("globalValue_") + name);
+        value->setProperty("role", "commandContent");
+        layout->addWidget(value, row++, 2);
     }
     return panel;
 }

@@ -55,6 +55,7 @@ private slots:
     void variablePromptFillsValues();
     void variablePromptRejectsInvalid();
     void variablePromptUpdatesScriptChoices();
+    void flowEditorShowsReferencedGlobals();
     void flowEditorSavesRunInputs();
     void folderChoicesKeepTheirHierarchy();
     void extensionStepForm();
@@ -421,6 +422,38 @@ void TestAutomationUi::variablePromptUpdatesScriptChoices()
     QVERIFY(VariablePrompt::ask(nullptr, &store, QStringLiteral("F"), store.askVariables("F"), "F"));
     QCOMPARE(store.variables().value("FOLDER"), QStringLiteral("B/Flash"));
     QCOMPARE(store.variables().value("OTHER"), QStringLiteral("custom"));
+}
+
+void TestAutomationUi::flowEditorShowsReferencedGlobals()
+{
+    Flow flow;
+    flow.id = QStringLiteral("FolderCrcTag");
+    flow.locals.append({QStringLiteral("LOCAL"), QStringLiteral("local")});
+    Step repeat;
+    repeat.type = Step::Type::Repeat;
+    repeat.forEach = true;
+    repeat.forEachFolder = QStringLiteral("${CRC_FOLDER}");
+    Step log;
+    log.type = Step::Type::Log;
+    log.message = QStringLiteral("${CRC_MODEL} ${LOCAL}");
+    repeat.repeatSteps.push_back(log);
+    flow.steps.push_back(repeat);
+
+    FlowDialog editor(flow, {flow}, nullptr, nullptr,
+                      {{"CRC_FOLDER", "客户E方程序"}, {"CRC_MODEL", "CRC-16/XMODEM"},
+                       {"LOCAL", "shadowed"}, {"UNUSED", "unused"}},
+                      [](const Flow &) { return QStringList{}; });
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    auto *folder = editor.findChild<QLabel *>(QStringLiteral("globalValue_CRC_FOLDER"));
+    auto *model = editor.findChild<QLabel *>(QStringLiteral("globalValue_CRC_MODEL"));
+    QVERIFY(folder && folder->isVisible());
+    QVERIFY(model && model->isVisible());
+    QCOMPARE(folder->text(), QStringLiteral("客户E方程序"));
+    QCOMPARE(model->text(), QStringLiteral("CRC-16/XMODEM"));
+    QVERIFY(!editor.findChild<QLabel *>(QStringLiteral("globalValue_LOCAL")));
+    QVERIFY(!editor.findChild<QLabel *>(QStringLiteral("globalValue_UNUSED")));
+    QVERIFY(!editor.findChild<QToolButton *>(QStringLiteral("editRunInput_CRC_FOLDER")));
 }
 
 void TestAutomationUi::flowEditorSavesRunInputs()
