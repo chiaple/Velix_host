@@ -94,7 +94,7 @@
 
 #### 用 JavaScript 生成候选值
 
-在变量的设置里，选「JavaScript 表达式」。写一段带 `return` 的代码，用「预览候选值」查看显示名称和实际保存的值。
+打开变量设置，直接在「可选值」里写一段带 `return` 的 JavaScript。用「预览候选值」查看显示名称和实际保存的值。留空时可直接填写变量值。
 
 ```js
 const root = ctx.var("CUSTOMER") + "/固件";
