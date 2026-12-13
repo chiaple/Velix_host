@@ -66,6 +66,7 @@ public:
     // 变量怎么填(运行前问、下拉、数字范围)，没设过的是默认(随便填)
     // 可选值来源(choicesFrom)在这里展开成当前的列表
     VariableInput variableInput(const QString &name, const Variables &overrides = {}) const;
+    VariableInput variableInputSettings(const QString &name) const { return m_variableInputs.value(name); }
     // 运行这个流程前要问的变量：流程(连同它调用的子流程)里用到的、设了 "ask" 的，按名字排
     QStringList askVariables(const QString &flowId) const;
     QMap<QString, VariableInput> inputsForFlow(const QString &flowId) const;

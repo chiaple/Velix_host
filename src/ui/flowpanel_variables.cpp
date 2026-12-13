@@ -2,11 +2,13 @@
 #include "ui/flowpanel.h"
 #include "ui/revealhover.h"
 
+#include <QAction>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QScopedValueRollback>
 #include <QToolButton>
@@ -19,6 +21,15 @@
 #include "ui/elidedlabel.h"
 #include "ui/theme.h"
 #include "ui/variablecompleter.h"
+
+namespace {
+
+bool hasChoiceSource(const Automation::VariableInput &input)
+{
+    return !input.choices.isEmpty() || !input.choicesFrom.isEmpty() || !input.choicesScript.isEmpty();
+}
+
+} // namespace
 
 // 一行：
 //   FLASH_TARGET · 共享   [7583              ]  ✕
@@ -43,7 +54,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
 
     auto *edit = new QLineEdit(value, row);
     edit->setPlaceholderText(tr("变量的值"));
-    // 变量仍可以用文件名和标签联想，候选规则由运行该流程时的表单处理。
+    // 变量仍可以用文件名和标签联想，也可以从流程当前的候选值中选择。
     VariableCompleter::attach(edit, {}, m_files, [this, name](const QString &picked) {
         setVariable(name, picked, m_store->isKept(name));
     });
@@ -54,6 +65,69 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     edit->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     edit->setMinimumWidth(64);
     edit->setMaximumWidth(120);
+
+    QList<QPair<QString, QString>> choiceFlows;
+    bool hasFlowInput = false;
+    for (const Automation::Flow &flow : m_store->flows()) {
+        if (!flow.runInputs || !flow.runInputs->contains(name))
+            continue;
+        hasFlowInput = true;
+        if (hasChoiceSource(flow.runInputs->value(name)))
+            choiceFlows.append({flow.id, flow.name.isEmpty() ? flow.id : flow.name});
+    }
+    // 尚未迁移到流程设置的旧变量仍可直接选值。
+    if (!hasFlowInput && hasChoiceSource(m_store->variableInputSettings(name)))
+        choiceFlows.append({QString(), QString()});
+    if (!choiceFlows.isEmpty()) {
+        auto *choices = edit->addAction(Theme::icon(QStringLiteral("chevron-down"), QStringLiteral("mutedText"), 12),
+                                        QLineEdit::TrailingPosition);
+        choices->setObjectName(QStringLiteral("variableChoices_") + name);
+        choices->setText(tr("选择候选值"));
+        choices->setToolTip(tr("选择候选值"));
+        connect(choices, &QAction::triggered, this, [this, name, edit, choiceFlows] {
+            auto *menu = new QMenu(this);
+            menu->setObjectName(QStringLiteral("variableChoicesMenu"));
+            connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+            menu->setMinimumWidth(edit->width());
+            const auto fill = [this, name](QMenu *target, const QString &flowId) {
+                target->clear();
+                const auto input = m_store->flowVariableInput(flowId, name);
+                if (!input.choiceError.isEmpty() || input.choices.isEmpty()) {
+                    const QString message = input.choiceError.isEmpty() ? tr("当前没有可选值") : input.choiceError;
+                    target->addAction(message)->setEnabled(false);
+                    return;
+                }
+                const QString current = m_store->variables().value(name);
+                target->setToolTipsVisible(true);
+                for (const QString &value : input.choices) {
+                    const QString label = input.choiceLabels.value(value, value);
+                    auto *action = target->addAction(QString(label).replace(QLatin1Char('&'), QStringLiteral("&&")));
+                    action->setData(value);
+                    if (label != value)
+                        action->setToolTip(value);
+                    action->setCheckable(true);
+                    action->setChecked(value == current);
+                    connect(action, &QAction::triggered, this, [this, name, value] {
+                        setVariable(name, value, m_store->isKept(name));
+                    });
+                }
+            };
+            if (choiceFlows.size() == 1) {
+                fill(menu, choiceFlows.first().first);
+            } else {
+                QStringList titles;
+                for (const auto &source : choiceFlows)
+                    titles.append(source.second);
+                for (const auto &[id, title] : choiceFlows) {
+                    QString group = titles.count(title) > 1 ? QStringLiteral("%1 (%2)").arg(title, id) : title;
+                    auto *sub = menu->addMenu(group.replace(QLatin1Char('&'), QStringLiteral("&&")));
+                    sub->addAction(tr("正在读取…"))->setEnabled(false);
+                    connect(sub, &QMenu::aboutToShow, this, [fill, sub, id] { fill(sub, id); });
+                }
+            }
+            menu->popup(edit->mapToGlobal(QPoint(0, edit->height())));
+        });
+    }
 
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));

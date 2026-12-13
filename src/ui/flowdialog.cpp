@@ -453,7 +453,7 @@ void FlowDialog::addRunInput()
     const QString name = QInputDialog::getItem(this, tr("添加运行参数"), tr("全局变量"), names, 0, false, &ok);
     if (!ok)
         return;
-    auto input = m_store ? m_store->variableInput(name) : Automation::VariableInput{};
+    auto input = m_store ? m_store->variableInputSettings(name) : Automation::VariableInput{};
     if (VariablePrompt::edit(this, name, input, globals)) {
         if (!m_flow.runInputs)
             m_flow.runInputs.emplace();
