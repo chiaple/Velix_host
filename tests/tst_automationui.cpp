@@ -52,6 +52,7 @@ private slots:
     void ruleConditionGroup();
     void variablePromptFillsValues();
     void variablePromptRejectsInvalid();
+    void variablePromptUpdatesScriptChoices();
     void extensionStepForm();
     void matchEditorKeepsIgnoreCase();
 };
@@ -384,6 +385,38 @@ void TestAutomationUi::variablePromptRejectsInvalid()
     QVERIFY(!VariablePrompt::ask(nullptr, &store, QStringLiteral("Main"), {"VOLT"}));
     QVERIFY(checked);
     QCOMPARE(store.variables().value("VOLT"), QStringLiteral("12"));
+}
+
+void TestAutomationUi::variablePromptUpdatesScriptChoices()
+{
+    AutomationStore store;
+    const QJsonObject variables{{"CUSTOMER", "A"},
+                                {"FOLDER", QJsonObject{{"value", "A/Flash"},
+                                     {"choicesScript", "return [{label: 'Flash', value: ctx.var('CUSTOMER') + '/Flash'}];"}}},
+                                {"OTHER", QJsonObject{{"value", "default"},
+                                     {"choicesScript", "return ['default'];"}, {"allowCustom", true}}}};
+    QStringList errors;
+    QVERIFY2(store.load(QJsonObject{{"variables", variables}}, nullptr, &errors), qPrintable(errors.join('\n')));
+    closeLater();
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        auto *customer = dialog->findChild<QLineEdit *>(QStringLiteral("ask_CUSTOMER"));
+        auto *folder = dialog->findChild<QComboBox *>(QStringLiteral("ask_FOLDER"));
+        auto *other = dialog->findChild<QComboBox *>(QStringLiteral("ask_OTHER"));
+        QVERIFY(customer && folder && other && other->isEditable());
+        QCOMPARE(folder->currentText(), QStringLiteral("Flash"));
+        customer->setText(QStringLiteral("B"));
+        QTRY_VERIFY(folder->findData(QStringLiteral("B/Flash")) >= 0);
+        QVERIFY(!okButton(dialog)->isEnabled());
+        folder->setCurrentIndex(folder->findData(QStringLiteral("B/Flash")));
+        other->setEditText(QStringLiteral("custom"));
+        QTRY_VERIFY(okButton(dialog)->isEnabled());
+        okButton(dialog)->click();
+    });
+    QVERIFY(VariablePrompt::ask(nullptr, &store, QStringLiteral("F"), {"CUSTOMER", "FOLDER", "OTHER"}));
+    QCOMPARE(store.variables().value("FOLDER"), QStringLiteral("B/Flash"));
+    QCOMPARE(store.variables().value("OTHER"), QStringLiteral("custom"));
 }
 
 // 调用子流程：选中有参数的子流程后，动态列出参数输入框并写入 callArgs

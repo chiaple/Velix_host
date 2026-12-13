@@ -1246,11 +1246,15 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                     entry.insert(QStringLiteral("ask"), args.value(QStringLiteral("ask")).toBool());
                 if (args.contains(QStringLiteral("label")))
                     entry.insert(QStringLiteral("label"), args.value(QStringLiteral("label")).toString());
-                if (args.contains(QStringLiteral("choices")))
+                if (args.contains(QStringLiteral("choices"))) {
+                    entry.remove(QStringLiteral("choicesFrom"));
+                    entry.remove(QStringLiteral("choicesScript"));
                     entry.insert(QStringLiteral("choices"), args.value(QStringLiteral("choices")).toArray());
+                }
                 if (args.contains(QStringLiteral("choices_from"))) {
                     const QString from = args.value(QStringLiteral("choices_from")).toString().trimmed();
                     entry.remove(QStringLiteral("choicesFrom"));
+                    entry.remove(QStringLiteral("choicesScript"));
                     if (!from.isEmpty()) {
                         entry.remove(QStringLiteral("choices"));
                         entry.insert(QStringLiteral("choicesFrom"), from);

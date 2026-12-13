@@ -7,17 +7,22 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QToolButton>
 
 #include <utility>
@@ -30,6 +35,7 @@
 #include "ui/helptext.h"
 #include "ui/theme.h"
 #include "ui/variablecompleter.h"
+#include "ui/variableprompt.h"
 
 // 一行：
 //   FLASH_TARGET · 保留   [7583              ]  ⚙ ✕
@@ -56,7 +62,22 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     label->setToolTip(input.label.isEmpty() ? tr("流程里写 ${%1}").arg(name) : tr("%1\n流程里写 ${%2}").arg(input.label, name));
 
     QWidget *valueWidget = nullptr;
-    if (!input.choices.isEmpty() && input.choicesFrom == QLatin1String("fileFolders")) {
+    if (!input.choicesScript.isEmpty() || input.allowCustom) {
+        auto *box = new VariablePrompt::ChoiceBox(row);
+        box->setChoices(input, value);
+        box->refreshChoices = [this, name, box] {
+            box->setChoices(m_store->variableInput(name), m_store->variables().value(name));
+        };
+        connect(box, &QComboBox::activated, this, [this, name, box] {
+            setVariable(name, box->value(), m_store->isKept(name));
+        });
+        if (auto *edit = box->lineEdit()) {
+            connect(edit, &QLineEdit::editingFinished, this, [this, name, box] {
+                setVariable(name, box->value(), m_store->isKept(name));
+            });
+        }
+        valueWidget = box;
+    } else if (!input.choices.isEmpty() && input.choicesFrom == QLatin1String("fileFolders")) {
         // 文件夹：不要把所有层级平铺成一大串——点开先列一级文件夹，鼠标停在有子文件夹的那项上才展开
         auto *box = new FolderComboBox(row);
         box->setFolders(input.choices);
@@ -149,6 +170,15 @@ void FlowPanel::setVariable(const QString &name, const QString &value, bool keep
     // QScopedValueRollback：这个函数结束时(不管从哪返回)把 m_settingVariable 改回原来的值，
     // 跟进临界区关中断、出来再开一个意思，不会忘了恢复
     const QScopedValueRollback guard(m_settingVariable, true);
+    const auto input = m_store->variableInput(name, {{name, value}});
+    if (!input.choicesScript.isEmpty()) {
+        const QString problem = input.check(value);
+        if (!problem.isEmpty()) {
+            QMessageBox::warning(this, tr("未修改"), problem);
+            rebuild();
+            return;
+        }
+    }
     QJsonObject variables = m_store->toJson().value("variables").toObject();
     // 从原来的写法改：运行前询问、可选值、范围这些设置留着
     QJsonObject object = variables.value(name).isObject() ? variables.value(name).toObject() : QJsonObject();
@@ -181,66 +211,168 @@ void FlowPanel::editVariableInput(const QString &name)
     source->addItem(tr("手动填写"), QString());
     source->addItem(tr("全部校验模型"), QStringLiteral("checksumModels"));
     source->addItem(tr("文件区的文件夹"), QStringLiteral("fileFolders"));
-    source->setCurrentIndex(qMax(0, source->findData(input.choicesFrom)));
-    auto *choices = new QLineEdit(input.choicesFrom.isEmpty() ? input.choices.join(QStringLiteral(", ")) : QString(), &dialog);
+    const QString scriptSource = QStringLiteral("script");
+    source->addItem(tr("JavaScript 表达式"), scriptSource);
+    source->setCurrentIndex(qMax(0, source->findData(input.choicesScript.isEmpty() ? input.choicesFrom : scriptSource)));
+    auto *choices = new QLineEdit(input.choicesFrom.isEmpty() && input.choicesScript.isEmpty()
+                                      ? input.choices.join(QStringLiteral(", ")) : QString(), &dialog);
     choices->setObjectName(QStringLiteral("variableChoices"));
-    choices->setPlaceholderText(tr("例如 A, B, C；填写后只能从中选择(下拉框)"));
-    const auto syncSource = [source, choices] {
-        const bool manual = source->currentData().toString().isEmpty();
-        choices->setEnabled(manual);
-        if (!manual)
-            choices->setPlaceholderText(tr("由程序生成，随之实时更新"));
-        else
-            choices->setPlaceholderText(tr("例如 A, B, C；填写后只能从中选择(下拉框)"));
+    choices->setPlaceholderText(tr("例如 A, B, C"));
+    auto *script = new QPlainTextEdit(input.choicesScript, &dialog);
+    script->setObjectName(QStringLiteral("variableChoicesScript"));
+    script->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    script->setMinimumSize(300, 100);
+    script->setPlaceholderText(QStringLiteral("return ctx.files.folders();"));
+    auto *scriptHint = new QLabel(tr("返回数组，可用字符串或 {label, value}。可调用 ctx.var(\"变量名\")、"
+                                    "ctx.files.folders() 和 ctx.checksumModels()。"), &dialog);
+    scriptHint->setWordWrap(true);
+    scriptHint->setProperty("role", "note");
+    auto *allowCustom = new QCheckBox(tr("允许手动输入"), &dialog);
+    allowCustom->setChecked(input.allowCustom);
+    auto *convert = new QPushButton(tr("转为表达式"), &dialog);
+    auto *preview = new QPushButton(tr("预览候选值"), &dialog);
+    convert->setAutoDefault(false);
+    preview->setAutoDefault(false);
+    auto *previewList = new QTableWidget(0, 2, &dialog);
+    previewList->setHorizontalHeaderLabels({tr("显示名称"), tr("实际值")});
+    previewList->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    previewList->verticalHeader()->hide();
+    previewList->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    previewList->setMinimumHeight(110);
+    previewList->hide();
+    auto *previewMessage = new QLabel(&dialog);
+    previewMessage->setWordWrap(true);
+    previewMessage->hide();
+    const auto manualChoices = [choices] {
+        static const QRegularExpression separators(QStringLiteral("[,，]"));
+        QStringList result;
+        for (QString value : choices->text().split(separators, Qt::SkipEmptyParts)) {
+            value = value.trimmed();
+            if (!value.isEmpty() && !result.contains(value))
+                result.append(value);
+        }
+        return result;
     };
-    syncSource();
-    connect(source, &QComboBox::currentIndexChanged, &dialog, syncSource);
     auto *minimum = new QLineEdit(input.min ? QString::number(*input.min, 'g', 15) : QString(), &dialog);
     minimum->setPlaceholderText(tr("不限"));
     auto *maximum = new QLineEdit(input.max ? QString::number(*input.max, 'g', 15) : QString(), &dialog);
     maximum->setPlaceholderText(tr("不限"));
-    auto *note = new QLabel(tr("最小值、最大值填了，这个变量就只能填数字。可选值和范围只能设一种"), &dialog);
-    note->setProperty("role", "note");
-    note->setWordWrap(true);
-    HelpText::attach(note);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("确定"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     auto *form = new QFormLayout(&dialog);
     form->addRow(ask);
     form->addRow(tr("提示文字"), label);
     form->addRow(tr("可选值来源"), source);
     form->addRow(tr("可选值"), choices);
+    form->addRow(tr("候选值表达式"), script);
+    form->addRow(scriptHint);
+    form->addRow(convert, preview);
+    form->addRow(allowCustom);
+    form->addRow(previewMessage);
+    form->addRow(previewList);
     form->addRow(tr("最小值"), minimum);
     form->addRow(tr("最大值"), maximum);
-    form->addRow(note);
     form->addRow(buttons);
+    const auto syncSource = [&] {
+        const QString from = source->currentData().toString();
+        const bool manual = from.isEmpty();
+        const bool scripted = from == scriptSource;
+        const bool hasChoices = !manual || !manualChoices().isEmpty();
+        form->setRowVisible(choices, manual);
+        form->setRowVisible(script, scripted);
+        scriptHint->setVisible(scripted);
+        convert->setVisible(!scripted);
+        allowCustom->setVisible(hasChoices);
+        form->setRowVisible(minimum, !hasChoices);
+        form->setRowVisible(maximum, !hasChoices);
+        previewList->hide();
+        previewMessage->hide();
+    };
+    connect(source, &QComboBox::currentIndexChanged, &dialog, syncSource);
+    connect(choices, &QLineEdit::textChanged, &dialog, syncSource);
+    syncSource();
+    connect(convert, &QPushButton::clicked, &dialog, [&] {
+        const QString from = source->currentData().toString();
+        QString text;
+        if (from == QLatin1String("fileFolders"))
+            text = QStringLiteral("return ctx.files.folders();");
+        else if (from == QLatin1String("checksumModels"))
+            text = QStringLiteral("return ctx.checksumModels();");
+        else
+            text = QStringLiteral("return %1;").arg(QString::fromUtf8(
+                QJsonDocument(QJsonArray::fromStringList(manualChoices())).toJson(QJsonDocument::Compact)));
+        script->setPlainText(text);
+        source->setCurrentIndex(source->findData(scriptSource));
+        script->setFocus();
+    });
+    const auto resolve = [&] {
+        Automation::VariableInput candidate;
+        const QString from = source->currentData().toString();
+        if (from == scriptSource) {
+            candidate.choicesScript = script->toPlainText().trimmed();
+            if (candidate.choicesScript.isEmpty()) {
+                candidate.choiceError = tr("请输入候选值表达式");
+                return candidate;
+            }
+        } else if (!from.isEmpty()) {
+            candidate.choicesFrom = from;
+        } else {
+            candidate.choices = manualChoices();
+        }
+        return Automation::resolveVariableChoices(candidate, m_store->variables());
+    };
+    const auto showPreview = [&](const Automation::VariableInput &candidate) {
+        previewMessage->setText(candidate.choiceError.isEmpty()
+                                    ? tr("当前有 %n 个候选值", nullptr, candidate.choices.size())
+                                    : candidate.choiceError);
+        previewMessage->show();
+        previewList->setRowCount(candidate.choices.size());
+        for (qsizetype i = 0; i < candidate.choices.size(); ++i) {
+            const QString &value = candidate.choices.at(i);
+            previewList->setItem(i, 0, new QTableWidgetItem(candidate.choiceLabels.value(value, value)));
+            previewList->setItem(i, 1, new QTableWidgetItem(value));
+        }
+        previewList->setVisible(!candidate.choices.isEmpty());
+    };
+    connect(preview, &QPushButton::clicked, &dialog, [&] { showPreview(resolve()); });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        if (source->currentData().toString() == scriptSource) {
+            const auto candidate = resolve();
+            if (!candidate.choiceError.isEmpty()) {
+                showPreview(candidate);
+                return;
+            }
+        }
+        dialog.accept();
+    });
     if (dialog.exec() != QDialog::Accepted)
         return;
 
     QJsonObject variables = m_store->toJson().value("variables").toObject();
     QJsonObject object = variables.value(name).isObject() ? variables.value(name).toObject()
                                                           : QJsonObject{{"value", variables.value(name)}};
-    for (const char *key : {"ask", "label", "choices", "choicesFrom", "min", "max", "fileBy"})
+    for (const char *key : {"ask", "label", "choices", "choicesFrom", "choicesScript", "allowCustom", "min", "max", "fileBy"})
         object.remove(QLatin1String(key));  // 保留("static")不在这里改：控件绑定了就保留
     if (ask->isChecked())
         object.insert("ask", true);
     if (!label->text().trimmed().isEmpty())
         object.insert("label", label->text().trimmed());
-    static const QRegularExpression separators(QStringLiteral("[,，]"));
-    QJsonArray list;
-    for (const QString &choice : choices->text().split(separators, Qt::SkipEmptyParts))
-        if (!choice.trimmed().isEmpty()) list.append(choice.trimmed());
-    if (const QString from = source->currentData().toString(); !from.isEmpty())
+    const auto list = manualChoices();
+    const QString from = source->currentData().toString();
+    if (from == scriptSource)
+        object.insert("choicesScript", script->toPlainText().trimmed());
+    else if (!from.isEmpty())
         object.insert("choicesFrom", from);
     else if (!list.isEmpty())
-        object.insert("choices", list);
+        object.insert("choices", QJsonArray::fromStringList(list));
+    if ((!from.isEmpty() || !list.isEmpty()) && allowCustom->isChecked())
+        object.insert("allowCustom", true);
     // 范围：填了不是数字的，原样写成文字，读配置时会说清楚哪里不对
     for (const auto &[key, edit] : {std::pair{"min", minimum}, std::pair{"max", maximum}}) {
         const QString text = edit->text().trimmed();
-        if (text.isEmpty())
+        if (!from.isEmpty() || !list.isEmpty() || text.isEmpty())
             continue;
         bool ok = false;
         const double number = text.toDouble(&ok);

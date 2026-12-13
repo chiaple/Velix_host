@@ -44,6 +44,7 @@ const QSet<QString> &keywords()
         QStringLiteral("add"),       QStringLiteral("remove"),      QStringLiteral("remove_prefix"),
         QStringLiteral("on_conflict"), QStringLiteral("skip"),      QStringLiteral("move"),     QStringLiteral("suffix"),
         QStringLiteral("ask"),       QStringLiteral("label"),       QStringLiteral("choices"),
+        QStringLiteral("choices_js"), QStringLiteral("allow_custom"),
         QStringLiteral("checksum_models"), QStringLiteral("file_folders"),
         QStringLiteral("subfolders"), QStringLiteral("newest"),     QStringLiteral("oldest"),
         QStringLiteral("refresh"),   QStringLiteral("no_download"), QStringLiteral("sort"),

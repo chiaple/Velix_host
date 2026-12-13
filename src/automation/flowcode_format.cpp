@@ -607,7 +607,9 @@ QString format(const Flow &flow)
             line += QStringLiteral(" ask");
         if (!decl.label.isEmpty())
             line += QStringLiteral(" label %1").arg(quote(decl.label));
-        if (!decl.choicesFrom.isEmpty()) {
+        if (!decl.choicesScript.isEmpty()) {
+            line += QStringLiteral(" choices_js %1").arg(quote(decl.choicesScript));
+        } else if (!decl.choicesFrom.isEmpty()) {
             line += QStringLiteral(" choices(%1)").arg(choiceSourceCodeName(decl.choicesFrom));
         } else if (!decl.choices.isEmpty()) {
             QStringList quoted;
@@ -615,6 +617,8 @@ QString format(const Flow &flow)
                 quoted.append(quote(choice));
             line += QStringLiteral(" choices(%1)").arg(quoted.join(QStringLiteral(", ")));
         }
+        if (decl.allowCustom)
+            line += QStringLiteral(" allow_custom");
         lines.append(line);
     }
     for (const auto &[lName, init] : flow.locals) {

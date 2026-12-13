@@ -92,6 +92,21 @@
   编辑步骤、规则时：条件的目标值旁边「变量 ▾」选一个，那一格就变成「变量 X · 现在是 …」(✕ 退回手写)；
   发送内容、日志旁边的「变量 ▾」在光标处插入，可以跟别的字拼在一起。流程编辑窗口的卡片上，变量显示成变量名加现在的值
 
+#### 用 JavaScript 生成候选值
+
+在变量的设置里，选「JavaScript 表达式」。写一段带 `return` 的代码，用「预览候选值」查看显示名称和实际保存的值。
+
+```js
+const root = ctx.var("CUSTOMER") + "/固件";
+return ctx.files.folders()
+  .filter(path => path === root || path.startsWith(root + "/"))
+  .map(path => ({ label: path.slice(root.length + 1) || "固件根目录", value: path }));
+```
+
+表达式返回数组，成员可以是单独的值或 `{label, value}` 对象。通过 `ctx.var(name)` 读取变量，`ctx.checksumModels()` 读取校验模型名称。
+运行前的同一张表单里修改其他变量时，候选值会重新计算。勾选「允许手动输入」可把候选值作为建议。
+JSON 用 `choicesScript` 保存代码，`allowCustom: true` 开启手输。流程代码视图对应 `choices_js "return [...]"` 和 `allow_custom`。
+
 ## 3. 流程
 
 ```json

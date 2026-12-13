@@ -97,6 +97,13 @@ public:
                     } else if (consumeIdent(QStringLiteral("label"))) {
                         if (!readScalar(&decl.label))
                             return false;
+                    } else if (consumeIdent(QStringLiteral("allow_custom"))) {
+                        decl.allowCustom = true;
+                    } else if (consumeIdent(QStringLiteral("choices_js"))) {
+                        if (!readString(&decl.choicesScript, QObject::tr("候选值表达式")))
+                            return false;
+                        if (decl.choicesScript.trimmed().isEmpty())
+                            return fail(line, QObject::tr("choices_js 需要非空的 JavaScript"));
                     } else if (consumeIdent(QStringLiteral("choices"))) {
                         if (!expectSymbol(QStringLiteral("(")))
                             return false;
@@ -130,10 +137,12 @@ public:
                     if (other.name == decl.name)
                         return fail(line, QObject::tr("变量 %1 重复声明").arg(decl.name));
                 }
-                if (decl.choicesFrom == QLatin1String("checksumModels") && !decl.value.isEmpty()
+                if (!decl.choicesScript.isEmpty() && (!decl.choicesFrom.isEmpty() || !decl.choices.isEmpty()))
+                    return fail(line, QObject::tr("choices_js 和 choices 只能写一种"));
+                if (!decl.allowCustom && decl.choicesFrom == QLatin1String("checksumModels") && !decl.value.isEmpty()
                     && !choiceSourceValues(decl.choicesFrom).contains(decl.value))
                     return fail(line, QObject::tr("变量 %1 的值「%2」不在可选值中").arg(decl.name, decl.value));
-                if (!decl.choices.isEmpty() && !decl.value.isEmpty() && !decl.choices.contains(decl.value))
+                if (!decl.allowCustom && !decl.choices.isEmpty() && !decl.value.isEmpty() && !decl.choices.contains(decl.value))
                     return fail(line, QObject::tr("变量 %1 的值「%2」不在可选值中").arg(decl.name, decl.value));
                 flow.variables.append(decl);
                 continue;

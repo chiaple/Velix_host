@@ -246,6 +246,8 @@ struct VariableDecl
     QString label;
     QStringList choices;
     QString choicesFrom;  // 可选值来源(配置里的写法，如 checksumModels)，代替 choices
+    QString choicesScript = {};
+    bool allowCustom = false;
 };
 
 struct Flow

@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QTest>
 #include <QTcpSocket>
 #include <QTcpServer>
@@ -374,6 +375,7 @@ private slots:
     void fileOperationSteps();
     void modbusStep();
     void varDeclarations();
+    void scriptChoicesResolveAndRoundTrip();
     void flowNeedsDeviceCheck();
 };
 
@@ -4761,6 +4763,56 @@ void TestAutomation::varDeclarations()
     QVERIFY(!FlowCode::parse(QStringLiteral("flow F {\n    var A = \"CRC-99\" choices(checksum_models)\n}\n"), &flow, &error, &line));
     QVERIFY(!live.load(QJsonObject{{"variables", QJsonObject{{"X", QJsonObject{{"value", ""}, {"choicesFrom", "colors"}}}}}},
                        nullptr, &errors));
+}
+
+void TestAutomation::scriptChoicesResolveAndRoundTrip()
+{
+    FileStore files;
+    files.addFolder("A");
+    files.addFolder("Flash", "A");
+    files.addFolder("B");
+    files.addFolder("Flash", "B");
+    setChoiceSourceFiles(&files);
+    const auto resetSource = qScopeGuard([] { setChoiceSourceFiles(nullptr); });
+    const QString script = QStringLiteral("const root = ctx.var('CUSTOMER') + '/';\n"
+                                          "return ctx.files.folders().filter(p => p.startsWith(root))"
+                                          ".map(p => ({label: p.slice(root.length), value: p}));");
+    Flow flow;
+    QString error;
+    QVERIFY(FlowCode::parse(QStringLiteral("flow F {\nlog \"${DIR}\"\n}\n"), &flow, &error));
+    flow.variables = {{"CUSTOMER", "A", true, {}, {}, {}, {}, false},
+                      {"DIR", "A/Flash", true, {}, {}, {}, script, false}};
+    Flow parsed;
+    QVERIFY2(FlowCode::parse(FlowCode::format(flow), &parsed, &error), qPrintable(error));
+    QCOMPARE(parsed.variables.at(1).choicesScript, script);
+    QJsonObject config{{"flows", QJsonArray{parsed.toJson()}}};
+    AutomationStore::mergeDeclarations(config, parsed.variables);
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    auto input = store.variableInput("DIR");
+    QVERIFY2(input.choiceError.isEmpty(), qPrintable(input.choiceError));
+    QCOMPARE(input.choices, (QStringList{"A/Flash"}));
+    QCOMPARE(input.choiceLabels.value("A/Flash"), QStringLiteral("Flash"));
+    QCOMPARE(store.askVariables("F"), (QStringList{"CUSTOMER", "DIR"}));
+    QCOMPARE(store.declarationsFor(*store.findFlow("F")).size(), 2);
+    QVERIFY(!store.setVariableValues({{"CUSTOMER", "B"}, {"DIR", "A/Flash"}}));
+    QVERIFY(store.setVariableValues({{"CUSTOMER", "B"}, {"DIR", "B/Flash"}}, &error));
+    QCOMPARE(store.variableInput("DIR").choices, (QStringList{"B/Flash"}));
+    QVERIFY(store.load(store.toJson(), nullptr, &errors));
+    QCOMPARE(store.variableInput("DIR").choicesScript, script);
+
+    input = {};
+    input.choicesScript = QStringLiteral("return [];");
+    QVERIFY(!resolveVariableChoices(input, {}).check("manual").isEmpty());
+    input.allowCustom = true;
+    QVERIFY(resolveVariableChoices(input, {}).check("manual").isEmpty());
+    input.choicesScript = QStringLiteral("while (true) {}");
+    QVERIFY(!resolveVariableChoices(input, {}).choiceError.isEmpty());
+    input.choicesScript = QStringLiteral("return ['ok', {}];");
+    const auto invalid = resolveVariableChoices(input, {});
+    QVERIFY(!invalid.choiceError.isEmpty());
+    QVERIFY(invalid.choices.isEmpty());
 }
 
 // 不用连接设备就能运行的流程：没有发送、等待、传输、通道发送(子流程里也没有)

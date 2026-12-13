@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -40,10 +41,21 @@ struct VariableInput
     QString choicesFrom;    // 可选值来源，见 choiceSourceValues
     std::optional<double> min;
     std::optional<double> max;
-    bool isDefault() const { return !ask && label.isEmpty() && choices.isEmpty() && choicesFrom.isEmpty() && !min && !max; }
+    QString choicesScript;
+    bool allowCustom = false;
+    QHash<QString, QString> choiceLabels;  // 候选值 → 显示名称
+    QString choiceError;
+    QStringList choiceDependencies;
+    bool isDefault() const
+    {
+        return !ask && label.isEmpty() && choices.isEmpty() && choicesFrom.isEmpty() && choicesScript.isEmpty()
+               && !allowCustom && !min && !max;
+    }
     // 这个值能不能用：不在可选值里、不是数字、超出范围时返回原因，能用返回空
     QString check(const QString &value) const;
 };
+
+VariableInput resolveVariableChoices(VariableInput input, const Variables &variables);
 
 // 所有规则和流程，以及"流程运行时手动发送怎么办"。存在 workspace.json 的 "automation" 里：
 // {"manualSend": "ask", "onConnect": {"flow": "Boot", "delayMs": 500}, "variables": {...}, "rules": [...], "flows": [...]}
@@ -75,7 +87,7 @@ public:
     const Variables &variables() const { return m_variables; }
     // 变量怎么填(运行前问、下拉、数字范围)，没设过的是默认(随便填)
     // 可选值来源(choicesFrom)在这里展开成当前的列表
-    VariableInput variableInput(const QString &name) const;
+    VariableInput variableInput(const QString &name, const Variables &overrides = {}) const;
     // 运行这个流程前要问的变量：流程(连同它调用的子流程)里用到的、设了 "ask" 的，按名字排
     QStringList askVariables(const QString &flowId) const;
     // 一次改几个变量的值(运行前问到的)：先查能不能用，有一个不行就都不改、返回 false；
@@ -143,6 +155,7 @@ private:
     Variables m_variables;
     QSet<QString> m_keptVariables;
     QMap<QString, VariableInput> m_variableInputs;  // 只存不是默认的
+    QStringList withChoiceDependencies(QStringList names) const;
     QList<Rule> m_runtimeRules;
     QList<Flow> m_runtimeFlows;
     // 改了会影响运行用的那份(读配置时就代入)的变量：规则里写了 ${名字} 的，
