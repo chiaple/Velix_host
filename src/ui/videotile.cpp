@@ -7,6 +7,7 @@
 #include "ui/localmediaserver.h"
 #include "ui/theme.h"
 
+#include <QActionGroup>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDebug>
@@ -49,6 +50,7 @@
 
 #ifdef VELIX_HAS_MULTIMEDIA
 #include <QAudioOutput>
+#include <QMediaMetaData>
 #include <QMediaPlayer>
 #include <QVideoFrame>
 #include <QVideoSink>
@@ -665,6 +667,15 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     m_state->guiConvert = [this](const QVideoFrame &frame) { convertFrameOnGuiThread(frame); };
 #endif
 
+    m_subtitle = new QLabel(m_surface);
+    m_subtitle->setObjectName("videoSubtitle");
+    m_subtitle->setTextFormat(Qt::PlainText);
+    m_subtitle->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_subtitle->setAlignment(Qt::AlignCenter);
+    m_subtitle->setWordWrap(true);
+    m_subtitle->setStyleSheet(QStringLiteral("color: white; background: rgba(0,0,0,170); padding: 3px 8px; border-radius: 4px;"));
+    m_subtitle->hide();
+
     m_toast = new QLabel(m_surface);
     m_toast->setObjectName(QStringLiteral("videoToast"));
     m_toast->setAlignment(Qt::AlignCenter);
@@ -725,6 +736,7 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     m_sink = new QVideoSink(this);
     m_player->setAudioOutput(m_audio);
     m_player->setVideoSink(m_sink);
+    connect(m_sink, &QVideoSink::subtitleTextChanged, this, &VideoTile::updateSubtitle);
     if (!m_player->isAvailable()) {
         qWarning().noquote() << QStringLiteral("视频播放器：QMediaPlayer 不可用，未找到 Qt Multimedia 解码后端插件");
         m_surface->placeholder = tr("未找到视频解码后端，请检查 Qt Multimedia / FFmpeg 插件");
@@ -754,6 +766,8 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     });
     connect(m_player, &QMediaPlayer::durationChanged, this, [this] { updateTimeLabels(); });
     connect(m_player, &QMediaPlayer::positionChanged, this, [this](qint64) {
+        if (m_subtitleTrack == -2)
+            updateSubtitle();
         updateTimeLabels();
         if (m_player->playbackState() == QMediaPlayer::PlayingState
             && QDateTime::currentMSecsSinceEpoch() - m_lastPositionSave > 3000)
@@ -931,6 +945,13 @@ void VideoTile::buildControls()
             requestRatio();
     });
     QToolButton *snapshot = makeButton(QStringLiteral("video-camera"), tr("截图（将当前帧保存为 PNG）"), [this] { takeSnapshot(); });
+    m_subtitleButton = makeButton("video-subtitles", tr("字幕"), [this] {
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        fillSubtitleMenu(menu);
+        menu->popup(m_subtitleButton->mapToGlobal(QPoint(0, -menu->sizeHint().height())));
+    });
+    m_subtitleButton->setAccessibleName(tr("字幕"));
     m_muteButton = makeStateButton(tr("静音"), [this] {
         m_muted = !m_muted;
         applyPrefs();
@@ -950,7 +971,8 @@ void VideoTile::buildControls()
     buttons->addWidget(m_volume);
     layout->addLayout(buttons);
     // 控件窄时放不下：先收起不常用的(排在前面的先收)
-    m_collapsible = {m_volume, m_ratioButton, m_fitButton, m_mirrorButton, snapshot, m_rate, m_loopButton, m_favoriteButton, prev, next};
+    m_collapsible = {m_volume, m_ratioButton, m_fitButton, m_mirrorButton, snapshot, m_rate, m_loopButton,
+                     m_favoriteButton, prev, next, m_subtitleButton};
     connect(Theme::notifier(), &Theme::Notifier::changed, this, &VideoTile::updateFavoriteButton);
     updateFavoriteButton();
 
@@ -1291,6 +1313,8 @@ void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &l
 {
     m_restoreFileId.clear();
     savePosition();  // 换之前记下旧视频的位置
+    m_externalSubtitles = {};
+    selectSubtitle(-1);
     m_source = url;
     m_sourceKey = key;
     m_sourceLabel = label;
@@ -1334,6 +1358,16 @@ void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &l
     if (m_player->source() == url)
         m_player->setSource(QUrl());
     m_player->setSource(url);
+    if (url.isLocalFile()) {
+        const QFileInfo video(url.toLocalFile());
+        for (const auto &suffix : {QStringLiteral(".srt"), QStringLiteral(".vtt")}) {
+            const QString path = video.dir().filePath(video.completeBaseName() + suffix);
+            if (m_externalSubtitles.load(path)) {
+                selectSubtitle(-2);
+                break;
+            }
+        }
+    }
     const auto status = m_player->mediaStatus();
     if (!m_mediaOpened && (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia))
         handleMediaOpened();
@@ -1656,6 +1690,7 @@ void VideoTile::chromeOpacityChanged(double opacity)
     m_barOpacity->setEnabled(bar < 1.0);  // 完全显示时不走离屏绘制
     if (bar <= 0.0 && m_bar->isVisible()) {
         m_bar->hide();
+        layoutSubtitle();
         setGlassActive(false);
     }
     m_surface->update();
@@ -1817,6 +1852,7 @@ void VideoTile::layoutOverlays()
         if (!m_picker->isHidden())
             updatePickerGlass();
     }
+    layoutSubtitle();
     if (m_toast && m_toast->isVisible()) {
         const int width = qMin(area.width() - 24, m_toast->fontMetrics().horizontalAdvance(m_toast->text()) + 32);
         const int height = m_toast->heightForWidth(width) > 0 ? m_toast->heightForWidth(width) + 12 : 30;
@@ -1916,6 +1952,11 @@ bool VideoTile::eventFilter(QObject *watched, QEvent *event)
             const QUrl url = drop->mimeData()->urls().value(0);
             if (url.isLocalFile()) {
                 drop->acceptProposedAction();
+                const auto suffix = QFileInfo(url.toLocalFile()).suffix().toLower();
+                if (suffix == "srt" || suffix == "vtt") {
+                    loadSubtitle(url.toLocalFile());
+                    return true;
+                }
                 m_lastFileId.clear();
                 const QString name = QFileInfo(url.toLocalFile()).fileName();
                 loadSource(url, QStringLiteral("src:") + name, name, true);
@@ -1930,10 +1971,109 @@ bool VideoTile::eventFilter(QObject *watched, QEvent *event)
     return Tile::eventFilter(watched, event);
 }
 
+void VideoTile::fillSubtitleMenu(QMenu *menu)
+{
+    auto *group = new QActionGroup(menu);
+    const auto addTrack = [this, menu, group](const QString &name, int track) {
+        QAction *action = menu->addAction(name, this, [this, track] { selectSubtitle(track); });
+        group->addAction(action);
+        action->setCheckable(true);
+        action->setChecked(m_subtitleTrack == track);
+        action->setData(track);
+    };
+    addTrack(tr("关闭字幕"), -1);
+#ifdef VELIX_HAS_MULTIMEDIA
+    const auto tracks = m_player->subtitleTracks();
+    for (int i = 0; i < tracks.size(); ++i) {
+        const auto &meta = tracks.at(i);
+        QString title = meta.stringValue(QMediaMetaData::Title);
+        if (title.isEmpty())
+            title = meta.stringValue(QMediaMetaData::Language);
+        QString name = tr("内嵌字幕 %1").arg(i + 1);
+        if (!title.isEmpty())
+            name += QStringLiteral(" · ") + title.replace("&", "&&");
+        addTrack(name, i);
+    }
+#endif
+    if (!m_externalSubtitles.fileName().isEmpty())
+        addTrack(m_externalSubtitles.fileName().replace("&", "&&"), -2);
+    menu->addSeparator();
+    menu->addAction(tr("加载字幕文件…"), this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("加载字幕文件"),
+            m_source.isLocalFile() ? QFileInfo(m_source.toLocalFile()).absolutePath() : QString(),
+            tr("字幕文件 (*.srt *.vtt)"));
+        if (!path.isEmpty())
+            loadSubtitle(path);
+    });
+}
+
+void VideoTile::loadSubtitle(const QString &path)
+{
+    if (!hasSource()) {
+        showToast(tr("请先打开视频"), true);
+        return;
+    }
+    if (!m_externalSubtitles.load(path)) {
+        showToast(tr("无法读取字幕，请使用不超过 4 MB 的 UTF-8 SRT 或 WebVTT 文件"), true);
+        return;
+    }
+    selectSubtitle(-2);
+}
+
+void VideoTile::selectSubtitle(int track)
+{
+    m_subtitleTrack = track;
+#ifdef VELIX_HAS_MULTIMEDIA
+    m_player->setActiveSubtitleTrack(track < 0 ? -1 : track);
+#endif
+    m_subtitleButton->setProperty("active", track != -1);
+    Theme::repolish(m_subtitleButton);
+    updateSubtitle();
+}
+
+void VideoTile::updateSubtitle()
+{
+    QString text;
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (m_subtitleTrack == -2)
+        text = m_externalSubtitles.textAt(m_player->position());
+    else if (m_subtitleTrack >= 0)
+        text = m_sink->subtitleText();
+#endif
+    if (m_subtitle->text() == text)
+        return;
+    m_subtitle->setText(text);
+    layoutSubtitle();
+}
+
+void VideoTile::layoutSubtitle()
+{
+    if (!m_subtitle || !m_picker || !m_bar)
+        return;
+    const int bottom = (m_bar->isHidden() ? m_surface->height() : m_bar->y()) - 10;
+    const int maxWidth = m_surface->width() - 24;
+    if (m_subtitle->text().isEmpty() || !m_picker->isHidden() || bottom < 18 || maxWidth < 30) {
+        m_subtitle->hide();
+        return;
+    }
+    QFont font = m_subtitle->font();
+    font.setPixelSize(qBound(13, m_surface->height() / 23, 42));
+    font.setWeight(QFont::DemiBold);
+    m_subtitle->setFont(font);
+    const int width = qMin(maxWidth, m_subtitle->fontMetrics().size(Qt::TextExpandTabs, m_subtitle->text()).width() + 24);
+    const int height = qMin(bottom, m_subtitle->heightForWidth(width) + 2);
+    m_subtitle->setGeometry((m_surface->width() - width) / 2, bottom - height, width, height);
+    m_subtitle->show();
+}
+
 void VideoTile::fillContextMenu(QMenu *menu)
 {
     menu->addAction(tr("选择视频…"), this, [this] { showPicker(true); });
     menu->addAction(tr("打开文件…"), this, &VideoTile::openLocalFile);
+    auto *subtitles = menu->addMenu(tr("字幕"));
+    subtitles->setObjectName("videoSubtitleMenu");
+    subtitles->setEnabled(hasSource());
+    fillSubtitleMenu(subtitles);
     QAction *snapshot = menu->addAction(tr("截图…"), this, &VideoTile::takeSnapshot);
     snapshot->setEnabled(hasSource());
     menu->addSeparator();

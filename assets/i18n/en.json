@@ -1,4 +1,12 @@
 {
+ "字幕": "Subtitles",
+ "关闭字幕": "Subtitles off",
+ "内嵌字幕 %1": "Subtitle track %1",
+ "加载字幕文件…": "Load subtitle file…",
+ "加载字幕文件": "Load subtitle file",
+ "字幕文件 (*.srt *.vtt)": "Subtitles (*.srt *.vtt)",
+ "请先打开视频": "Open a video first",
+ "无法读取字幕，请使用不超过 4 MB 的 UTF-8 SRT 或 WebVTT 文件": "Cannot read subtitles. Use a UTF-8 SRT or WebVTT file up to 4 MB.",
  "对话选项": "Chat options",
  "今天想做什么？": "What would you like to do?",
  "复制代码": "Copy code",

@@ -1,4 +1,7 @@
 #include <QTest>
+#include <QMenu>
+#include <QMimeData>
+#include <QDropEvent>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
@@ -11,6 +14,7 @@
 #include <QSlider>
 #include <QToolButton>
 #ifdef VELIX_HAS_MULTIMEDIA
+#include <QMediaMetaData>
 #include <QMediaPlayer>
 #endif
 #include <QStandardPaths>
@@ -24,6 +28,7 @@ class ExposedVideoTile : public VideoTile
 public:
     using VideoTile::VideoTile;
     using VideoTile::loadSettings;
+    using VideoTile::fillContextMenu;
     using VideoTile::saveSettings;
 };
 
@@ -31,6 +36,8 @@ class TestVideoTile : public QObject
 {
     Q_OBJECT
 private slots:
+    void subtitleTiming();
+    void switchesSubtitles();
     void scalesFrames();
     void glassFadesTowardsMiddle();
     void pickerGlassSurroundsColumn();
@@ -39,6 +46,116 @@ private slots:
     void playsFileAreaVideo();
     void showsLoadingWhileOpening();
 };
+
+void TestVideoTile::subtitleTiming()
+{
+    QTemporaryDir dir;
+    QFile file(dir.filePath("demo.vtt"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("WEBVTT\r\n\r\ncue-2\r\n00:01.500 --> 00:02.000 align:center\r\n<b>字幕</b>\r\n\r\n"
+               "00:00:00.100 --> 00:00:02.500\r\nHello &amp; hi\r\nline 2\r\n");
+    file.close();
+    VideoSubtitles track;
+    QVERIFY(track.load(file.fileName()));
+    QCOMPARE(track.textAt(99), QString());
+    QCOMPARE(track.textAt(1500), QStringLiteral("Hello & hi\nline 2\n字幕"));
+    QCOMPARE(track.textAt(2000), QStringLiteral("Hello & hi\nline 2"));
+    QCOMPARE(track.textAt(2500), QString());
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("invalid");
+    file.close();
+    QVERIFY(!track.load(file.fileName()));
+    QCOMPARE(track.textAt(100), QStringLiteral("Hello & hi\nline 2"));
+}
+
+void TestVideoTile::switchesSubtitles()
+{
+#ifndef VELIX_HAS_MULTIMEDIA
+    QSKIP("没有 Qt Multimedia");
+#else
+    const auto ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+    if (ffmpeg.isEmpty())
+        QSKIP("没有 ffmpeg");
+    QTemporaryDir dir;
+    QFile embedded(dir.filePath("track.srt"));
+    QVERIFY(embedded.open(QIODevice::WriteOnly));
+    embedded.write("1\n00:00:01,000 --> 00:00:04,000\nEmbedded\n");
+    embedded.close();
+    const auto movie = dir.filePath("clip.test.mkv");
+    QProcess process;
+    process.start(ffmpeg, {"-v", "error", "-f", "lavfi", "-i", "color=black:size=160x90:duration=5",
+                           "-i", embedded.fileName(), "-c:s", "srt", movie});
+    QVERIFY(process.waitForFinished(30000));
+    QCOMPARE(process.exitCode(), 0);
+    QFile sidecar(dir.filePath("clip.test.srt"));
+    QVERIFY(sidecar.open(QIODevice::WriteOnly));
+    sidecar.write("1\n00:00:00,000 --> 00:00:02,000\n第一行\n\n2\n00:00:02,000 --> 00:00:04,500\n第二行\n");
+    sidecar.close();
+
+    FileStore files;
+    FileEntry entry;
+    entry.id = "sub1";
+    entry.name = "subtitles";
+    entry.path = movie;
+    files.add(entry);
+    ExposedVideoTile tile("video", &files);
+    tile.resize(480, 300);
+    tile.show();
+    QVERIFY(tile.playFile(entry.id));
+    auto *player = tile.findChild<QMediaPlayer *>();
+    auto *label = tile.findChild<QLabel *>("videoSubtitle");
+    QVERIFY(player && label);
+    QTRY_COMPARE(player->playbackState(), QMediaPlayer::PlayingState);
+    QTRY_COMPARE(player->subtitleTracks().size(), 1);
+    player->pause();
+    player->setPosition(2300);
+    QTRY_COMPARE(label->text(), QStringLiteral("第二行"));
+    QVERIFY(label->isVisible() && label->height() >= label->fontMetrics().height());
+    QMenu menu;
+    tile.fillContextMenu(&menu);
+    auto *subs = menu.findChild<QMenu *>("videoSubtitleMenu");
+    QVERIFY(subs);
+    const auto actions = subs->actions();
+    QVERIFY(actions.size() >= 5);
+    QVERIFY(actions.at(2)->isChecked());
+    actions.at(0)->trigger();
+    QVERIFY(!label->isVisible());
+    player->setPosition(200);
+    actions.at(2)->trigger();
+    QCOMPARE(label->text(), QStringLiteral("第一行"));
+    actions.at(1)->trigger();
+    QCOMPARE(player->activeSubtitleTrack(), 0);
+    player->play();
+    QTRY_VERIFY_WITH_TIMEOUT(label->text().contains("Embedded"), 3000);
+    actions.at(2)->trigger();
+    QCOMPARE(player->activeSubtitleTrack(), -1);
+    QTRY_COMPARE(label->text(), QStringLiteral("第一行"));
+    // 将字幕拖入播放区，不应把字幕当成新视频。
+    player->pause();
+    player->setPosition(1500);
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(embedded.fileName())});
+    auto *surface = tile.findChild<QWidget *>("videoSurface");
+    QVERIFY(surface);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    QDragEnterEvent enter(QPointF(20, 20), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+#else
+    QDragEnterEvent enter(QPoint(20, 20), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+#endif
+    QCoreApplication::sendEvent(surface, &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(QPointF(20, 20), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(surface, &drop);
+    QCOMPARE(player->source(), QUrl::fromLocalFile(movie));
+    QCOMPARE(label->text(), QStringLiteral("Embedded"));
+    entry.id = "sub2";
+    entry.path = dir.filePath("next.mkv");
+    QVERIFY(QFile::copy(movie, entry.path));
+    files.add(entry);
+    QVERIFY(tile.playFile(entry.id));
+    QVERIFY(label->text().isEmpty() && label->isHidden());
+#endif
+}
 
 void TestVideoTile::scalesFrames()
 {

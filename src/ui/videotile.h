@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/tile.h"
+#include "ui/videosubtitles.h"
 
 #include <QJsonObject>
 #include <QList>
@@ -85,6 +86,11 @@ protected:
 private:
     void buildPicker();
     void buildControls();
+    void fillSubtitleMenu(QMenu *menu);
+    void loadSubtitle(const QString &path);
+    void selectSubtitle(int track);
+    void updateSubtitle();
+    void layoutSubtitle();
     void layoutOverlays();
     void refreshFileList();
     void applyPrefs();
@@ -127,6 +133,10 @@ private:
     QListWidget *m_fileList = nullptr;
     QLineEdit *m_urlInput = nullptr;
     QPushButton *m_backButton = nullptr;
+    QLabel *m_subtitle = nullptr;
+    QToolButton *m_subtitleButton = nullptr;
+    VideoSubtitles m_externalSubtitles;
+    int m_subtitleTrack = -1; // -1 关闭，-2 外挂，非负为内嵌轨道编号
     QLabel *m_toast = nullptr;
     QTimer *m_toastTimer = nullptr;
     QTimer *m_busySpin = nullptr;

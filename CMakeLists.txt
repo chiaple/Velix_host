@@ -610,6 +610,7 @@ qt_add_executable(appVelixHost
     src/ui/nativeclip.h
     src/ui/videotile.h
     src/ui/videotile.cpp
+    src/ui/videosubtitles.cpp src/ui/videosubtitles.h
     src/ui/filebrowsertile.h
     src/ui/filebrowsertile.cpp
     src/ui/filebrowserdelegate.h
@@ -675,6 +676,23 @@ if(NOT EMSCRIPTEN)
 endif()
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取
+set(VELIX_VIDEO_ICONS
+    src/style/video-play.svg
+    src/style/video-pause.svg
+    src/style/video-prev.svg
+    src/style/video-next.svg
+    src/style/video-loop.svg
+    src/style/video-back.svg
+    src/style/video-go.svg
+    src/style/video-folder.svg
+    src/style/video-mirror.svg
+    src/style/video-fit.svg
+    src/style/video-ratio.svg
+    src/style/video-camera.svg
+    src/style/video-subtitles.svg
+    src/style/video-volume.svg
+    src/style/video-muted.svg
+)
 qt_add_resources(appVelixHost "theme"
     PREFIX "/"
     BASE src
@@ -708,20 +726,7 @@ qt_add_resources(appVelixHost "theme"
         src/style/folder.svg
         src/style/view-grid.svg
         src/style/view-list.svg
-        src/style/video-play.svg
-        src/style/video-pause.svg
-        src/style/video-prev.svg
-        src/style/video-next.svg
-        src/style/video-loop.svg
-        src/style/video-back.svg
-        src/style/video-go.svg
-        src/style/video-folder.svg
-        src/style/video-mirror.svg
-        src/style/video-fit.svg
-        src/style/video-ratio.svg
-        src/style/video-camera.svg
-        src/style/video-volume.svg
-        src/style/video-muted.svg
+        ${VELIX_VIDEO_ICONS}
 )
 
 # 窗口里用的图标(窗口标题栏、工具栏左上角的标志、启动画面的大 logo)，代码里用 ":/icon/app-icon.png" 这样的路径读取
@@ -1376,6 +1381,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
 
     qt_add_executable(tst_videotile tests/tst_videotile.cpp
         src/ui/videotile.cpp src/ui/videotile.h
+        src/ui/videosubtitles.cpp src/ui/videosubtitles.h
         src/ui/glass.cpp src/ui/glass.h
         src/ui/localmediaserver.cpp src/ui/localmediaserver.h
         src/ui/tile.cpp src/ui/tile.h
@@ -1389,7 +1395,8 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
         endif()
         target_compile_definitions(tst_videotile PRIVATE VELIX_HAS_MULTIMEDIA)
     endif()
-    qt_add_resources(tst_videotile "test_video_colors" PREFIX "/" BASE src FILES src/style/colors.json)
+    qt_add_resources(tst_videotile "test_video_colors" PREFIX "/" BASE src FILES
+        src/style/colors.json src/style/close.svg src/style/star.svg src/style/star-filled.svg ${VELIX_VIDEO_ICONS})
     add_test(NAME tst_videotile COMMAND tst_videotile)
 
     # 文件管理器控件：方格 / 列表、文件夹、搜索、收藏、缩略图(图片和视频)
