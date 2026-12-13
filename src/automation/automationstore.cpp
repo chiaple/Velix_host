@@ -215,11 +215,13 @@ QPointer<const FileStore> g_choiceFiles;
 
 void registerFileChoiceApis()
 {
-    registerChoiceApi({"ctx.files.folders()", "return ctx.files.folders();", "文件区目录路径",
+    registerChoiceApi({"ctx.files.folders()", "列出所有文件夹", "", "字符串数组",
+                       "return ctx.files.folders();", "文件区目录路径",
                        "() => read().slice()", {}, [] {
         return QJsonArray::fromStringList(choiceSourceValues("fileFolders"));
     }});
-    registerChoiceApi({"ctx.files.list()", "return ctx.files.list().map(f => f.name);", "文件列表，可传入目录路径",
+    registerChoiceApi({"ctx.files.list()", "获取文件列表", "[folder]", "对象数组",
+                       "return ctx.files.list().map(f => f.name);", "返回文件的 id、name、folder 和 tags。省略目录时获取全部文件。",
                        "folder => folder === undefined ? read().slice() : read().filter(f => f.folder === folder)", {}, [] {
         QJsonArray files;
         if (g_choiceFiles) {
@@ -231,7 +233,8 @@ void registerFileChoiceApis()
         }
         return files;
     }});
-    registerChoiceApi({"ctx.files.tags()", "return ctx.files.tags();", "去重标签，可传入目录路径",
+    registerChoiceApi({"ctx.files.tags()", "获取文件标签", "[folder]", "字符串数组",
+                       "return ctx.files.tags();", "返回指定目录下不重复的文件标签。省略目录时获取全部标签。",
                        R"JS(folder => {
                            const seen = new Set();
                            return ctx.files.list(folder).flatMap(f => f.tags).filter(tag => {
@@ -240,10 +243,12 @@ void registerFileChoiceApis()
                                return true;
                            });
                        })JS", {}, {}});
-    registerChoiceApi({"ctx.files.findByTag(\"75EF\")", "return ctx.files.findByTag(\"75EF\").map(f => f.name);",
+    registerChoiceApi({"ctx.files.findByTag(\"75EF\")", "按标签查找文件", "tag[, folder]", "对象数组",
+                       "return ctx.files.findByTag(\"75EF\").map(f => f.name);",
                        "按标签查找文件，可传入目录路径",
                        "(tag, folder) => ctx.files.list(folder).filter(f => f.tags.indexOf(tag) >= 0)", {}, {}});
-    registerChoiceApi({"ctx.files.extensions()", "return ctx.files.extensions();", "文件扩展名，含点号，可传入目录路径",
+    registerChoiceApi({"ctx.files.extensions()", "获取文件扩展名", "[folder]", "字符串数组",
+                       "return ctx.files.extensions();", "返回去重的小写扩展名（含点号）。省略目录时查询全部文件。",
                        R"JS(folder => {
                            const seen = new Set();
                            const result = [];
@@ -256,7 +261,7 @@ void registerFileChoiceApis()
                            });
                            return result;
                        })JS", {}, {}});
-    registerChoiceApi({"ctx.files.folderInfo(ctx.var(\"CRC_FOLDER\"))",
+    registerChoiceApi({"ctx.files.folderInfo(ctx.var(\"CRC_FOLDER\"))", "获取目录信息", "path", "对象或空值",
                        "return ctx.files.folders().filter(p => ctx.files.folderInfo(p).type === 'online');",
                        "目录属性和来源，找不到时返回 null",
                        "path => Object.prototype.hasOwnProperty.call(read(), path) ? read()[path] : null", {}, [] {

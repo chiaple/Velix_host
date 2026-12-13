@@ -14,6 +14,9 @@ namespace Automation {
 struct ChoiceApi
 {
     QString call;
+    QString title;
+    QString parameters; // 用于说明的形参，插入时仍使用 call 中的实参
+    QString resultType;
     QString example;
     QString help;
     QString function;

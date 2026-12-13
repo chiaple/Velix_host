@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -712,8 +713,17 @@ void TestAutomationUi::flowEditorFiltersFoldersWithGlobalExpression()
         for (const auto &api : choiceApis()) {
             auto *action = dialog->findChild<QAction *>(api.call);
             QVERIFY2(action, qPrintable(api.call));
+            QCOMPARE(action->text(), api.title);
+            const auto path = api.call.section('(', 0, 0);
+            QCOMPARE(action->data().toString(), path.section('.', -1) + "()");
+            QVERIFY(action->toolTip().contains(path + '(' + api.parameters + ')'));
+            QVERIFY(action->toolTip().contains(api.resultType));
             QVERIFY(action->toolTip().contains(api.example));
         }
+        auto *fileMenu = qobject_cast<QMenu *>(folders->parent());
+        QVERIFY(fileMenu);
+        QCOMPARE(fileMenu->title(), QStringLiteral("文件系统"));
+        QCOMPARE(fileMenu->menuAction()->data().toString(), QStringLiteral("ctx.files"));
         auto *completer = script->findChild<QCompleter *>();
         QVERIFY(completer);
         script->setFocus();

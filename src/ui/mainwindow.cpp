@@ -925,17 +925,20 @@ void MainWindow::changeEvent(QEvent *event)
 void MainWindow::registerChoiceApis()
 {
     using Automation::registerChoiceApi;
-    registerChoiceApi({"ctx.files.currentFolder()", "return ctx.files.tags(ctx.files.currentFolder());",
+    registerChoiceApi({"ctx.files.currentFolder()", "获取当前目录", "", "字符串",
+                       "return ctx.files.tags(ctx.files.currentFolder());",
                        "文件区当前打开的目录，根目录为空字符串", "() => read()", this,
                        [this] { return m_filePanel->folder(); }});
-    registerChoiceApi({"ctx.files.selected()", "return ctx.files.selected().map(f => f.name);",
+    registerChoiceApi({"ctx.files.selected()", "获取选中文件", "", "对象数组",
+                       "return ctx.files.selected().map(f => f.name);",
                        "当前选中的文件", R"JS(() => {
                            const ids = new Set(read());
                            return ctx.files.list().filter(f => ids.has(f.id));
                        })JS", this, [this] {
         return QJsonArray::fromStringList(m_filePanel->selectedFileIds());
     }});
-    registerChoiceApi({"ctx.channels.list()", "return ctx.channels.list().map(c => c.name);",
+    registerChoiceApi({"ctx.channels.list()", "获取通道列表", "", "对象数组",
+                       "return ctx.channels.list().map(c => c.name);",
                        "通道名称、编号、单位、地址及最近值", "() => read()", this, [this] {
         QJsonArray channels;
         for (int i = 0; i < m_store->count(); ++i) {
@@ -947,13 +950,14 @@ void MainWindow::registerChoiceApis()
         }
         return channels;
     }});
-    registerChoiceApi({"ctx.channels.value(\"CH0\")",
+    registerChoiceApi({"ctx.channels.value(\"CH0\")", "读取通道值", "nameOrIndex", "数字或空值",
                        "const value = ctx.channels.value(\"CH0\");\nreturn value == null ? [] : [value];",
                        "按名称或编号读取最近值，无有效数据时返回 null", R"JS(name => {
                            const channel = ctx.channels.list().find(c => c.name === name || c.index === name);
                            return channel && !channel.stale ? channel.value : null;
                        })JS", {}, {}});
-    registerChoiceApi({"ctx.connection.info()", "return [ctx.connection.info().kind];",
+    registerChoiceApi({"ctx.connection.info()", "获取连接信息", "", "对象",
+                       "return [ctx.connection.info().kind];",
                        "当前连接类型、状态和描述", "() => read()", this, [this] {
         auto *active = activeSource();
         auto *source = active ? active : connectingSource();
@@ -961,7 +965,8 @@ void MainWindow::registerChoiceApis()
         return QJsonObject{{"kind", currentPanel()->key()}, {"status", status},
                            {"description", source ? source->description() : QString()}};
     }});
-    registerChoiceApi({"ctx.modbus.registers()", "return ctx.modbus.registers().map(r => r.address);",
+    registerChoiceApi({"ctx.modbus.registers()", "列出已配置点位", "", "对象数组",
+                       "return ctx.modbus.registers().map(r => r.address);",
                        "Modbus 配置点位，地址从零开始", "() => read()", this, [this] {
         for (auto *panel : std::as_const(m_panels)) {
             if (auto *modbus = qobject_cast<ModbusPanel *>(panel))
@@ -969,7 +974,8 @@ void MainWindow::registerChoiceApis()
         }
         return QJsonArray{};
     }});
-    registerChoiceApi({"ctx.commands.list()", "return ctx.commands.list().map(c => c.name);",
+    registerChoiceApi({"ctx.commands.list()", "获取指令列表", "", "对象数组",
+                       "return ctx.commands.list().map(c => c.name);",
                        "快捷指令的名称和编号", "() => read()", this, [this] {
         QJsonArray commands;
         for (int i = 0; i < m_commands->count(); ++i) {
@@ -978,14 +984,16 @@ void MainWindow::registerChoiceApis()
         }
         return commands;
     }});
-    registerChoiceApi({"ctx.flows.list()", "return ctx.flows.list().map(f => ({label: f.name, value: f.id}));",
+    registerChoiceApi({"ctx.flows.list()", "获取流程列表", "", "对象数组",
+                       "return ctx.flows.list().map(f => ({label: f.name, value: f.id}));",
                        "当前方案中已保存的流程", "() => read()", this, [this] {
         QJsonArray flows;
         for (const auto &flow : m_automation->flows())
             flows.append(QJsonObject{{"id", flow.id}, {"name", flow.name}});
         return flows;
     }});
-    registerChoiceApi({"ctx.profile.name()", "return [ctx.profile.name()];", "当前方案名称",
+    registerChoiceApi({"ctx.profile.name()", "获取方案名称", "", "字符串",
+                       "return [ctx.profile.name()];", "当前方案名称",
                        "() => read()", this, [this] { return m_profiles->currentName(); }});
 }
 

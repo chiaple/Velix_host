@@ -6,6 +6,7 @@
 #include <QCompleter>
 #include <QAbstractItemView>
 #include <QMenu>
+#include <QPainter>
 #include <QTextCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -81,6 +82,58 @@ void ChoiceBox::showPopup()
 }
 
 namespace {
+
+// 保留 QMenu 原生的子菜单、键盘操作和选中效果，右侧另绘等宽接口名。
+class ChoiceMenu final : public QMenu
+{
+public:
+    using QMenu::QMenu;
+
+    void fitCodeColumn()
+    {
+        const QFontMetrics metrics(codeFont);
+        int width = 0;
+        for (auto *action : actions())
+            width = qMax(width, metrics.horizontalAdvance(action->data().toString()));
+        setMinimumWidth(sizeHint().width() + width + 16);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QMenu::paintEvent(event);
+        QPainter painter(this);
+        painter.setFont(codeFont);
+        painter.setPen(Theme::color(QStringLiteral("mutedText")));
+        for (auto *action : actions()) {
+            const QRect row = actionGeometry(action);
+            const int margin = action->menu() ? 28 : 12;
+            painter.drawText(row.adjusted(0, 0, -margin, 0), Qt::AlignRight | Qt::AlignVCenter,
+                             action->data().toString());
+        }
+    }
+
+private:
+    const QFont codeFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+};
+
+QString groupTitle(const QString &group)
+{
+    const QMap<QString, QString> titles{
+        {"ctx", QObject::tr("变量与校验")},
+        {"ctx.serial", QObject::tr("串口设备")},
+        {"ctx.time", QObject::tr("时间")},
+        {"ctx.system", QObject::tr("系统信息")},
+        {"ctx.files", QObject::tr("文件系统")},
+        {"ctx.channels", QObject::tr("数据通道")},
+        {"ctx.connection", QObject::tr("连接状态")},
+        {"ctx.modbus", QObject::tr("Modbus 点位")},
+        {"ctx.commands", QObject::tr("快捷指令")},
+        {"ctx.flows", QObject::tr("自动化流程")},
+        {"ctx.profile", QObject::tr("当前方案")},
+    };
+    return titles.value(group, group.section('.', -1));
+}
 
 const QString kFolderScript = QStringLiteral("return ctx.files.folders();");
 const QString kChecksumScript = QStringLiteral("return ctx.checksumModels();");
@@ -158,25 +211,32 @@ public:
         script->setPlaceholderText(QStringLiteral("return [\"A\", \"B\"];"));
         auto *insert = new QPushButton(QObject::tr("插入接口"), this);
         insert->setAutoDefault(false);
-        auto *menu = new QMenu(insert);
+        auto *menu = new ChoiceMenu(insert);
         insert->setMenu(menu);
         QStringList calls;
         menu->setToolTipsVisible(true);
-        QMap<QString, QMenu *> groups;
+        QMap<QString, ChoiceMenu *> groups;
         for (const auto &api : Automation::choiceApis()) {
             const QString call = api.call;
             const QString example = api.example;
             const QString path = call.section('(', 0, 0);
             const QString group = path.section('.', 0, -2);
             if (!groups.contains(group)) {
-                auto *sub = menu->addMenu(group);
+                auto *sub = new ChoiceMenu(groupTitle(group), menu);
+                menu->addMenu(sub)->setData(group);
                 sub->setToolTipsVisible(true);
                 groups.insert(group, sub);
             }
             calls.append(call);
-            auto *action = groups.value(group)->addAction(call);
+            const QString title = QObject::tr(api.title.toUtf8().constData());
+            auto *action = groups.value(group)->addAction(title);
             action->setObjectName(call);
-            action->setToolTip(QObject::tr(api.help.toUtf8().constData()) + QLatin1Char('\n') + example);
+            action->setData(path.section('.', -1) + QStringLiteral("()"));
+            const QString signature = path + '(' + api.parameters + ')';
+            action->setToolTip(QStringLiteral("%1\n%2\n\n%3\n%4  %5\n\n%6\n%7")
+                                   .arg(title, signature, QObject::tr(api.help.toUtf8().constData()),
+                                        QObject::tr("返回类型"), QObject::tr(api.resultType.toUtf8().constData()),
+                                        QObject::tr("示例"), example));
             connect(action, &QAction::triggered, this, [this, call, example] {
                 if (text().isEmpty())
                     script->selectAll();
@@ -184,6 +244,9 @@ public:
                 script->setFocus();
             });
         }
+        menu->fitCodeColumn();
+        for (auto *sub : std::as_const(groups))
+            sub->fitCodeColumn();
         layout->addWidget(insert, 0, Qt::AlignRight);
         layout->addWidget(script);
         auto *hint = new QLabel(QObject::tr("留空可直接填写。表达式返回值数组或 {label, value} 对象数组。"), this);
