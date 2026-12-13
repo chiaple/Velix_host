@@ -27,6 +27,8 @@
 #include <QWheelEvent>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextBlock>
+#include <QTextEdit>
 
 #include "ai/agenttools.h"
 #include "ai/aiclient.h"
@@ -980,6 +982,59 @@ private slots:
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
     }
 
+
+    void panelRendersMarkdownAndCopiesSource()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_markdown"));
+        QSettings().clear();
+        QDir(Ai::ConversationStore().directory()).removeRecursively();
+        const QString source = QStringLiteral("## 已连接\n\n- **测试数据**\n- 协议 `Modbus`\n\n"
+                                              "|参数|数值|\n|---|---|\n|通道|46|\n\n"
+                                              "```js\nreturn **literal**; // 0123456789abcdefghijklmnopqrstuvwxyz0123456789\n```\n\n"
+                                              "![示意图](file:///missing.png) <b>原文</b>");
+        const auto delta = QJsonDocument(QJsonObject{{"content", source}}).toJson(QJsonDocument::Compact);
+        FakeApi api({QStringLiteral("data: {\"choices\":[{\"delta\":%1}]}\n\ndata: [DONE]\n\n")
+                         .arg(QString::fromUtf8(delta))});
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-test");
+        config.save();
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        for (bool restored : {false, true}) {
+            AgentPanel panel(host);
+            panel.resize(310, 520);
+            panel.show();
+            if (!restored) {
+                panel.findChild<QPlainTextEdit *>("aiPromptInput")->setPlainText("**原样**");
+                panel.findChild<QPushButton *>("aiSendButton")->click();
+            }
+            QTextEdit *reply = nullptr;
+            QTRY_VERIFY((reply = panel.findChild<QTextEdit *>("aiMarkdownReply")));
+            auto *doc = reply->document();
+            QCOMPARE(doc->begin().blockFormat().headingLevel(), 2);
+            auto bold = doc->find("测试数据");
+            QVERIFY(bold.currentList());
+            QVERIFY(bold.charFormat().fontWeight() >= QFont::Bold);
+            QVERIFY(doc->find("46").currentTable());
+            QVERIFY(reply->toPlainText().contains("return **literal**; // 0123456789abcdefghijklmnopqrstuvwxyz0123456789"));
+            QVERIFY(reply->toPlainText().contains("示意图"));
+            QVERIFY(reply->toPlainText().contains("<b>原文</b>"));
+            QTRY_VERIFY(reply->horizontalScrollBar()->maximum() > 0);
+            QTRY_COMPARE(reply->verticalScrollBar()->maximum(), 0);
+            QTRY_VERIFY(reply->parentWidget()->height() <= reply->height() + 2);
+            panel.resize(900, 520);
+            QTRY_COMPARE(reply->horizontalScrollBar()->maximum(), 0);
+            QTRY_COMPARE(reply->verticalScrollBar()->maximum(), 0);
+            panel.findChild<QPushButton *>("aiCopyButton")->click();
+            QCOMPARE(QGuiApplication::clipboard()->text(), source);
+        }
+        QSettings().clear();
+    }
 
     // 多行回答：每行一个标签(显示完的行不再重排，回答长了也不卡)；空行保留一行的高度；「复制」拿到原文
     void panelSplitsReplyIntoLines()

@@ -1,6 +1,10 @@
 #include "ui/agentpanel.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QAction>
+#include <QTextBlock>
+#include <QTextEdit>
+#include <QTextTable>
 #include <QClipboard>
 #include <QFontDatabase>
 #include <QFrame>
@@ -480,6 +484,108 @@ private:
     mutable bool m_layoutDirty = true;
     int m_lastSentHeight = -1;
 };
+
+// 模型输出不可信。禁止从本地或网络加载资源，图片只显示替代文字。
+class ReplyDocument final : public QTextDocument
+{
+public:
+    using QTextDocument::QTextDocument;
+
+protected:
+    QVariant loadResource(int, const QUrl &) override { return {}; }
+};
+
+// 流式阶段仍用增量排版。整段结束后只解析一次，和打开历史会话走相同路径。
+class MarkdownReply final : public QTextEdit
+{
+public:
+    MarkdownReply(const QString &source, QWidget *parent) : QTextEdit(parent)
+    {
+        setObjectName(QStringLiteral("aiMarkdownReply"));
+        setReadOnly(true);
+        setAcceptDrops(false);
+        setTextInteractionFlags(Qt::TextSelectableByMouse);
+        setFrameShape(QFrame::NoFrame);
+        setStyleSheet(QStringLiteral("QTextEdit#aiMarkdownReply { background: transparent; padding: 0; border: none; }"));
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        auto *doc = new ReplyDocument(this);
+        doc->setDefaultFont(font());
+        doc->setDocumentMargin(0);
+        doc->setIndentWidth(21);
+        doc->setUndoRedoEnabled(false);
+        setDocument(doc);
+        const QTextDocument::MarkdownFeatures features = QTextDocument::MarkdownDialectGitHub;
+        doc->setMarkdown(source, features | QTextDocument::MarkdownNoHTML);
+        QTextCursor image(doc);
+        while (!(image = doc->find(QString(QChar::ObjectReplacementCharacter), image)).isNull()) {
+            if (image.charFormat().isImageFormat()) {
+                const QString alt = image.charFormat().stringProperty(QTextFormat::ImageAltText);
+                image.insertText(alt.isEmpty() ? QStringLiteral("[…]") : alt, QTextCharFormat());
+            }
+        }
+        for (auto *frame : doc->rootFrame()->childFrames()) {
+            if (auto *table = qobject_cast<QTextTable *>(frame)) {
+                auto format = table->format();
+                format.setBorderBrush(Theme::color(QStringLiteral("border")));
+                format.setCellPadding(4);
+                table->setFormat(format);
+            }
+        }
+        for (auto block = doc->begin(); block.isValid(); block = block.next()) {
+            auto format = block.blockFormat();
+            if (format.hasProperty(QTextFormat::BlockCodeLanguage) || format.nonBreakableLines()) {
+                format.setNonBreakableLines(true);
+                format.setBackground(Theme::color(QStringLiteral("accentSoft")));
+                QTextCursor(block).setBlockFormat(format);
+            }
+        }
+        // 正文高度跟随侧栏宽度；放不下的代码和宽表格允许横向滚动。
+        connect(doc->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+                this, [this] { fitHeight(); });
+        doc->setTextWidth(qMax(200, parent->width()));
+        fitHeight();
+    }
+
+protected:
+    void wheelEvent(QWheelEvent *event) override
+    {
+        if ((event->angleDelta().x() || event->pixelDelta().x()) && horizontalScrollBar()->maximum())
+            QTextEdit::wheelEvent(event);
+        else
+            event->ignore(); // 纵向滚动始终交给整个对话
+    }
+
+private:
+    void fitHeight()
+    {
+        const auto size = document()->size();
+        const int bar = size.width() > viewport()->width() ? horizontalScrollBar()->sizeHint().height() : 0;
+        setFixedHeight(qCeil(size.height()) + bar);
+    }
+};
+
+void showReply(QWidget *body, const QString &source, FadeBlockLabel *stream = nullptr)
+{
+    // 普通消息保留原有换行和空行，避免 Markdown 合并单换行。
+    static const QRegularExpression markup(QStringLiteral(
+        R"((?:[*`\[]|\b_\S|~~|https?://|^ {0,3}(?:#{1,6}\s|>|[-+]\s|\d+[.)]\s|---|===|\|)|\|\s*:?-+|^ {4}\S))"),
+        QRegularExpression::MultilineOption);
+    if (markup.match(source).hasMatch()) {
+        if (stream) {
+            stream->hide();
+            stream->deleteLater();
+        }
+        body->layout()->addWidget(new MarkdownReply(source, body));
+    } else {
+        if (!stream) {
+            stream = new FadeBlockLabel(body);
+            body->layout()->addWidget(stream);
+        }
+        stream->setFadeState(source, {});
+    }
+}
 
 } // namespace
 
@@ -1428,8 +1534,9 @@ void AgentPanel::finishReveal()
     if (m_revealBody)
         m_revealBody->setProperty("revealedText", m_revealPlain);
     if (m_revealLabel) {
-        auto *fadeLabel = static_cast<FadeBlockLabel *>(m_revealLabel);
-        fadeLabel->setFadeState(m_revealPlain, {});
+        showReply(m_revealBody, m_revealPlain, static_cast<FadeBlockLabel *>(m_revealLabel));
+        m_revealLabel = nullptr;
+        scrollToBottom(false);
     }
     if (!m_followActive)
         m_animTimer->stop();
@@ -1602,9 +1709,7 @@ void AgentPanel::renderHistory()
             if (m.content.trimmed().isEmpty())
                 continue;
             QWidget *body = appendReplyCard();
-            auto *label = new FadeBlockLabel(body);
-            body->layout()->addWidget(label);
-            label->setFadeState(m.content, {});
+            showReply(body, m.content);
             body->setProperty("fullText", m.content);
             body->setProperty("revealedText", m.content);
         } else if (m.role == QLatin1String("tool")) {

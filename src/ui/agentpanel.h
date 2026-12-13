@@ -83,7 +83,7 @@ private:
     void finalizeInterruptedReply(bool aborted);
 
     void appendUserMessage(const QString &text);
-    // AI 回复卡片：右上角「复制」，正文是支持原生渐显的 WrapLabel 容器。返回正文容器
+    // AI 回复卡片：右上角「复制」，正文先逐字渐显，结束后按 Markdown 排版。返回正文容器
     QWidget *appendReplyCard();
     void appendToolPill(const QString &title, bool ok, const QString &detail);
     void appendApprovalCard(const Ai::ToolCall &call);
