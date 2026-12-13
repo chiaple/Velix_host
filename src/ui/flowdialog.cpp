@@ -470,27 +470,7 @@ QWidget *FlowDialog::createGlobalsPanel()
         type->setProperty("size", "small");
         type->setToolTip(tr("编辑输入方式"));
         connect(type, &QPushButton::clicked, this, [this, name] { editGlobal(name); });
-        layout->addWidget(type, row, 1, Qt::AlignLeft);
-        auto *value = new QLineEdit(globals.value(name), panel);
-        value->setObjectName(QStringLiteral("globalValue_") + name);
-        value->setPlaceholderText(tr("变量的值"));
-        connect(value, &QLineEdit::textEdited, this, [this, name](const QString &text) {
-            setGlobalValue(name, text);
-        });
-        if (!sources.isEmpty()) {
-            auto *choices = value->addAction(Theme::icon(QStringLiteral("chevron-down"), QStringLiteral("mutedText"), 12),
-                                             QLineEdit::TrailingPosition);
-            choices->setObjectName(QStringLiteral("variableChoices_") + name);
-            choices->setText(tr("选择候选值"));
-            choices->setToolTip(tr("选择候选值"));
-            connect(choices, &QAction::triggered, this, [this, name, value, sources] {
-                showVariableChoices(value, sources, globalVariables(), m_files, [this, name, value](const QString &text) {
-                    value->setText(text);
-                    setGlobalValue(name, text);
-                });
-            });
-        }
-        layout->addWidget(value, row++, 2, 1, 2);
+        layout->addWidget(type, row++, 1, Qt::AlignLeft);
     }
     return panel;
 }
@@ -559,21 +539,6 @@ QWidget *FlowDialog::createRunInputsPanel()
         layout->addLayout(row);
     }
     return panel;
-}
-
-void FlowDialog::setGlobalValue(const QString &name, const QString &value)
-{
-    auto it = std::find_if(m_flow.variables.begin(), m_flow.variables.end(), [&](const auto &decl) {
-        return decl.name == name;
-    });
-    if (it != m_flow.variables.end()) {
-        it->value = value;
-    } else {
-        auto decl = globalDeclaration(name);
-        decl.value = value;
-        m_flow.variables.append(decl);
-    }
-    emit globalValueChanged();
 }
 
 Automation::VariableDecl FlowDialog::globalDeclaration(const QString &name) const
@@ -845,9 +810,6 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
         text = QStringLiteral("%1 · %2").arg(step.id, text);
     // 说明里的 ${变量} 显示成强调色的变量名加现在的值(富文本)，不用看一串 ${...}
     auto *content = new QLabel(variablesRichText(text, effectiveVariables()), card);
-    connect(this, &FlowDialog::globalValueChanged, content, [this, text, content] {
-        content->setText(variablesRichText(text, effectiveVariables()));
-    });
     content->setTextFormat(Qt::RichText);
     // 太长就换行显示，卡片跟着变高；水平方向设成 Ignored，长文字不会把窗口撑宽。
     // 换行的 QLabel 按"给多宽就算出要多高"(heightForWidth)排版，网格布局会照这个高度给它留地方

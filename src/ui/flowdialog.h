@@ -41,9 +41,6 @@ public:
                const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent = nullptr,
                const Automation::AutomationStore *store = nullptr);
 
-signals:
-    void globalValueChanged();
-
 private:
     void rebuild();
     QWidget *createVariablesPanel();
@@ -51,7 +48,6 @@ private:
     QWidget *createRunInputsPanel();
     void editGlobal(const QString &existingName = {});
     Automation::VariableDecl globalDeclaration(const QString &name) const;
-    void setGlobalValue(const QString &name, const QString &value);
     void addRunInput();
     void editRunInput(const QString &name);
     void addParam();

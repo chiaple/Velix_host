@@ -453,15 +453,13 @@ void TestAutomationUi::flowEditorShowsReferencedGlobals()
                       [](const Flow &) { return QStringList{}; });
     editor.show();
     QVERIFY(QTest::qWaitForWindowExposed(&editor));
-    auto *folder = editor.findChild<QLineEdit *>(QStringLiteral("globalValue_CRC_FOLDER"));
-    auto *model = editor.findChild<QLineEdit *>(QStringLiteral("globalValue_CRC_MODEL"));
+    auto *folder = editor.findChild<QPushButton *>(QStringLiteral("globalDetails_CRC_FOLDER"));
+    auto *model = editor.findChild<QPushButton *>(QStringLiteral("globalDetails_CRC_MODEL"));
     QVERIFY(folder && folder->isVisible());
     QVERIFY(model && model->isVisible());
-    QCOMPARE(folder->text(), QStringLiteral("客户E方程序"));
-    QCOMPARE(model->text(), QStringLiteral("CRC-16/XMODEM"));
-    QVERIFY(!editor.findChild<QLineEdit *>(QStringLiteral("globalValue_LOCAL")));
-    QVERIFY(!editor.findChild<QLineEdit *>(QStringLiteral("globalValue_UNUSED")));
-    QVERIFY(!folder->findChild<QAction *>(QStringLiteral("variableChoices_CRC_FOLDER")));
+    QVERIFY(!editor.findChild<QPushButton *>(QStringLiteral("globalDetails_LOCAL")));
+    QVERIFY(!editor.findChild<QPushButton *>(QStringLiteral("globalDetails_UNUSED")));
+    QVERIFY(folder->parentWidget()->findChildren<QLineEdit *>().isEmpty());
     QVERIFY(!editor.findChild<QToolButton *>(QStringLiteral("editRunInput_CRC_FOLDER")));
 }
 
@@ -496,13 +494,6 @@ void TestAutomationUi::flowEditorUsesVariableChoices()
     }, nullptr, &store);
     editor.show();
     QVERIFY(QTest::qWaitForWindowExposed(&editor));
-    auto *folder = editor.findChild<QLineEdit *>(QStringLiteral("globalValue_CRC_FOLDER"));
-    auto *model = editor.findChild<QLineEdit *>(QStringLiteral("globalValue_MODEL"));
-    QVERIFY(folder && model);
-    auto *folderChoices = folder->findChild<QAction *>(QStringLiteral("variableChoices_CRC_FOLDER"));
-    auto *modelChoices = model->findChild<QAction *>(QStringLiteral("variableChoices_MODEL"));
-    QVERIFY(folderChoices && modelChoices);
-
     auto *details = editor.findChild<QPushButton *>(QStringLiteral("globalDetails_CRC_FOLDER"));
     QVERIFY(details);
     bool showsLegacySource = false;
@@ -516,33 +507,34 @@ void TestAutomationUi::flowEditorUsesVariableChoices()
     details->click();
     QVERIFY(showsLegacySource);
 
-    folderChoices->trigger();
-    auto *menu = folder->findChild<FolderMenu *>(QStringLiteral("variableChoicesMenu"));
-    QVERIFY(menu);
-    QCOMPARE(menu->actions().size(), 1);
-    auto *sub = menu->actions().first()->menu();
-    QVERIFY(sub);
-    sub->actions().first()->trigger();
-    menu->close();
-    QCOMPARE(folder->text(), firmware);
+    auto *edit = editor.findChild<QPushButton *>(QStringLiteral("globalType_CRC_FOLDER"));
+    QVERIFY(edit);
+    closeLater();
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog && dialog != &editor);
+        auto *folder = dialog->findChild<QLineEdit *>(QStringLiteral("globalInitialValue"));
+        QVERIFY(folder && !folder->actions().isEmpty());
+        folder->actions().first()->trigger();
+        auto *menu = folder->findChild<FolderMenu *>(QStringLiteral("variableChoicesMenu"));
+        QVERIFY(menu);
+        QCOMPARE(menu->actions().size(), 1);
+        auto *sub = menu->actions().first()->menu();
+        QVERIFY(sub && !sub->actions().isEmpty());
+        sub->actions().first()->trigger();
+        menu->close();
+        QCOMPARE(folder->text(), firmware);
+        okButton(dialog)->click();
+    });
+    edit->click();
     QCOMPARE(store.variables().value(QStringLiteral("CRC_FOLDER")), root);
-
-    modelChoices->trigger();
-    auto *modelMenu = model->findChild<FolderMenu *>(QStringLiteral("variableChoicesMenu"));
-    QVERIFY(modelMenu);
-    QCOMPARE(modelMenu->actions().size(), 1);
-    const QString modelValue = QStringLiteral("model-") + firmware;
-    QCOMPARE(modelMenu->actions().first()->data().toString(), modelValue);
-    modelMenu->actions().first()->trigger();
-    modelMenu->close();
-    QCOMPARE(model->text(), modelValue);
     auto *save = editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
     QVERIFY(save);
     save->click();
     const auto globals = config.value("variables").toObject();
     QCOMPARE(globals.value("CRC_FOLDER").toObject().value("value").toString(), firmware);
     QCOMPARE(globals.value("CRC_FOLDER").toObject().value("choicesFrom").toString(), QStringLiteral("fileFolders"));
-    QCOMPARE(globals.value("MODEL").toString(), modelValue);
+    QCOMPARE(globals.value("MODEL").toString(), QStringLiteral("model-") + root);
 }
 
 void TestAutomationUi::flowEditorCreatesGlobalVariable()
@@ -578,7 +570,7 @@ void TestAutomationUi::flowEditorCreatesGlobalVariable()
         okButton(dialog)->click();
     });
     add->click();
-    auto *row = editor.findChild<QLineEdit *>(QStringLiteral("globalValue_CRC_FOLDER"));
+    auto *row = editor.findChild<QPushButton *>(QStringLiteral("globalDetails_CRC_FOLDER"));
     QVERIFY(row);
     QTRY_VERIFY(row->isVisible());
     auto *type = editor.findChild<QPushButton *>(QStringLiteral("globalType_CRC_FOLDER"));
@@ -622,7 +614,7 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
     auto *type = editor.findChild<QPushButton *>(QStringLiteral("globalType_FOLDER"));
     QVERIFY(type);
     QCOMPARE(type->text(), QStringLiteral("文件区的文件夹"));
-    QVERIFY(editor.findChild<QAction *>(QStringLiteral("variableChoices_FOLDER")));
+    QVERIFY(type->parentWidget()->findChildren<QLineEdit *>().isEmpty());
 
     closeLater();
     QTimer::singleShot(0, this, [&] {
@@ -639,7 +631,7 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
     type = editor.findChild<QPushButton *>(QStringLiteral("globalType_FOLDER"));
     QVERIFY(type);
     QCOMPARE(type->text(), QStringLiteral("纯文本"));
-    QVERIFY(!editor.findChild<QAction *>(QStringLiteral("variableChoices_FOLDER")));
+    QVERIFY(type->parentWidget()->findChildren<QLineEdit *>().isEmpty());
     auto *save = editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
     QVERIFY(save);
     save->click();
@@ -726,25 +718,23 @@ void TestAutomationUi::flowEditorFiltersFoldersWithGlobalExpression()
         preview->click();
         QCOMPARE(table->rowCount(), 1);
         QCOMPARE(table->item(0, 1)->text(), firmware);
+        auto *value = dialog->findChild<QLineEdit *>(QStringLiteral("globalInitialValue"));
+        QVERIFY(value);
+        QTRY_VERIFY(value->isVisible());
+        QVERIFY(!value->actions().isEmpty());
+        value->actions().first()->trigger();
+        auto *menu = value->findChild<FolderMenu *>(QStringLiteral("variableChoicesMenu"));
+        QVERIFY(menu);
+        QCOMPARE(menu->actions().size(), 1);
+        auto *branch = menu->actions().first()->menu();
+        QVERIFY(branch);
+        QCOMPARE(branch->actions().size(), 1);
+        branch->actions().first()->trigger();
+        menu->close();
+        QCOMPARE(value->text(), firmware);
         okButton(dialog)->click();
     });
     add->click();
-    auto *value = editor.findChild<QLineEdit *>(QStringLiteral("globalValue_CRC_FOLDER"));
-    QVERIFY(value);
-    QTRY_VERIFY(value->isVisible());
-    auto *choice = value->findChild<QAction *>(QStringLiteral("variableChoices_CRC_FOLDER"));
-    QVERIFY(choice);
-    choice->trigger();
-    auto *menu = value->findChild<FolderMenu *>(QStringLiteral("variableChoicesMenu"));
-    QVERIFY(menu);
-    QCOMPARE(menu->actions().size(), 1);
-    auto *branch = menu->actions().first()->menu();
-    QVERIFY(branch);
-    QCOMPARE(branch->actions().size(), 1);
-    branch->actions().first()->trigger();
-    menu->close();
-    QCOMPARE(value->text(), firmware);
-
     auto *codeTab = editor.findChild<QPushButton *>(QStringLiteral("flowCodeTab"));
     auto *code = editor.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
     QVERIFY(codeTab && code);
