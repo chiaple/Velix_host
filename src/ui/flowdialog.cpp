@@ -15,6 +15,7 @@
 #include <QLineEdit>
 #include <QMap>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
@@ -29,8 +30,8 @@
 #include "automation/flowcode.h"
 #include "data/filestore.h"
 #include "ui/codeeditor.h"
-#include "ui/elidedlabel.h"
 #include "ui/flowcodehighlighter.h"
+#include "ui/folderchooser.h"
 #include "ui/stepdialog.h"
 #include "ui/theme.h"
 #include "ui/variablebutton.h"
@@ -413,12 +414,80 @@ QWidget *FlowDialog::createGlobalsPanel()
     layout->addWidget(add, 0, 3);
     int row = 1;
     for (const QString &name : std::as_const(names)) {
-        layout->addWidget(new ElidedLabel(name, panel), row, 0);
+        auto legacy = m_store ? m_store->variableInputSettings(name) : Automation::VariableInput{};
+        if (!m_flow.runInputs) {
+            for (const auto &decl : std::as_const(m_flow.variables)) {
+                if (decl.name != name)
+                    continue;
+                legacy.choices = decl.choices;
+                legacy.choicesFrom = decl.choicesFrom;
+                legacy.choicesScript = decl.choicesScript;
+                break;
+            }
+        }
+        const auto sources = variableChoiceSources(name, m_allFlows, legacy, &m_flow);
+        auto *label = new QPushButton(panel);
+        label->setFlat(true);
+        label->setProperty("size", "small");
+        label->setText(label->fontMetrics().elidedText(name, Qt::ElideRight, 180));
+        label->setObjectName(QStringLiteral("globalDetails_") + name);
+        label->setToolTip(tr("查看变量详情：%1").arg(name));
+        layout->addWidget(label, row, 0, Qt::AlignLeft);
+        connect(label, &QPushButton::clicked, this, [this, name, sources] {
+            QStringList summary;
+            QStringList definitions;
+            for (const auto &[flowId, title, input] : sources) {
+                const QString owner = flowId.isEmpty() ? tr("方案变量设置") : title;
+                QString source;
+                if (!input.choicesScript.isEmpty()) {
+                    source = tr("候选值表达式");
+                    definitions.append(owner + QLatin1Char('\n') + input.choicesScript);
+                } else if (input.choicesFrom == QLatin1String("fileFolders")) {
+                    source = tr("文件区的文件夹");
+                } else if (input.choicesFrom == QLatin1String("checksumModels")) {
+                    source = tr("全部校验模型");
+                } else {
+                    source = tr("可选值");
+                    definitions.append(owner + QLatin1Char('\n') + input.choices.join(QLatin1Char('\n')));
+                }
+                summary.append(tr("%1 · %2").arg(owner, source));
+            }
+            QMessageBox details(this);
+            details.setWindowTitle(tr("变量详情"));
+            details.setTextFormat(Qt::PlainText);
+            details.setText(name);
+            details.setInformativeText(sources.isEmpty() ? tr("手动填写") : summary.join(QLatin1Char('\n')));
+            if (!definitions.isEmpty())
+                details.setDetailedText(definitions.join(QStringLiteral("\n\n")));
+            details.setStandardButtons(QMessageBox::Close);
+            QPushButton *edit = nullptr;
+            if (m_flow.runInputs && m_flow.runInputs->contains(name))
+                edit = details.addButton(tr("编辑运行参数"), QMessageBox::ActionRole);
+            details.exec();
+            if (edit && details.clickedButton() == edit)
+                editRunInput(name);
+        });
         layout->addWidget(new QLabel(QStringLiteral("="), panel), row, 1);
-        auto *value = new ElidedLabel(globals.value(name), panel);
+        auto *value = new QLineEdit(globals.value(name), panel);
         value->setObjectName(QStringLiteral("globalValue_") + name);
-        value->setProperty("role", "commandContent");
-        layout->addWidget(value, row++, 2);
+        value->setPlaceholderText(tr("变量的值"));
+        connect(value, &QLineEdit::textEdited, this, [this, name](const QString &text) {
+            setGlobalValue(name, text);
+        });
+        if (!sources.isEmpty()) {
+            auto *choices = value->addAction(Theme::icon(QStringLiteral("chevron-down"), QStringLiteral("mutedText"), 12),
+                                             QLineEdit::TrailingPosition);
+            choices->setObjectName(QStringLiteral("variableChoices_") + name);
+            choices->setText(tr("选择候选值"));
+            choices->setToolTip(tr("选择候选值"));
+            connect(choices, &QAction::triggered, this, [this, name, value, sources] {
+                showVariableChoices(value, sources, globalVariables(), m_files, [this, name, value](const QString &text) {
+                    value->setText(text);
+                    setGlobalValue(name, text);
+                });
+            });
+        }
+        layout->addWidget(value, row++, 2, 1, 2);
     }
     return panel;
 }
@@ -503,13 +572,7 @@ QWidget *FlowDialog::createRunInputsPanel()
         row->addWidget(prompt, 1);
         auto *edit = cardButton(QStringLiteral("settings"), 13, tr("编辑运行参数"), panel);
         edit->setObjectName(QStringLiteral("editRunInput_") + name);
-        connect(edit, &QToolButton::clicked, this, [this, name] {
-            auto input = m_flow.runInputs->value(name);
-            if (VariablePrompt::edit(this, name, input, globalVariables())) {
-                m_flow.runInputs->insert(name, input);
-                rebuild();
-            }
-        });
+        connect(edit, &QToolButton::clicked, this, [this, name] { editRunInput(name); });
         auto *remove = cardButton(QStringLiteral("close"), 11, tr("删除"), panel, QStringLiteral("danger"));
         remove->setObjectName(QStringLiteral("removeRunInput_") + name);
         connect(remove, &QToolButton::clicked, this, [this, name] {
@@ -521,6 +584,36 @@ QWidget *FlowDialog::createRunInputsPanel()
         layout->addLayout(row);
     }
     return panel;
+}
+
+void FlowDialog::setGlobalValue(const QString &name, const QString &value)
+{
+    auto it = std::find_if(m_flow.variables.begin(), m_flow.variables.end(), [&](const auto &decl) {
+        return decl.name == name;
+    });
+    if (it != m_flow.variables.end()) {
+        it->value = value;
+    } else {
+        Automation::VariableDecl decl;
+        decl.name = name;
+        decl.value = value;
+        if (!m_flow.runInputs && m_store) {
+            const auto input = m_store->variableInputSettings(name);
+            decl = {name, value, input.ask, input.label, input.choices, input.choicesFrom,
+                    input.choicesScript, input.allowCustom};
+        }
+        m_flow.variables.append(decl);
+    }
+    emit globalValueChanged();
+}
+
+void FlowDialog::editRunInput(const QString &name)
+{
+    auto input = m_flow.runInputs->value(name);
+    if (VariablePrompt::edit(this, name, input, globalVariables())) {
+        m_flow.runInputs->insert(name, input);
+        rebuild();
+    }
 }
 
 void FlowDialog::addRunInput()
@@ -766,6 +859,9 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
         text = QStringLiteral("%1 · %2").arg(step.id, text);
     // 说明里的 ${变量} 显示成强调色的变量名加现在的值(富文本)，不用看一串 ${...}
     auto *content = new QLabel(variablesRichText(text, effectiveVariables()), card);
+    connect(this, &FlowDialog::globalValueChanged, content, [this, text, content] {
+        content->setText(variablesRichText(text, effectiveVariables()));
+    });
     content->setTextFormat(Qt::RichText);
     // 太长就换行显示，卡片跟着变高；水平方向设成 Ignored，长文字不会把窗口撑宽。
     // 换行的 QLabel 按"给多宽就算出要多高"(heightForWidth)排版，网格布局会照这个高度给它留地方

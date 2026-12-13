@@ -2,11 +2,101 @@
 
 #include <QAction>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QSet>
 
-#include <functional>
+#include "automation/automationstore.h"
+#include "data/filestore.h"
+
+QList<VariableChoiceSource> variableChoiceSources(const QString &name, const QList<Automation::Flow> &flows,
+                                                  const Automation::VariableInput &legacy,
+                                                  const Automation::Flow *draft)
+{
+    const auto hasChoices = [](const Automation::VariableInput &input) {
+        return !input.choices.isEmpty() || !input.choicesFrom.isEmpty() || !input.choicesScript.isEmpty();
+    };
+    QList<VariableChoiceSource> sources;
+    bool hasFlowInput = false;
+    const auto addFlow = [&](const Automation::Flow &flow) {
+        if (!flow.runInputs || !flow.runInputs->contains(name))
+            return;
+        hasFlowInput = true;
+        const auto input = flow.runInputs->value(name);
+        if (hasChoices(input))
+            sources.append({flow.id, flow.name.isEmpty() ? flow.id : flow.name, input});
+    };
+    if (draft)
+        addFlow(*draft);
+    for (const auto &flow : flows) {
+        if (!draft || flow.id != draft->id)
+            addFlow(flow);
+    }
+    if (!hasFlowInput && hasChoices(legacy))
+        sources.append({{}, {}, legacy});
+    return sources;
+}
+
+void showVariableChoices(QLineEdit *edit, const QList<VariableChoiceSource> &sources,
+                         const Automation::Variables &values, const FileStore *files,
+                         const std::function<void(const QString &)> &pick)
+{
+    if (sources.isEmpty())
+        return;
+    auto *menu = new FolderMenu(edit);
+    menu->setObjectName(QStringLiteral("variableChoicesMenu"));
+    menu->setMinimumWidth(edit->width());
+    QObject::connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+    QObject::connect(menu, &FolderMenu::folderPicked, edit, pick);
+    const QStringList folders = files ? files->folders() : QStringList();
+    const QSet<QString> fileFolders(folders.cbegin(), folders.cend());
+    const auto fill = [values, fileFolders, current = edit->text(), pick](FolderMenu *target,
+                                                                        const Automation::VariableInput &settings) {
+        target->clear();
+        const auto input = Automation::resolveVariableChoices(settings, values);
+        if (!input.choiceError.isEmpty() || input.choices.isEmpty()) {
+            const QString message = input.choiceError.isEmpty() ? QObject::tr("当前没有可选值") : input.choiceError;
+            target->addAction(message)->setEnabled(false);
+            return;
+        }
+        const bool folderSource = input.choicesFrom == QLatin1String("fileFolders");
+        QStringList paths;
+        target->setToolTipsVisible(true);
+        for (const QString &value : input.choices) {
+            if (folderSource || fileFolders.contains(value)) {
+                paths.append(value);
+                continue;
+            }
+            const QString label = input.choiceLabels.value(value, value);
+            auto *action = target->addAction(QString(label).replace(QLatin1Char('&'), QStringLiteral("&&")));
+            action->setData(value);
+            if (label != value)
+                action->setToolTip(value);
+            action->setCheckable(true);
+            action->setChecked(value == current);
+            QObject::connect(action, &QAction::triggered, target, [pick, value] { pick(value); });
+        }
+        target->addFolders(paths, input.choiceLabels, current);
+    };
+    if (sources.size() == 1) {
+        fill(menu, sources.first().input);
+    } else {
+        QStringList titles;
+        for (const auto &source : sources)
+            titles.append(source.title);
+        for (const auto &[id, title, input] : sources) {
+            auto *sub = new FolderMenu(menu);
+            const QString group = titles.count(title) > 1 ? QStringLiteral("%1 (%2)").arg(title, id) : title;
+            sub->setTitle(QString(group).replace(QLatin1Char('&'), QStringLiteral("&&")));
+            menu->addMenu(sub);
+            QObject::connect(sub, &FolderMenu::folderPicked, menu, &FolderMenu::folderPicked);
+            sub->addAction(QObject::tr("正在读取…"))->setEnabled(false);
+            QObject::connect(sub, &QMenu::aboutToShow, sub, [fill, sub, settings = input] { fill(sub, settings); });
+        }
+    }
+    menu->popup(edit->mapToGlobal(QPoint(0, edit->height())));
+}
 
 void FolderMenu::mouseReleaseEvent(QMouseEvent *event)
 {

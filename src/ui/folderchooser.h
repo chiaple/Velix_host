@@ -4,6 +4,27 @@
 #include <QHash>
 #include <QMenu>
 #include <QStringList>
+#include <functional>
+
+#include "automation/flow.h"
+#include "automation/variables.h"
+
+class FileStore;
+class QLineEdit;
+
+struct VariableChoiceSource
+{
+    QString flowId;
+    QString title;
+    Automation::VariableInput input;
+};
+
+QList<VariableChoiceSource> variableChoiceSources(const QString &name, const QList<Automation::Flow> &flows,
+                                                  const Automation::VariableInput &legacy,
+                                                  const Automation::Flow *draft = nullptr);
+void showVariableChoices(QLineEdit *edit, const QList<VariableChoiceSource> &sources,
+                         const Automation::Variables &values, const FileStore *files,
+                         const std::function<void(const QString &)> &pick);
 
 // 文件区路径按层级展开；仅传入的路径可选，筛选后缺少的祖先只用于导航。
 class FolderMenu : public QMenu

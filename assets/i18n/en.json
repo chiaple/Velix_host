@@ -1,5 +1,8 @@
 {
  "选择候选值": "Choose a suggested value",
+ "查看变量详情：%1": "Show variable details: %1",
+ "变量详情": "Variable Details",
+ "方案变量设置": "Automation Plan Variable Settings",
  "运行参数": "Run Inputs",
  "＋ 全局变量": "+ Global Variable",
  "新建全局变量": "New Global Variable",
