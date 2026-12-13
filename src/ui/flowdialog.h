@@ -49,7 +49,8 @@ private:
     QWidget *createVariablesPanel();
     QWidget *createGlobalsPanel();
     QWidget *createRunInputsPanel();
-    void addGlobal();
+    void editGlobal(const QString &existingName = {});
+    Automation::VariableDecl globalDeclaration(const QString &name) const;
     void setGlobalValue(const QString &name, const QString &value);
     void addRunInput();
     void editRunInput(const QString &name);

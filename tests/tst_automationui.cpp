@@ -60,6 +60,7 @@ private slots:
     void flowEditorShowsReferencedGlobals();
     void flowEditorUsesVariableChoices();
     void flowEditorCreatesGlobalVariable();
+    void flowEditorChangesGlobalInputType();
     void flowEditorSavesRunInputs();
     void folderChoicesKeepTheirHierarchy();
     void extensionStepForm();
@@ -487,7 +488,7 @@ void TestAutomationUi::flowEditorUsesVariableChoices()
     QStringList errors;
     QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join(QLatin1Char('\n'))));
     FlowDialog editor(flow, store.flows(), nullptr, &files, store.variables(), [&](const Flow &edited) {
-        AutomationStore::mergeDeclarations(config, edited.variables, true);
+        AutomationStore::mergeDeclarations(config, edited.variables, AutomationStore::DeclarationMerge::ValuesAndChoices);
         return QStringList{};
     }, nullptr, &store);
     editor.show();
@@ -545,9 +546,10 @@ void TestAutomationUi::flowEditorCreatesGlobalVariable()
 {
     Flow flow;
     flow.id = QStringLiteral("Tag");
+    flow.runInputs.emplace();
     QJsonObject config{{"variables", QJsonObject{{"EXISTING", "kept"}}}};
     FlowDialog editor(flow, {flow}, nullptr, nullptr, {{"EXISTING", "kept"}}, [&](const Flow &edited) {
-        AutomationStore::mergeDeclarations(config, edited.variables, true);
+        AutomationStore::mergeDeclarations(config, edited.variables, AutomationStore::DeclarationMerge::ValuesAndChoices);
         return QStringList{};
     });
     editor.show();
@@ -560,12 +562,15 @@ void TestAutomationUi::flowEditorCreatesGlobalVariable()
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         QVERIFY(dialog && dialog != &editor);
         auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("globalName"));
+        auto *type = dialog->findChild<QComboBox *>(QStringLiteral("globalInputType"));
         auto *value = dialog->findChild<QLineEdit *>(QStringLiteral("globalInitialValue"));
-        QVERIFY(name && value && okButton(dialog));
+        QVERIFY(name && type && value && okButton(dialog));
+        QCOMPARE(type->currentText(), QStringLiteral("纯文本"));
         name->setText(QStringLiteral("EXISTING"));
         okButton(dialog)->click();
         QVERIFY(dialog->isVisible());
         name->setText(QStringLiteral("CRC_FOLDER"));
+        selectData(type, QStringLiteral("fileFolders"));
         value->setText(QStringLiteral("客户A/固件"));
         okButton(dialog)->click();
     });
@@ -573,19 +578,72 @@ void TestAutomationUi::flowEditorCreatesGlobalVariable()
     auto *row = editor.findChild<QLineEdit *>(QStringLiteral("globalValue_CRC_FOLDER"));
     QVERIFY(row);
     QTRY_VERIFY(row->isVisible());
+    auto *type = editor.findChild<QPushButton *>(QStringLiteral("globalType_CRC_FOLDER"));
+    QVERIFY(type);
+    QCOMPARE(type->text(), QStringLiteral("文件区的文件夹"));
     QVERIFY(!config.value("variables").toObject().contains("CRC_FOLDER"));
 
     auto *codeTab = editor.findChild<QPushButton *>(QStringLiteral("flowCodeTab"));
     auto *code = editor.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
     QVERIFY(codeTab && code);
     codeTab->click();
-    QVERIFY(code->toPlainText().contains(QStringLiteral("var CRC_FOLDER = \"客户A/固件\"")));
+    QVERIFY(code->toPlainText().contains(QStringLiteral("var CRC_FOLDER = \"客户A/固件\" choices(file_folders)")));
     auto *save = editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
     QVERIFY(save);
     save->click();
     const auto globals = config.value("variables").toObject();
-    QCOMPARE(globals.value("CRC_FOLDER").toString(), QStringLiteral("客户A/固件"));
+    QCOMPARE(globals.value("CRC_FOLDER").toObject().value("value").toString(), QStringLiteral("客户A/固件"));
+    QCOMPARE(globals.value("CRC_FOLDER").toObject().value("choicesFrom").toString(), QStringLiteral("fileFolders"));
     QCOMPARE(globals.value("EXISTING").toString(), QStringLiteral("kept"));
+}
+
+void TestAutomationUi::flowEditorChangesGlobalInputType()
+{
+    Flow flow;
+    flow.id = QStringLiteral("Edit");
+    flow.runInputs.emplace();
+    flow.runInputs->insert(QStringLiteral("FOLDER"), VariableInput{});
+    QJsonObject config{{"variables", QJsonObject{{"FOLDER", QJsonObject{{"value", "客户A"},
+                                                                       {"choicesFrom", "fileFolders"},
+                                                                       {"label", "目标目录"}}}}},
+                       {"flows", QJsonArray{flow.toJson()}}};
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join(QLatin1Char('\n'))));
+    FlowDialog editor(flow, store.flows(), nullptr, nullptr, store.variables(), [&](const Flow &edited) {
+        AutomationStore::mergeDeclarations(config, edited.variables, AutomationStore::DeclarationMerge::ValuesAndChoices);
+        return QStringList{};
+    }, nullptr, &store);
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    auto *type = editor.findChild<QPushButton *>(QStringLiteral("globalType_FOLDER"));
+    QVERIFY(type);
+    QCOMPARE(type->text(), QStringLiteral("文件区的文件夹"));
+    QVERIFY(editor.findChild<QAction *>(QStringLiteral("variableChoices_FOLDER")));
+
+    closeLater();
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog && dialog != &editor);
+        auto *kind = dialog->findChild<QComboBox *>(QStringLiteral("globalInputType"));
+        QVERIFY(kind && okButton(dialog));
+        QCOMPARE(kind->currentData().toString(), QStringLiteral("fileFolders"));
+        selectData(kind, QString());
+        okButton(dialog)->click();
+    });
+    type->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    type = editor.findChild<QPushButton *>(QStringLiteral("globalType_FOLDER"));
+    QVERIFY(type);
+    QCOMPARE(type->text(), QStringLiteral("纯文本"));
+    QVERIFY(!editor.findChild<QAction *>(QStringLiteral("variableChoices_FOLDER")));
+    auto *save = editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+    QVERIFY(save);
+    save->click();
+    const auto variable = config.value("variables").toObject().value("FOLDER").toObject();
+    QVERIFY(!variable.contains("choicesFrom"));
+    QCOMPARE(variable.value("label").toString(), QStringLiteral("目标目录"));
+    QCOMPARE(variable.value("value").toString(), QStringLiteral("客户A"));
 }
 
 void TestAutomationUi::flowEditorSavesRunInputs()

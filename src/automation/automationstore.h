@@ -116,7 +116,9 @@ public:
     // 代码视图的 var 声明：flow 用到的方案变量(参数、局部变量除外)，带上值和运行前询问等设置
     QList<VariableDecl> declarationsFor(const Flow &flow) const;
     // 把 var 声明写进配置的 "variables"：有就改值 / 询问 / 说明 / 可选值(其他设置保留)，没有就新建
-    static void mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls, bool valuesOnly = false);
+    enum class DeclarationMerge { All, ValuesOnly, ValuesAndChoices };
+    static void mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls,
+                                  DeclarationMerge mode = DeclarationMerge::All);
 
     // 一份能直接用「测试数据」跑的示例：握手测试、调用子流程，再加一条(默认停用的)规则
     static QJsonObject example();

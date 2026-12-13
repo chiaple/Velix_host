@@ -955,11 +955,8 @@ void FlowPanel::editFlow(const QString &id)
         flow.runInputs = m_store->inputsForFlow(flow.id);
     flow.variables = m_store->declarationsFor(flow);
     for (auto &decl : flow.variables) {
-        const QString name = decl.name;
-        const QString value = decl.value;
-        decl = {};
-        decl.name = name;
-        decl.value = value;
+        decl.ask = false;
+        decl.label.clear();
     }
 
     // 保存时：把这个流程放进整份配置(替换同编号的，或者加在最后)，交给 applyConfig 检查和换上
@@ -977,7 +974,8 @@ void FlowPanel::editFlow(const QString &id)
         if (!replaced)
             flows.append(edited.toJson());
         json.insert("flows", flows);
-        AutomationStore::mergeDeclarations(json, edited.variables, edited.runInputs.has_value());
+        using Merge = AutomationStore::DeclarationMerge;
+        AutomationStore::mergeDeclarations(json, edited.variables, edited.runInputs ? Merge::ValuesAndChoices : Merge::All);
         return applyConfig(json);
     }, this, m_store);
     dialog.exec();

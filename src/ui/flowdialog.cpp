@@ -4,6 +4,7 @@
 #include "ui/revealhover.h"
 
 #include <algorithm>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QFormLayout>
@@ -42,6 +43,17 @@ using Automation::Step;
 namespace {
 
 constexpr int kBranchIndent = 24;  // 分支里的步骤往右缩进多少
+
+QString declaredInputType(const Automation::VariableInput &input)
+{
+    if (!input.choicesScript.isEmpty())
+        return QObject::tr("候选值表达式");
+    if (input.choicesFrom == QLatin1String("fileFolders"))
+        return QObject::tr("文件区的文件夹");
+    if (input.choicesFrom == QLatin1String("checksumModels"))
+        return QObject::tr("全部校验模型");
+    return input.choices.isEmpty() ? QObject::tr("纯文本") : QObject::tr("可选值");
+}
 
 QToolButton *cardButton(const QString &iconName, int iconSize, const QString &tip, QWidget *parent,
                         const QString &hoverColorKey = QString())
@@ -410,22 +422,18 @@ QWidget *FlowDialog::createGlobalsPanel()
     auto *add = new QPushButton(tr("＋ 全局变量"), panel);
     add->setObjectName(QStringLiteral("addGlobalButton"));
     add->setProperty("size", "small");
-    connect(add, &QPushButton::clicked, this, &FlowDialog::addGlobal);
+    connect(add, &QPushButton::clicked, this, [this] { editGlobal(); });
     layout->addWidget(add, 0, 3);
     int row = 1;
     for (const QString &name : std::as_const(names)) {
-        auto legacy = m_store ? m_store->variableInputSettings(name) : Automation::VariableInput{};
-        if (!m_flow.runInputs) {
-            for (const auto &decl : std::as_const(m_flow.variables)) {
-                if (decl.name != name)
-                    continue;
-                legacy.choices = decl.choices;
-                legacy.choicesFrom = decl.choicesFrom;
-                legacy.choicesScript = decl.choicesScript;
-                break;
-            }
-        }
-        const auto sources = variableChoiceSources(name, m_allFlows, legacy, &m_flow);
+        const auto decl = globalDeclaration(name);
+        Automation::VariableInput declared;
+        declared.choices = decl.choices;
+        declared.choicesFrom = decl.choicesFrom;
+        declared.choicesScript = decl.choicesScript;
+        auto sources = variableChoiceSources(name, m_allFlows, declared, &m_flow);
+        if (sources.isEmpty() && !declared.choicesFrom.isEmpty())
+            sources.append({{}, {}, declared});
         auto *label = new QPushButton(panel);
         label->setFlat(true);
         label->setProperty("size", "small");
@@ -438,19 +446,12 @@ QWidget *FlowDialog::createGlobalsPanel()
             QStringList definitions;
             for (const auto &[flowId, title, input] : sources) {
                 const QString owner = flowId.isEmpty() ? tr("方案变量设置") : title;
-                QString source;
                 if (!input.choicesScript.isEmpty()) {
-                    source = tr("候选值表达式");
                     definitions.append(owner + QLatin1Char('\n') + input.choicesScript);
-                } else if (input.choicesFrom == QLatin1String("fileFolders")) {
-                    source = tr("文件区的文件夹");
-                } else if (input.choicesFrom == QLatin1String("checksumModels")) {
-                    source = tr("全部校验模型");
-                } else {
-                    source = tr("可选值");
+                } else if (!input.choices.isEmpty()) {
                     definitions.append(owner + QLatin1Char('\n') + input.choices.join(QLatin1Char('\n')));
                 }
-                summary.append(tr("%1 · %2").arg(owner, source));
+                summary.append(tr("%1 · %2").arg(owner, declaredInputType(input)));
             }
             QMessageBox details(this);
             details.setWindowTitle(tr("变量详情"));
@@ -467,7 +468,12 @@ QWidget *FlowDialog::createGlobalsPanel()
             if (edit && details.clickedButton() == edit)
                 editRunInput(name);
         });
-        layout->addWidget(new QLabel(QStringLiteral("="), panel), row, 1);
+        auto *type = new QPushButton(declaredInputType(declared), panel);
+        type->setObjectName(QStringLiteral("globalType_") + name);
+        type->setProperty("size", "small");
+        type->setToolTip(tr("编辑输入类型"));
+        connect(type, &QPushButton::clicked, this, [this, name] { editGlobal(name); });
+        layout->addWidget(type, row, 1, Qt::AlignLeft);
         auto *value = new QLineEdit(globals.value(name), panel);
         value->setObjectName(QStringLiteral("globalValue_") + name);
         value->setPlaceholderText(tr("变量的值"));
@@ -492,17 +498,51 @@ QWidget *FlowDialog::createGlobalsPanel()
     return panel;
 }
 
-void FlowDialog::addGlobal()
+void FlowDialog::editGlobal(const QString &existingName)
 {
+    const bool isNew = existingName.isEmpty();
+    auto decl = isNew ? Automation::VariableDecl{} : globalDeclaration(existingName);
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("新建全局变量"));
+    dialog.setWindowTitle(isNew ? tr("新建全局变量") : tr("编辑输入类型"));
     auto *form = new QFormLayout(&dialog);
-    auto *name = new QLineEdit(&dialog);
+    auto *name = new QLineEdit(existingName, &dialog);
     name->setObjectName(QStringLiteral("globalName"));
-    auto *value = new QLineEdit(&dialog);
+    name->setReadOnly(!isNew);
+    auto *type = new QComboBox(&dialog);
+    type->setObjectName(QStringLiteral("globalInputType"));
+    type->addItem(tr("纯文本"), QString());
+    type->addItem(tr("文件区的文件夹"), QStringLiteral("fileFolders"));
+    type->addItem(tr("全部校验模型"), QStringLiteral("checksumModels"));
+    const bool custom = !decl.choicesScript.isEmpty() || !decl.choices.isEmpty();
+    const QString initialSource = custom ? QStringLiteral("custom") : decl.choicesFrom;
+    if (custom)
+        type->addItem(decl.choicesScript.isEmpty() ? tr("可选值") : tr("候选值表达式"), QStringLiteral("custom"));
+    type->setCurrentIndex(type->findData(initialSource));
+    auto *value = new QLineEdit(decl.value, &dialog);
     value->setObjectName(QStringLiteral("globalInitialValue"));
     form->addRow(tr("变量名"), name);
-    form->addRow(tr("初始值（可选）"), value);
+    form->addRow(tr("输入类型"), type);
+    form->addRow(isNew ? tr("初始值（可选）") : tr("变量的值"), value);
+
+    auto *choices = value->addAction(Theme::icon(QStringLiteral("chevron-down"), QStringLiteral("mutedText"), 12),
+                                     QLineEdit::TrailingPosition);
+    choices->setToolTip(tr("选择候选值"));
+    choices->setVisible(!type->currentData().toString().isEmpty());
+    connect(type, &QComboBox::currentIndexChanged, &dialog, [type, choices] {
+        choices->setVisible(!type->currentData().toString().isEmpty());
+    });
+    connect(choices, &QAction::triggered, &dialog, [this, type, value, &decl] {
+        Automation::VariableInput input;
+        const auto source = type->currentData().toString();
+        if (source == QLatin1String("custom")) {
+            input.choices = decl.choices;
+            input.choicesScript = decl.choicesScript;
+        } else {
+            input.choicesFrom = source;
+        }
+        showVariableChoices(value, {{{}, {}, input}}, globalVariables(), m_files,
+                            [value](const QString &picked) { value->setText(picked); });
+    });
 
     auto *error = new QLabel(&dialog);
     error->setWordWrap(true);
@@ -518,7 +558,7 @@ void FlowDialog::addGlobal()
         const QString key = name->text().trimmed();
         if (!Automation::isValidVariableName(key)) {
             error->setText(tr("变量名只能用字母、数字和下划线，且不能以数字开头"));
-        } else if (occupied.contains(key)) {
+        } else if (isNew && occupied.contains(key)) {
             error->setText(tr("变量「%1」已声明").arg(key));
         } else {
             dialog.accept();
@@ -530,10 +570,22 @@ void FlowDialog::addGlobal()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    Automation::VariableDecl decl;
     decl.name = name->text().trimmed();
     decl.value = value->text();
-    m_flow.variables.append(decl);
+    const auto source = type->currentData().toString();
+    if (source != initialSource) {
+        decl.choicesFrom = source;
+        decl.choices.clear();
+        decl.choicesScript.clear();
+        decl.allowCustom = false;
+    }
+    const auto current = std::find_if(m_flow.variables.begin(), m_flow.variables.end(), [&](const auto &item) {
+        return item.name == decl.name;
+    });
+    if (current == m_flow.variables.end())
+        m_flow.variables.append(decl);
+    else
+        *current = decl;
     m_error->hide();
     rebuild();
 }
@@ -594,17 +646,23 @@ void FlowDialog::setGlobalValue(const QString &name, const QString &value)
     if (it != m_flow.variables.end()) {
         it->value = value;
     } else {
-        Automation::VariableDecl decl;
-        decl.name = name;
+        auto decl = globalDeclaration(name);
         decl.value = value;
-        if (!m_flow.runInputs && m_store) {
-            const auto input = m_store->variableInputSettings(name);
-            decl = {name, value, input.ask, input.label, input.choices, input.choicesFrom,
-                    input.choicesScript, input.allowCustom};
-        }
         m_flow.variables.append(decl);
     }
     emit globalValueChanged();
+}
+
+Automation::VariableDecl FlowDialog::globalDeclaration(const QString &name) const
+{
+    for (const auto &decl : std::as_const(m_flow.variables)) {
+        if (decl.name == name)
+            return decl;
+    }
+    const auto input = m_store ? m_store->variableInputSettings(name) : Automation::VariableInput{};
+    return {name, m_variables.value(name), !m_flow.runInputs && input.ask,
+            m_flow.runInputs ? QString() : input.label, input.choices, input.choicesFrom,
+            input.choicesScript, input.allowCustom};
 }
 
 void FlowDialog::editRunInput(const QString &name)
@@ -638,6 +696,11 @@ void FlowDialog::addRunInput()
     if (!ok)
         return;
     auto input = m_store ? m_store->variableInputSettings(name) : Automation::VariableInput{};
+    const auto decl = globalDeclaration(name);
+    input.choices = decl.choices;
+    input.choicesFrom = decl.choicesFrom;
+    input.choicesScript = decl.choicesScript;
+    input.allowCustom = decl.allowCustom;
     if (VariablePrompt::edit(this, name, input, globals)) {
         if (!m_flow.runInputs)
             m_flow.runInputs.emplace();

@@ -846,7 +846,7 @@ QList<VariableDecl> AutomationStore::declarationsFor(const Flow &flow) const
     return decls;
 }
 
-void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls, bool valuesOnly)
+void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls, DeclarationMerge mode)
 {
     if (decls.isEmpty())
         return;
@@ -855,24 +855,28 @@ void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<Variabl
         const QJsonValue old = variables.value(decl.name);
         QJsonObject object = old.isObject() ? old.toObject() : QJsonObject();
         object.insert("value", decl.value);
-        if (valuesOnly) {
-            variables.insert(decl.name, object.size() == 1 ? QJsonValue(decl.value) : QJsonValue(object));
-            continue;
+        if (mode == DeclarationMerge::All) {
+            if (decl.ask) object.insert("ask", true); else object.remove("ask");
+            if (!decl.label.isEmpty()) object.insert("label", decl.label); else object.remove("label");
         }
-        if (decl.ask) object.insert("ask", true); else object.remove("ask");
-        if (!decl.label.isEmpty()) object.insert("label", decl.label); else object.remove("label");
-        object.remove("choices");
-        object.remove("choicesFrom");
-        object.remove("choicesScript");
-        object.remove("allowCustom");
-        if (!decl.choicesScript.isEmpty()) {
-            object.insert("choicesScript", decl.choicesScript);
-            object.remove("min");
-            object.remove("max");
-        } else if (!decl.choicesFrom.isEmpty()) object.insert("choicesFrom", decl.choicesFrom);
-        else if (!decl.choices.isEmpty()) object.insert("choices", QJsonArray::fromStringList(decl.choices));
-        if (decl.allowCustom) object.insert("allowCustom", true);
-        variables.insert(decl.name, object);
+        if (mode != DeclarationMerge::ValuesOnly) {
+            object.remove("choices");
+            object.remove("choicesFrom");
+            object.remove("choicesScript");
+            object.remove("allowCustom");
+            if (!decl.choicesScript.isEmpty()) {
+                object.insert("choicesScript", decl.choicesScript);
+                object.remove("min");
+                object.remove("max");
+            } else if (!decl.choicesFrom.isEmpty()) {
+                object.insert("choicesFrom", decl.choicesFrom);
+            } else if (!decl.choices.isEmpty()) {
+                object.insert("choices", QJsonArray::fromStringList(decl.choices));
+            }
+            if (decl.allowCustom)
+                object.insert("allowCustom", true);
+        }
+        variables.insert(decl.name, mode != DeclarationMerge::All && object.size() == 1 ? QJsonValue(decl.value) : QJsonValue(object));
     }
     config.insert("variables", variables);
 }
