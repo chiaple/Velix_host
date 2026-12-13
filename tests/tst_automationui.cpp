@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTest>
 #include <QTimer>
@@ -22,6 +23,7 @@
 #include "ui/codeeditor.h"
 #include "ui/flowdialog.h"
 #include "ui/flowcodehighlighter.h"
+#include "ui/folderchooser.h"
 #include "ui/modbuscommandeditor.h"
 #include "ui/ruledialog.h"
 #include "ui/stepdialog.h"
@@ -54,6 +56,7 @@ private slots:
     void variablePromptRejectsInvalid();
     void variablePromptUpdatesScriptChoices();
     void flowEditorSavesRunInputs();
+    void folderChoicesKeepTheirHierarchy();
     void extensionStepForm();
     void matchEditorKeepsIgnoreCase();
 };
@@ -456,6 +459,36 @@ void TestAutomationUi::flowEditorSavesRunInputs()
     QVERIFY(saved.runInputs);
     QVERIFY(saved.runInputs->value("CRC_FOLDER").choicesScript.contains(QStringLiteral("Folder")));
     QVERIFY(saved.variables.isEmpty());
+}
+
+void TestAutomationUi::folderChoicesKeepTheirHierarchy()
+{
+    FolderMenu folders;
+    const QString first = QStringLiteral("客户E方程序");
+    const QString deeper = QStringLiteral("测试/客户E方程序/固件");
+    folders.addFolders({first, first + QStringLiteral("/驱动"), deeper},
+                       {{deeper, QStringLiteral("主控固件")}}, first);
+    QCOMPARE(folders.actions().size(), 2);
+
+    QAction *client = folders.actions().at(0);
+    QCOMPARE(client->text(), first);
+    QVERIFY(client->menu() && client->isChecked());
+    QCOMPARE(client->menu()->actions().last()->text(), QStringLiteral("驱动"));
+
+    QAction *test = folders.actions().at(1);
+    QCOMPARE(test->text(), QStringLiteral("测试"));
+    QVERIFY(test->menu() && !test->data().isValid());
+    const auto branch = test->menu()->actions();
+    QCOMPARE(branch.size(), 1);
+    QCOMPARE(branch.first()->text(), first);
+    QVERIFY(branch.first()->menu() && !branch.first()->data().isValid());
+    const auto options = branch.first()->menu()->actions();
+    QCOMPARE(options.size(), 1);
+    QCOMPARE(options.first()->text(), QStringLiteral("主控固件"));
+    QSignalSpy picked(&folders, &FolderMenu::folderPicked);
+    options.first()->trigger();
+    QCOMPARE(picked.size(), 1);
+    QCOMPARE(picked.first().first().toString(), deeper);
 }
 
 // 调用子流程：选中有参数的子流程后，动态列出参数输入框并写入 callArgs

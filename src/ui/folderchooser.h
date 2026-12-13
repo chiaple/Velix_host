@@ -1,7 +1,25 @@
 #pragma once
 
 #include <QComboBox>
+#include <QHash>
+#include <QMenu>
 #include <QStringList>
+
+// 文件区路径按层级展开；仅传入的路径可选，筛选后缺少的祖先只用于导航。
+class FolderMenu : public QMenu
+{
+    Q_OBJECT
+
+public:
+    using QMenu::QMenu;
+    void addFolders(const QStringList &paths, const QHash<QString, QString> &labels = {}, const QString &current = {});
+
+signals:
+    void folderPicked(const QString &path);
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override;
+};
 
 // 变量可选值来自「文件区的文件夹」时用的下拉框：点开是一层层的菜单——先列一级文件夹，
 // 鼠标停在有子文件夹的那一项上才展开下一层；直接点带子文件夹的那一项 = 选这个文件夹本身，

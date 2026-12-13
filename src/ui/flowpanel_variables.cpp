@@ -19,6 +19,7 @@
 #include "automation/variables.h"
 #include "data/filestore.h"
 #include "ui/elidedlabel.h"
+#include "ui/folderchooser.h"
 #include "ui/theme.h"
 #include "ui/variablecompleter.h"
 
@@ -85,11 +86,15 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
         choices->setText(tr("选择候选值"));
         choices->setToolTip(tr("选择候选值"));
         connect(choices, &QAction::triggered, this, [this, name, edit, choiceFlows] {
-            auto *menu = new QMenu(this);
+            auto *menu = new FolderMenu(this);
             menu->setObjectName(QStringLiteral("variableChoicesMenu"));
             connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
             menu->setMinimumWidth(edit->width());
-            const auto fill = [this, name](QMenu *target, const QString &flowId) {
+            const auto pick = [this, name](const QString &value) {
+                setVariable(name, value, m_store->isKept(name));
+            };
+            connect(menu, &FolderMenu::folderPicked, this, pick);
+            const auto fill = [this, name, pick](FolderMenu *target, const QString &flowId) {
                 target->clear();
                 const auto input = m_store->flowVariableInput(flowId, name);
                 if (!input.choiceError.isEmpty() || input.choices.isEmpty()) {
@@ -98,8 +103,16 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
                     return;
                 }
                 const QString current = m_store->variables().value(name);
+                const QStringList folders = m_files ? m_files->folders() : QStringList();
+                const QSet<QString> fileFolders(folders.cbegin(), folders.cend());
+                const bool folderSource = input.choicesFrom == QLatin1String("fileFolders");
+                QStringList paths;
                 target->setToolTipsVisible(true);
                 for (const QString &value : input.choices) {
+                    if (folderSource || fileFolders.contains(value)) {
+                        paths.append(value);
+                        continue;
+                    }
                     const QString label = input.choiceLabels.value(value, value);
                     auto *action = target->addAction(QString(label).replace(QLatin1Char('&'), QStringLiteral("&&")));
                     action->setData(value);
@@ -107,10 +120,9 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
                         action->setToolTip(value);
                     action->setCheckable(true);
                     action->setChecked(value == current);
-                    connect(action, &QAction::triggered, this, [this, name, value] {
-                        setVariable(name, value, m_store->isKept(name));
-                    });
+                    connect(action, &QAction::triggered, this, [pick, value] { pick(value); });
                 }
+                target->addFolders(paths, input.choiceLabels, current);
             };
             if (choiceFlows.size() == 1) {
                 fill(menu, choiceFlows.first().first);
@@ -120,7 +132,10 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
                     titles.append(source.second);
                 for (const auto &[id, title] : choiceFlows) {
                     QString group = titles.count(title) > 1 ? QStringLiteral("%1 (%2)").arg(title, id) : title;
-                    auto *sub = menu->addMenu(group.replace(QLatin1Char('&'), QStringLiteral("&&")));
+                    auto *sub = new FolderMenu(menu);
+                    sub->setTitle(group.replace(QLatin1Char('&'), QStringLiteral("&&")));
+                    menu->addMenu(sub);
+                    connect(sub, &FolderMenu::folderPicked, this, pick);
                     sub->addAction(tr("正在读取…"))->setEnabled(false);
                     connect(sub, &QMenu::aboutToShow, this, [fill, sub, id] { fill(sub, id); });
                 }
