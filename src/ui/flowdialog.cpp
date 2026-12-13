@@ -244,8 +244,7 @@ void FlowDialog::rebuild()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
     layout->addWidget(createVariablesPanel());
-    if (auto *globals = createReferencedGlobalsPanel())
-        layout->addWidget(globals);
+    layout->addWidget(createGlobalsPanel());
     layout->addWidget(createRunInputsPanel());
     addStepList(&m_flow.steps, QString(), layout);
 
@@ -381,12 +380,14 @@ QWidget *FlowDialog::createVariablesPanel()
     return panel;
 }
 
-QWidget *FlowDialog::createReferencedGlobalsPanel()
+QWidget *FlowDialog::createGlobalsPanel()
 {
     QStringList names;
     Automation::expandVariables(m_flow.toJson(false), {}, &names);
     if (m_flow.runInputs)
         names.append(m_flow.runInputs->keys());
+    for (const auto &decl : std::as_const(m_flow.variables))
+        names.append(decl.name);
     names.removeDuplicates();
 
     const auto globals = globalVariables();
@@ -395,9 +396,6 @@ QWidget *FlowDialog::createReferencedGlobalsPanel()
     names.removeIf([&](const QString &name) {
         return !globals.contains(name) || params.contains(name) || locals.contains(name);
     });
-    if (names.isEmpty())
-        return nullptr;
-
     auto *panel = new QFrame;
     panel->setProperty("role", "staticCard");
     auto *layout = new QGridLayout(panel);
@@ -405,9 +403,14 @@ QWidget *FlowDialog::createReferencedGlobalsPanel()
     layout->setSpacing(6);
     layout->setColumnStretch(2, 1);
 
-    auto *title = new QLabel(tr("引用的全局变量"), panel);
+    auto *title = new QLabel(tr("全局变量"), panel);
     title->setProperty("role", "sectionTitle");
     layout->addWidget(title, 0, 0, 1, 3);
+    auto *add = new QPushButton(tr("＋ 全局变量"), panel);
+    add->setObjectName(QStringLiteral("addGlobalButton"));
+    add->setProperty("size", "small");
+    connect(add, &QPushButton::clicked, this, &FlowDialog::addGlobal);
+    layout->addWidget(add, 0, 3);
     int row = 1;
     for (const QString &name : std::as_const(names)) {
         layout->addWidget(new ElidedLabel(name, panel), row, 0);
@@ -418,6 +421,52 @@ QWidget *FlowDialog::createReferencedGlobalsPanel()
         layout->addWidget(value, row++, 2);
     }
     return panel;
+}
+
+void FlowDialog::addGlobal()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("新建全局变量"));
+    auto *form = new QFormLayout(&dialog);
+    auto *name = new QLineEdit(&dialog);
+    name->setObjectName(QStringLiteral("globalName"));
+    auto *value = new QLineEdit(&dialog);
+    value->setObjectName(QStringLiteral("globalInitialValue"));
+    form->addRow(tr("变量名"), name);
+    form->addRow(tr("初始值（可选）"), value);
+
+    auto *error = new QLabel(&dialog);
+    error->setWordWrap(true);
+    error->setProperty("role", "hint");
+    error->setProperty("error", true);
+    error->hide();
+    form->addRow(error);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    const auto occupied = effectiveVariables();
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        const QString key = name->text().trimmed();
+        if (!Automation::isValidVariableName(key)) {
+            error->setText(tr("变量名只能用字母、数字和下划线，且不能以数字开头"));
+        } else if (occupied.contains(key)) {
+            error->setText(tr("变量「%1」已声明").arg(key));
+        } else {
+            dialog.accept();
+            return;
+        }
+        error->show();
+        name->setFocus();
+    });
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    Automation::VariableDecl decl;
+    decl.name = name->text().trimmed();
+    decl.value = value->text();
+    m_flow.variables.append(decl);
+    m_error->hide();
+    rebuild();
 }
 
 QWidget *FlowDialog::createRunInputsPanel()
@@ -487,7 +536,7 @@ void FlowDialog::addRunInput()
             names.removeAll(name);
     }
     if (names.isEmpty()) {
-        m_error->setText(tr("没有可添加的全局变量。请先在「自动化 → 变量」中新建变量。"));
+        m_error->setText(tr("没有可添加的全局变量。可在上方点击「＋ 全局变量」新建。"));
         m_error->show();
         return;
     }
@@ -519,6 +568,7 @@ void FlowDialog::addParam()
         return;
     }
     if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)
+        || (!m_variables.contains(name) && globalVariables().contains(name))
         || (m_flow.runInputs && m_flow.runInputs->contains(name))) {
         m_error->setText(tr("变量「%1」已声明").arg(name));
         m_error->show();
@@ -543,6 +593,7 @@ void FlowDialog::addLocal()
         return;
     }
     if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)
+        || (!m_variables.contains(name) && globalVariables().contains(name))
         || (m_flow.runInputs && m_flow.runInputs->contains(name))) {
         m_error->setText(tr("变量「%1」已声明").arg(name));
         m_error->show();

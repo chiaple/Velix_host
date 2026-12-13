@@ -56,6 +56,7 @@ private slots:
     void variablePromptRejectsInvalid();
     void variablePromptUpdatesScriptChoices();
     void flowEditorShowsReferencedGlobals();
+    void flowEditorCreatesGlobalVariable();
     void flowEditorSavesRunInputs();
     void folderChoicesKeepTheirHierarchy();
     void extensionStepForm();
@@ -454,6 +455,53 @@ void TestAutomationUi::flowEditorShowsReferencedGlobals()
     QVERIFY(!editor.findChild<QLabel *>(QStringLiteral("globalValue_LOCAL")));
     QVERIFY(!editor.findChild<QLabel *>(QStringLiteral("globalValue_UNUSED")));
     QVERIFY(!editor.findChild<QToolButton *>(QStringLiteral("editRunInput_CRC_FOLDER")));
+}
+
+void TestAutomationUi::flowEditorCreatesGlobalVariable()
+{
+    Flow flow;
+    flow.id = QStringLiteral("Tag");
+    QJsonObject config{{"variables", QJsonObject{{"EXISTING", "kept"}}}};
+    FlowDialog editor(flow, {flow}, nullptr, nullptr, {{"EXISTING", "kept"}}, [&](const Flow &edited) {
+        AutomationStore::mergeDeclarations(config, edited.variables, true);
+        return QStringList{};
+    });
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    auto *add = editor.findChild<QPushButton *>(QStringLiteral("addGlobalButton"));
+    QVERIFY(add && add->isVisible());
+
+    closeLater();
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog && dialog != &editor);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("globalName"));
+        auto *value = dialog->findChild<QLineEdit *>(QStringLiteral("globalInitialValue"));
+        QVERIFY(name && value && okButton(dialog));
+        name->setText(QStringLiteral("EXISTING"));
+        okButton(dialog)->click();
+        QVERIFY(dialog->isVisible());
+        name->setText(QStringLiteral("CRC_FOLDER"));
+        value->setText(QStringLiteral("客户A/固件"));
+        okButton(dialog)->click();
+    });
+    add->click();
+    auto *row = editor.findChild<QLabel *>(QStringLiteral("globalValue_CRC_FOLDER"));
+    QVERIFY(row);
+    QTRY_VERIFY(row->isVisible());
+    QVERIFY(!config.value("variables").toObject().contains("CRC_FOLDER"));
+
+    auto *codeTab = editor.findChild<QPushButton *>(QStringLiteral("flowCodeTab"));
+    auto *code = editor.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
+    QVERIFY(codeTab && code);
+    codeTab->click();
+    QVERIFY(code->toPlainText().contains(QStringLiteral("var CRC_FOLDER = \"客户A/固件\"")));
+    auto *save = editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+    QVERIFY(save);
+    save->click();
+    const auto globals = config.value("variables").toObject();
+    QCOMPARE(globals.value("CRC_FOLDER").toString(), QStringLiteral("客户A/固件"));
+    QCOMPARE(globals.value("EXISTING").toString(), QStringLiteral("kept"));
 }
 
 void TestAutomationUi::flowEditorSavesRunInputs()

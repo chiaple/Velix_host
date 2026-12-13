@@ -44,8 +44,9 @@ public:
 private:
     void rebuild();
     QWidget *createVariablesPanel();
-    QWidget *createReferencedGlobalsPanel();
+    QWidget *createGlobalsPanel();
     QWidget *createRunInputsPanel();
+    void addGlobal();
     void addRunInput();
     void addParam();
     void addLocal();
