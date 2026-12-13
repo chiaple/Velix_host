@@ -53,6 +53,7 @@ private slots:
     void variablePromptFillsValues();
     void variablePromptRejectsInvalid();
     void variablePromptUpdatesScriptChoices();
+    void flowEditorSavesRunInputs();
     void extensionStepForm();
     void matchEditorKeepsIgnoreCase();
 };
@@ -390,13 +391,13 @@ void TestAutomationUi::variablePromptRejectsInvalid()
 void TestAutomationUi::variablePromptUpdatesScriptChoices()
 {
     AutomationStore store;
-    const QJsonObject variables{{"CUSTOMER", "A"},
-                                {"FOLDER", QJsonObject{{"value", "A/Flash"},
-                                     {"choicesScript", "return [{label: 'Flash', value: ctx.var('CUSTOMER') + '/Flash'}];"}}},
-                                {"OTHER", QJsonObject{{"value", "default"},
-                                     {"choicesScript", "return ['default'];"}, {"allowCustom", true}}}};
+    const QJsonObject variables{{"CUSTOMER", "A"}, {"FOLDER", "A/Flash"}, {"OTHER", "default"}};
+    const QJsonObject inputs{{"CUSTOMER", QJsonObject()},
+                             {"FOLDER", QJsonObject{{"choicesScript", "return [{label: 'Flash', value: ctx.var('CUSTOMER') + '/Flash'}];"}}},
+                             {"OTHER", QJsonObject{{"choicesScript", "return ['default'];"}, {"allowCustom", true}}}};
+    const QJsonArray flows{QJsonObject{{"id", "F"}, {"runInputs", inputs}, {"steps", QJsonArray()}}};
     QStringList errors;
-    QVERIFY2(store.load(QJsonObject{{"variables", variables}}, nullptr, &errors), qPrintable(errors.join('\n')));
+    QVERIFY2(store.load(QJsonObject{{"variables", variables}, {"flows", flows}}, nullptr, &errors), qPrintable(errors.join('\n')));
     closeLater();
     QTimer::singleShot(0, this, [&] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -414,9 +415,47 @@ void TestAutomationUi::variablePromptUpdatesScriptChoices()
         QTRY_VERIFY(okButton(dialog)->isEnabled());
         okButton(dialog)->click();
     });
-    QVERIFY(VariablePrompt::ask(nullptr, &store, QStringLiteral("F"), {"CUSTOMER", "FOLDER", "OTHER"}));
+    QVERIFY(VariablePrompt::ask(nullptr, &store, QStringLiteral("F"), store.askVariables("F"), "F"));
     QCOMPARE(store.variables().value("FOLDER"), QStringLiteral("B/Flash"));
     QCOMPARE(store.variables().value("OTHER"), QStringLiteral("custom"));
+}
+
+void TestAutomationUi::flowEditorSavesRunInputs()
+{
+    Flow flow;
+    flow.id = QStringLiteral("Tag");
+    flow.runInputs.emplace();
+    flow.runInputs->insert(QStringLiteral("CRC_FOLDER"), VariableInput{});
+    Flow saved;
+    FlowDialog editor(flow, {flow}, nullptr, nullptr, {{"CRC_FOLDER", "firmware"}}, [&](const Flow &edited) {
+        saved = edited;
+        return QStringList{};
+    });
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    auto *edit = editor.findChild<QToolButton *>(QStringLiteral("editRunInput_CRC_FOLDER"));
+    QVERIFY(edit);
+    bool filled = false;
+    closeLater();
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog && dialog != &editor);
+        auto *script = dialog->findChild<QPlainTextEdit *>(QStringLiteral("variableChoicesScript"));
+        QVERIFY(script);
+        script->setPlainText(QStringLiteral("return [{label: 'Folder', value: 'firmware'}];"));
+        filled = true;
+        okButton(dialog)->click();
+    });
+    edit->click();
+    QVERIFY(filled);
+    const auto buttons = editor.findChildren<QDialogButtonBox *>();
+    QVERIFY(!buttons.isEmpty());
+    auto *save = buttons.first()->button(QDialogButtonBox::Save);
+    QVERIFY(save);
+    save->click();
+    QVERIFY(saved.runInputs);
+    QVERIFY(saved.runInputs->value("CRC_FOLDER").choicesScript.contains(QStringLiteral("Folder")));
+    QVERIFY(saved.variables.isEmpty());
 }
 
 // 调用子流程：选中有参数的子流程后，动态列出参数输入框并写入 callArgs

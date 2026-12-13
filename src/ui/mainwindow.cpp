@@ -1551,7 +1551,7 @@ bool MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
 
     // 流程里用到了「运行前询问」的变量(序列号、型号……)：先弹窗问，取消就不运行
     const QStringList asked = m_automation->askVariables(flowId);
-    if (!asked.isEmpty() && !VariablePrompt::ask(this, m_automation, flowName, asked)) {
+    if (!asked.isEmpty() && !VariablePrompt::ask(this, m_automation, flowName, asked, flowId)) {
         m_console->appendAutomation(tr("取消了，没有运行流程「%1」").arg(flowName));
         return fail(tr("已取消运行流程"));
     }

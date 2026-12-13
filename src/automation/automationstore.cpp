@@ -135,7 +135,7 @@ void AutomationStore::updateLoadTimeNames()
         for (const QString &name : flow.paramNames()) flowDefer.insert(name);
         for (const QString &name : flow.localNames()) flowDefer.insert(name);
         QStringList inFlow;
-        expandVariables(flow.toJson(), {}, &inFlow);
+        expandVariables(flow.toJson(false), {}, &inFlow);
         for (const QString &name : std::as_const(inFlow))
             if (!flowDefer.contains(name))
                 m_loadTimeNames.insert(name);
@@ -164,7 +164,7 @@ void AutomationStore::refreshRuntimeValues()
         Variables loadTime = m_variables;
         for (const QString &name : std::as_const(deferNames)) loadTime.remove(name);
         QStringList missing;
-        const QJsonObject expanded = expandVariables(flow.toJson(), loadTime, &missing).toObject();
+        const QJsonObject expanded = expandVariables(flow.toJson(false), loadTime, &missing).toObject();
         for (const QString &name : std::as_const(deferNames))
             missing.removeAll(name);  // 运行中的变量、参数、局部变量和共享变量留到运行时再换
         Flow runtime;
@@ -347,6 +347,69 @@ VariableInput AutomationStore::variableInput(const QString &name, const Variable
     return resolveVariableChoices(input, values);
 }
 
+QStringList VariableInput::readSettings(const QJsonObject &object, VariableInput &input)
+{
+    QStringList problems;
+    input = {};
+    input.ask = object.value("ask").toBool();
+    input.label = object.value("label").toString().trimmed();
+    input.choicesScript = object.value("choicesScript").toString().trimmed();
+    input.allowCustom = object.value("allowCustom").toBool();
+    if (object.contains("choicesScript")) {
+        if (input.choicesScript.isEmpty())
+            problems.append(QObject::tr("choicesScript 应为非空的 JavaScript"));
+        if (object.contains("choices") || object.contains("choicesFrom") || object.contains("min") || object.contains("max"))
+            problems.append(QObject::tr("choicesScript 不能与其他候选值来源或数字范围一起使用"));
+    }
+    for (const QJsonValue &choice : object.value("choices").toArray()) {
+        const QString text = choice.isDouble() ? QString::number(choice.toDouble(), 'g', 15) : choice.toString();
+        if (!text.isEmpty() && !input.choices.contains(text))
+            input.choices.append(text);
+    }
+    if (object.contains("choicesFrom")) {
+        input.choicesFrom = object.value("choicesFrom").toString();
+        if (object.contains("choices"))
+            problems.append(QObject::tr("choices 和 choicesFrom 只能写一种"));
+        if (input.choicesFrom != QLatin1String("checksumModels") && input.choicesFrom != QLatin1String("fileFolders"))
+            problems.append(QObject::tr("choicesFrom 只能是 checksumModels(全部校验模型)或 fileFolders(文件区的文件夹)"));
+    }
+    for (const char *key : {"min", "max"}) {
+        if (!object.contains(QLatin1String(key)))
+            continue;
+        if (!object.value(QLatin1String(key)).isDouble())
+            problems.append(QObject::tr("%1 应为数字").arg(QLatin1String(key)));
+        else
+            (QLatin1String(key) == QLatin1String("min") ? input.min : input.max) = object.value(QLatin1String(key)).toDouble();
+    }
+    if (input.min && input.max && *input.min > *input.max)
+        problems.append(QObject::tr("min 比 max 还大"));
+    if (!input.choices.isEmpty() && (input.min || input.max))
+        problems.append(QObject::tr("choices 和 min / max 只能写一种"));
+    return problems;
+}
+
+QJsonObject VariableInput::settingsJson() const
+{
+    QJsonObject object;
+    if (ask)
+        object.insert("ask", true);
+    if (!label.isEmpty())
+        object.insert("label", label);
+    if (!choicesScript.isEmpty())
+        object.insert("choicesScript", choicesScript);
+    else if (!choicesFrom.isEmpty())
+        object.insert("choicesFrom", choicesFrom);
+    else if (!choices.isEmpty())
+        object.insert("choices", QJsonArray::fromStringList(choices));
+    if (min)
+        object.insert("min", *min);
+    if (max)
+        object.insert("max", *max);
+    if (allowCustom)
+        object.insert("allowCustom", true);
+    return object;
+}
+
 QString VariableInput::check(const QString &value) const
 {
     if (!allowCustom && !choiceError.isEmpty())
@@ -385,6 +448,8 @@ QStringList AutomationStore::withChoiceDependencies(QStringList names) const
 
 QStringList AutomationStore::askVariables(const QString &flowId) const
 {
+    if (const Flow *flow = findFlow(flowId); flow && flow->runInputs)
+        return flow->runInputs->keys();
     // 流程和它调用的子流程(一层层往下找，调用过的不重复看)里写到的 ${名字}
     QStringList referenced;
     QSet<QString> visited;
@@ -397,7 +462,7 @@ QStringList AutomationStore::askVariables(const QString &flowId) const
         const Flow *flow = findFlow(id);
         if (!flow)
             continue;
-        const QJsonObject json = flow->toJson();
+        const QJsonObject json = flow->toJson(false);
         QStringList flowRefs;
         expandVariables(json, {}, &flowRefs);
         const QStringList flowParams = flow->paramNames();
@@ -426,14 +491,35 @@ QStringList AutomationStore::askVariables(const QString &flowId) const
     return asked;
 }
 
-bool AutomationStore::setVariableValues(const QMap<QString, QString> &values, QString *error)
+QMap<QString, VariableInput> AutomationStore::inputsForFlow(const QString &flowId) const
+{
+    if (const Flow *flow = findFlow(flowId); flow && flow->runInputs)
+        return *flow->runInputs;
+    QMap<QString, VariableInput> inputs;
+    for (const QString &name : askVariables(flowId))
+        inputs.insert(name, m_variableInputs.value(name));
+    return inputs;
+}
+
+VariableInput AutomationStore::flowVariableInput(const QString &flowId, const QString &name, const Variables &overrides) const
+{
+    const Flow *flow = findFlow(flowId);
+    if (!flow || !flow->runInputs)
+        return variableInput(name, overrides);
+    Variables values = m_variables;
+    for (auto it = overrides.cbegin(); it != overrides.cend(); ++it)
+        values.insert(it.key(), it.value());
+    return resolveVariableChoices(flow->runInputs->value(name), values);
+}
+
+bool AutomationStore::setVariableValues(const Variables &values, QString *error, const QString &flowId)
 {
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
         if (!m_variables.contains(it.key())) {
             if (error) *error = tr("变量「%1」不存在").arg(it.key());
             return false;
         }
-        const VariableInput input = variableInput(it.key(), values);
+        const VariableInput input = flowVariableInput(flowId, it.key(), values);
         const QString why = input.check(it.value());
         if (!why.isEmpty()) {
             if (error) *error = tr("%1：%2").arg(input.label.isEmpty() ? it.key() : input.label, why);
@@ -536,49 +622,10 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
                     keptVariables.insert(it.key());
                 // 怎么填：运行前问、可选值、数字范围
                 VariableInput input;
-                input.ask = object.value("ask").toBool(false);
-                input.label = object.value("label").toString().trimmed();
-                input.choicesScript = object.value("choicesScript").toString().trimmed();
-                input.allowCustom = object.value("allowCustom").toBool();
-                if (object.contains("choicesScript")) {
-                    if (input.choicesScript.isEmpty())
-                        problems.append(tr("变量「%1」的 choicesScript 应为非空的 JavaScript").arg(it.key()));
-                    if (object.contains("choices") || object.contains("choicesFrom") || object.contains("min") || object.contains("max"))
-                        problems.append(tr("变量「%1」的 choicesScript 不能与其他候选值来源或数字范围一起使用").arg(it.key()));
-                }
-                for (const QJsonValue &choice : object.value("choices").toArray()) {
-                    const QString text = choice.isDouble() ? QString::number(choice.toDouble(), 'g', 15) : choice.toString();
-                    if (!text.isEmpty() && !input.choices.contains(text)) input.choices.append(text);
-                }
-                if (object.contains("choicesFrom")) {
-                    bool known = false;
-                    input.choicesFrom = object.value("choicesFrom").toString();
-                    if (object.contains("choices"))
-                        problems.append(tr("变量「%1」的 choices 和 choicesFrom 只能写一种").arg(it.key()));
-                    // 列表在 variableInput() 里按当前情况展开(文件区的文件夹会变)，读配置时不按它检查值
-                    choiceSourceValues(input.choicesFrom, &known);
-                    if (!known)
-                        problems.append(tr("变量「%1」的 choicesFrom 只能是 checksumModels(全部校验模型)或 fileFolders(文件区的文件夹)").arg(it.key()));
-                }
-                for (const char *key : {"min", "max"}) {
-                    if (!object.contains(QLatin1String(key)))
-                        continue;
-                    if (!object.value(QLatin1String(key)).isDouble())
-                        problems.append(tr("变量「%1」的 %2 应为数字").arg(it.key(), QLatin1String(key)));
-                    else
-                        (QLatin1String(key) == QLatin1String("min") ? input.min : input.max) = object.value(QLatin1String(key)).toDouble();
-                }
-                if (input.min && input.max && *input.min > *input.max)
-                    problems.append(tr("变量「%1」的 min 比 max 还大").arg(it.key()));
-                if (!input.choices.isEmpty() && (input.min || input.max))
-                    problems.append(tr("变量「%1」的 choices 和 min / max 只能写一种").arg(it.key()));
-                // 值为空(还没填过，运行前问)不查；有值就要合规矩
-                const QString current = variables.value(it.key());
-                if (input.choicesScript.isEmpty() && !current.isEmpty() && !(input.min && input.max && *input.min > *input.max)) {
-                    const QString why = input.check(current);
-                    if (!why.isEmpty())
-                        problems.append(tr("变量「%1」：%2").arg(it.key(), why));
-                }
+                const auto inputProblems = VariableInput::readSettings(object, input);
+                for (const QString &problem : inputProblems)
+                    problems.append(tr("变量「%1」：%2").arg(it.key(), problem));
+                // 全局当前值可能是另一个流程留下的。输入规则只在运行前询问时校验。
                 if (!input.isDefault())
                     variableInputs.insert(it.key(), input);
             }
@@ -603,10 +650,17 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
             }
         }
         Flow flow;
-        if (Flow::fromJson(object, flow, &error))
+        if (Flow::fromJson(object, flow, &error)) {
+            if (flow.runInputs) {
+                for (auto it = flow.runInputs->constBegin(); it != flow.runInputs->constEnd(); ++it) {
+                    if (!variables.contains(it.key()))
+                        problems.append(tr("流程「%1」的运行参数「%2」没有对应的全局变量").arg(flow.id, it.key()));
+                }
+            }
             flows.append(flow);
-        else
+        } else {
             problems.append(error);
+        }
     }
 
     QList<Rule> rules;
@@ -655,7 +709,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
         for (const QString &name : std::as_const(deferNames))
             loadTime.remove(name);
         QStringList missing;
-        const QJsonObject expanded = expandVariables(flow.toJson(), loadTime, &missing).toObject();
+        const QJsonObject expanded = expandVariables(flow.toJson(false), loadTime, &missing).toObject();
         for (const QString &name : std::as_const(deferNames))
             missing.removeAll(name);  // 运行中的变量、参数、局部变量和共享变量留到运行时
         Flow runtime;
@@ -756,25 +810,10 @@ QJsonObject AutomationStore::toJson() const
                 variables.insert(it.key(), it.value());  // 只有值：照以前的简单写法
                 continue;
             }
-            QJsonObject object{{"value", it.value()}};
+            QJsonObject object = input.settingsJson();
+            object.insert("value", it.value());
             if (isKept(it.key()))
                 object.insert("static", true);
-            if (input.ask)
-                object.insert("ask", true);
-            if (!input.label.isEmpty())
-                object.insert("label", input.label);
-            if (!input.choicesScript.isEmpty())
-                object.insert("choicesScript", input.choicesScript);
-            else if (!input.choicesFrom.isEmpty())
-                object.insert("choicesFrom", input.choicesFrom);
-            else if (!input.choices.isEmpty())
-                object.insert("choices", QJsonArray::fromStringList(input.choices));
-            if (input.min)
-                object.insert("min", *input.min);
-            if (input.max)
-                object.insert("max", *input.max);
-            if (input.allowCustom)
-                object.insert("allowCustom", true);
             variables.insert(it.key(), object);
         }
         json.insert("variables", variables);
@@ -785,9 +824,19 @@ QJsonObject AutomationStore::toJson() const
 QList<VariableDecl> AutomationStore::declarationsFor(const Flow &flow) const
 {
     QStringList refs;
-    expandVariables(flow.toJson(), {}, &refs);
+    expandVariables(flow.toJson(false), {}, &refs);
+    if (flow.runInputs) {
+        for (auto it = flow.runInputs->constBegin(); it != flow.runInputs->constEnd(); ++it) {
+            refs.append(it.key());
+            if (!it.value().choicesScript.isEmpty())
+                refs.append(resolveVariableChoices(it.value(), m_variables).choiceDependencies);
+        }
+        refs.removeDuplicates();
+    } else {
+        refs = withChoiceDependencies(refs);
+    }
     QList<VariableDecl> decls;
-    for (const QString &name : withChoiceDependencies(refs)) {
+    for (const QString &name : std::as_const(refs)) {
         if (!m_variables.contains(name) || flow.paramNames().contains(name) || flow.localNames().contains(name))
             continue;
         const VariableInput input = m_variableInputs.value(name);
@@ -797,7 +846,7 @@ QList<VariableDecl> AutomationStore::declarationsFor(const Flow &flow) const
     return decls;
 }
 
-void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls)
+void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls, bool valuesOnly)
 {
     if (decls.isEmpty())
         return;
@@ -806,6 +855,10 @@ void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<Variabl
         const QJsonValue old = variables.value(decl.name);
         QJsonObject object = old.isObject() ? old.toObject() : QJsonObject();
         object.insert("value", decl.value);
+        if (valuesOnly) {
+            variables.insert(decl.name, object.size() == 1 ? QJsonValue(decl.value) : QJsonValue(object));
+            continue;
+        }
         if (decl.ask) object.insert("ask", true); else object.remove("ask");
         if (!decl.label.isEmpty()) object.insert("label", decl.label); else object.remove("label");
         object.remove("choices");

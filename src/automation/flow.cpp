@@ -1282,6 +1282,29 @@ bool Flow::fromJson(const QJsonObject &json, Flow &out, QString *error)
         }
     }
 
+    if (json.contains("runInputs")) {
+        if (!json.value("runInputs").isObject()) {
+            if (error) *error = QObject::tr("%1：runInputs 应为对象").arg(where);
+            return false;
+        }
+        flow.runInputs.emplace();
+        const auto inputs = json.value("runInputs").toObject();
+        for (auto it = inputs.constBegin(); it != inputs.constEnd(); ++it) {
+            if (!isValidVariableName(it.key()) || seenParams.contains(it.key())
+                || flow.localNames().contains(it.key()) || !it.value().isObject()) {
+                if (error) *error = QObject::tr("%1：运行参数「%2」应对应全局变量，设置应为对象").arg(where, it.key());
+                return false;
+            }
+            VariableInput input;
+            const auto problems = VariableInput::readSettings(it.value().toObject(), input);
+            if (!problems.isEmpty()) {
+                if (error) *error = QObject::tr("%1：运行参数「%2」：%3").arg(where, it.key(), problems.join(QStringLiteral("；")));
+                return false;
+            }
+            input.ask = true;
+            flow.runInputs->insert(it.key(), input);
+        }
+    }
     if (!stepsFromJson(json.value("steps").toArray(), flow.steps, where, error))
         return false;
     if (json.contains("cleanup")) {
@@ -1297,7 +1320,7 @@ bool Flow::fromJson(const QJsonObject &json, Flow &out, QString *error)
     return true;
 }
 
-QJsonObject Flow::toJson() const
+QJsonObject Flow::toJson(bool includeRunInputs) const
 {
     QJsonObject json{{"id", id}, {"name", name}};
     if (!params.isEmpty()) {
@@ -1322,6 +1345,15 @@ QJsonObject Flow::toJson() const
         json.insert("locals", list);
     }
     json.insert("steps", stepsToJson(steps));
+    if (includeRunInputs && runInputs) {
+        QJsonObject inputs;
+        for (auto it = runInputs->constBegin(); it != runInputs->constEnd(); ++it) {
+            auto object = it.value().settingsJson();
+            object.remove("ask");
+            inputs.insert(it.key(), object);
+        }
+        json.insert("runInputs", inputs);
+    }
     if (!cleanup.empty())
         json.insert("cleanup", stepsToJson(cleanup));
     return json;

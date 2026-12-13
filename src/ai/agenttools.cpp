@@ -1131,7 +1131,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         }
         if (!replaced)
             flows.append(parsed.toJson());
-        Automation::AutomationStore::mergeDeclarations(cfg, parsed.variables);
+        Automation::AutomationStore::mergeDeclarations(cfg, parsed.variables, parsed.runInputs.has_value());
         cfg.insert(QStringLiteral("flows"), flows);
         QStringList errors;
         if (!host.automation->load(cfg, host.commands, &errors))

@@ -1,4 +1,11 @@
 {
+ "运行参数": "Run Inputs",
+ "运行参数「%1」": "Run Input: %1",
+ "＋ 运行参数": "+ Run Input",
+ "添加运行参数": "Add Run Input",
+ "编辑运行参数": "Edit Run Input",
+ "运行前填写，所选值保存到同名全局变量": "Ask before running and save the answer to the matching global variable",
+ "没有可添加的全局变量。请先在「自动化 → 变量」中新建变量。": "Create a global variable under Automation → Variables first.",
  "候选值表达式": "Choice expression",
  "留空可直接填写变量值。也可用 JavaScript 返回数组，支持 {label, value}、ctx.var(\"变量名\")、ctx.files.folders() 和 ctx.checksumModels()。": "Leave blank to enter a value freely, or return an array from JavaScript. You can use {label, value}, ctx.var(\"NAME\"), ctx.files.folders(), and ctx.checksumModels().",
  "允许手动输入": "Allow typing a value",

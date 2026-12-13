@@ -1,4 +1,6 @@
 #include "ui/flowdialog.h"
+#include "automation/automationstore.h"
+#include "ui/variableprompt.h"
 #include "ui/revealhover.h"
 
 #include <algorithm>
@@ -112,12 +114,14 @@ void collectWrittenVariables(const std::vector<Step> &steps, const QString &pref
 } // namespace
 
 FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const CommandStore *commands,
-                       const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent)
+                       const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent,
+                       const Automation::AutomationStore *store)
     : QDialog(parent)
     , m_flow(flow)
     , m_allFlows(allFlows)
     , m_commands(commands)
     , m_files(files)
+    , m_store(store)
     , m_variables(variables)
     , m_apply(std::move(apply))  // std::move：把 apply 里装的东西直接挪过来，不再复制一份
     , m_name(new QLineEdit(flow.name, this))
@@ -239,6 +243,7 @@ void FlowDialog::rebuild()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
     layout->addWidget(createVariablesPanel());
+    layout->addWidget(createRunInputsPanel());
     addStepList(&m_flow.steps, QString(), layout);
 
     // 收尾：失败、超时或被停止时执行。编号前面加「收尾」，跟正常步骤区分开
@@ -373,6 +378,91 @@ QWidget *FlowDialog::createVariablesPanel()
     return panel;
 }
 
+QWidget *FlowDialog::createRunInputsPanel()
+{
+    auto *panel = new QFrame;
+    panel->setProperty("role", "staticCard");
+    auto *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(10, 8, 8, 8);
+    layout->setSpacing(6);
+    auto *header = new QHBoxLayout;
+    auto *title = new QLabel(tr("运行参数"), panel);
+    title->setProperty("role", "sectionTitle");
+    auto *add = new QPushButton(tr("＋ 运行参数"), panel);
+    add->setObjectName(QStringLiteral("addRunInputButton"));
+    add->setProperty("size", "small");
+    add->setToolTip(tr("运行前填写，所选值保存到同名全局变量"));
+    connect(add, &QPushButton::clicked, this, &FlowDialog::addRunInput);
+    header->addWidget(title);
+    header->addStretch();
+    header->addWidget(add);
+    layout->addLayout(header);
+    if (!m_flow.runInputs)
+        return panel;
+    for (auto it = m_flow.runInputs->constBegin(); it != m_flow.runInputs->constEnd(); ++it) {
+        const QString name = it.key();
+        const auto &input = it.value();
+        auto *row = new QHBoxLayout;
+        auto *label = new QLabel(name, panel);
+        label->setTextFormat(Qt::PlainText);
+        row->addWidget(label);
+        auto *prompt = new QLabel(input.label, panel);
+        prompt->setTextFormat(Qt::PlainText);
+        prompt->setProperty("role", "commandContent");
+        row->addWidget(prompt, 1);
+        auto *edit = cardButton(QStringLiteral("settings"), 13, tr("编辑运行参数"), panel);
+        edit->setObjectName(QStringLiteral("editRunInput_") + name);
+        connect(edit, &QToolButton::clicked, this, [this, name] {
+            auto input = m_flow.runInputs->value(name);
+            if (VariablePrompt::edit(this, name, input, globalVariables())) {
+                m_flow.runInputs->insert(name, input);
+                rebuild();
+            }
+        });
+        auto *remove = cardButton(QStringLiteral("close"), 11, tr("删除"), panel, QStringLiteral("danger"));
+        remove->setObjectName(QStringLiteral("removeRunInput_") + name);
+        connect(remove, &QToolButton::clicked, this, [this, name] {
+            m_flow.runInputs->remove(name);
+            rebuild();
+        });
+        row->addWidget(edit);
+        row->addWidget(remove);
+        layout->addLayout(row);
+    }
+    return panel;
+}
+
+void FlowDialog::addRunInput()
+{
+    const auto globals = globalVariables();
+    QStringList names = globals.keys();
+    for (const QString &name : m_flow.paramNames())
+        names.removeAll(name);
+    for (const QString &name : m_flow.localNames())
+        names.removeAll(name);
+    if (m_flow.runInputs) {
+        for (const QString &name : m_flow.runInputs->keys())
+            names.removeAll(name);
+    }
+    if (names.isEmpty()) {
+        m_error->setText(tr("没有可添加的全局变量。请先在「自动化 → 变量」中新建变量。"));
+        m_error->show();
+        return;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getItem(this, tr("添加运行参数"), tr("全局变量"), names, 0, false, &ok);
+    if (!ok)
+        return;
+    auto input = m_store ? m_store->variableInput(name) : Automation::VariableInput{};
+    if (VariablePrompt::edit(this, name, input, globals)) {
+        if (!m_flow.runInputs)
+            m_flow.runInputs.emplace();
+        m_flow.runInputs->insert(name, input);
+        m_error->hide();
+        rebuild();
+    }
+}
+
 void FlowDialog::addParam()
 {
     bool ok = false;
@@ -386,7 +476,8 @@ void FlowDialog::addParam()
         m_error->show();
         return;
     }
-    if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)) {
+    if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)
+        || (m_flow.runInputs && m_flow.runInputs->contains(name))) {
         m_error->setText(tr("变量「%1」已声明").arg(name));
         m_error->show();
         return;
@@ -409,7 +500,8 @@ void FlowDialog::addLocal()
         m_error->show();
         return;
     }
-    if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)) {
+    if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)
+        || (m_flow.runInputs && m_flow.runInputs->contains(name))) {
         m_error->setText(tr("变量「%1」已声明").arg(name));
         m_error->show();
         return;
@@ -502,11 +594,17 @@ void FlowDialog::formatCode()
         m_codeEditor->setPlainText(Automation::FlowCode::format(m_flow));
 }
 
-Automation::Variables FlowDialog::effectiveVariables() const
+Automation::Variables FlowDialog::globalVariables() const
 {
     Automation::Variables vars = m_variables;
     for (const Automation::VariableDecl &decl : m_flow.variables)
         vars.insert(decl.name, decl.value);
+    return vars;
+}
+
+Automation::Variables FlowDialog::effectiveVariables() const
+{
+    auto vars = globalVariables();
     for (const auto &[pName, def] : m_flow.params)
         vars.insert(pName, def.isEmpty() ? tr("参数") : def);
     for (const auto &[lName, init] : m_flow.locals)

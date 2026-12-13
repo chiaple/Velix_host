@@ -92,9 +92,11 @@
   编辑步骤、规则时：条件的目标值旁边「变量 ▾」选一个，那一格就变成「变量 X · 现在是 …」(✕ 退回手写)；
   发送内容、日志旁边的「变量 ▾」在光标处插入，可以跟别的字拼在一起。流程编辑窗口的卡片上，变量显示成变量名加现在的值
 
-#### 用 JavaScript 生成候选值
+#### 在流程里设置运行参数
 
-打开变量设置，直接在「可选值」里写一段带 `return` 的 JavaScript。用「预览候选值」查看显示名称和实际保存的值。留空时可直接填写变量值。
+全局变量保存当前值，例如 `"CRC_FOLDER": "客户A/固件"`。打开某个流程的「运行参数」，添加需要在启动前填写的全局变量。
+这里的提示、候选值和数字范围只在该流程启动时使用。选中的值会写回同名全局变量，成为下次的默认值。
+例如在「可选值」中填写下方 JavaScript，用「预览候选值」查看显示名称和实际保存的值。
 
 ```js
 const root = ctx.var("CUSTOMER") + "/固件";
@@ -105,7 +107,17 @@ return ctx.files.folders()
 
 表达式返回数组，成员可以是单独的值或 `{label, value}` 对象。通过 `ctx.var(name)` 读取变量，`ctx.checksumModels()` 读取校验模型名称。
 运行前的同一张表单里修改其他变量时，候选值会重新计算。勾选「允许手动输入」可把候选值作为建议。
-JSON 用 `choicesScript` 保存代码，`allowCustom: true` 开启手输。流程代码视图对应 `choices_js "return [...]"` 和 `allow_custom`。
+JSON 把配置放在流程的 `runInputs` 中，例如 `"runInputs": {"CRC_FOLDER": {"choicesFrom": "fileFolders"}}`。
+`choicesScript` 保存代码，`allowCustom: true` 开启手输。流程代码视图例如：
+
+```text
+inputs {
+    input CRC_FOLDER label "目标文件夹" choices_js "return ctx.files.folders();"
+}
+```
+
+`runInputs: {}` 或 `inputs {}` 表示启动此流程时直接使用变量的现有值。旧流程缺少该字段时，继续使用原来的全局询问设置。
+当一个流程通过 `call` 调用另一个流程时，沿用本次运行的全局变量值。
 
 ## 3. 流程
 
@@ -117,6 +129,7 @@ JSON 用 `choicesScript` 保存代码，`allowCustom: true` 开启手输。流�
 |---|---|
 | `id` | 编号，必填，不能重复。规则的 `startFlow`、`call` 的 `flow` 都按它找。用英文和数字 |
 | `name` | 显示的名字，可以中文 |
+| `runInputs` | 启动该流程前询问的全局变量及其填写规则 |
 | `steps` | 步骤列表 |
 
 ## 4. 步骤

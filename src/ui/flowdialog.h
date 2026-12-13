@@ -19,6 +19,10 @@ class CodeEditor;
 class CommandStore;
 class FileStore;
 
+namespace Automation {
+class AutomationStore;
+}
+
 // 编辑一个流程：支持「图形步骤」与「代码视图」1:1 双向同步编辑。
 // 顶部可声明流程参数（供子流程调用传参）与局部变量，并自动列出步骤内写入的变量来源。
 // 窗口里改的是一份副本，点「保存」才交给 apply 去换掉存储里的那个流程。
@@ -34,11 +38,14 @@ public:
     static constexpr int kCodeCheckDelayMs = 500;  // 代码视图停止输入多久后检查语法
 
     FlowDialog(const Automation::Flow &flow, const QList<Automation::Flow> &allFlows, const CommandStore *commands,
-               const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent = nullptr);
+               const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent = nullptr,
+               const Automation::AutomationStore *store = nullptr);
 
 private:
     void rebuild();
     QWidget *createVariablesPanel();
+    QWidget *createRunInputsPanel();
+    void addRunInput();
     void addParam();
     void addLocal();
     void switchToCode();
@@ -47,6 +54,7 @@ private:
     bool syncFromCode();  // 解析成功就换掉图形视图里的流程
     void switchToVisual();
     void formatCode();
+    Automation::Variables globalVariables() const;
     Automation::Variables effectiveVariables() const;
 
     // 把一串步骤(流程本身的，或者某个判断的分支)排成卡片，放进 layout
@@ -61,6 +69,7 @@ private:
     QList<Automation::Flow> m_allFlows;
     const CommandStore *m_commands;
     const FileStore *m_files;
+    const Automation::AutomationStore *m_store;
     Automation::Variables m_variables;  // 全局变量；叠加流程参数与局部变量后传给步骤
     Apply m_apply;
 

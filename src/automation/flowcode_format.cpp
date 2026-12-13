@@ -586,6 +586,25 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
 
 } // namespace
 
+template <typename Input>
+static void appendInputAttributes(QString &line, const Input &input)
+{
+    if (!input.label.isEmpty())
+        line += QStringLiteral(" label %1").arg(quote(input.label));
+    if (!input.choicesScript.isEmpty()) {
+        line += QStringLiteral(" choices_js %1").arg(quote(input.choicesScript));
+    } else if (!input.choicesFrom.isEmpty()) {
+        line += QStringLiteral(" choices(%1)").arg(choiceSourceCodeName(input.choicesFrom));
+    } else if (!input.choices.isEmpty()) {
+        QStringList quoted;
+        for (const QString &choice : input.choices)
+            quoted.append(quote(choice));
+        line += QStringLiteral(" choices(%1)").arg(quoted.join(QStringLiteral(", ")));
+    }
+    if (input.allowCustom)
+        line += QStringLiteral(" allow_custom");
+}
+
 QString format(const Flow &flow)
 {
     QString head = QStringLiteral("flow %1").arg(isValidVariableName(flow.id) ? flow.id : quote(flow.id));
@@ -605,27 +624,28 @@ QString format(const Flow &flow)
         QString line = QStringLiteral("    var %1 = %2").arg(decl.name, quote(decl.value));
         if (decl.ask)
             line += QStringLiteral(" ask");
-        if (!decl.label.isEmpty())
-            line += QStringLiteral(" label %1").arg(quote(decl.label));
-        if (!decl.choicesScript.isEmpty()) {
-            line += QStringLiteral(" choices_js %1").arg(quote(decl.choicesScript));
-        } else if (!decl.choicesFrom.isEmpty()) {
-            line += QStringLiteral(" choices(%1)").arg(choiceSourceCodeName(decl.choicesFrom));
-        } else if (!decl.choices.isEmpty()) {
-            QStringList quoted;
-            for (const QString &choice : decl.choices)
-                quoted.append(quote(choice));
-            line += QStringLiteral(" choices(%1)").arg(quoted.join(QStringLiteral(", ")));
-        }
-        if (decl.allowCustom)
-            line += QStringLiteral(" allow_custom");
+        appendInputAttributes(line, decl);
         lines.append(line);
     }
     for (const auto &[lName, init] : flow.locals) {
         lines.append(init.isEmpty() ? QStringLiteral("    local %1").arg(lName)
                                     : QStringLiteral("    local %1 = %2").arg(lName, quote(init)));
     }
-    if ((!flow.locals.isEmpty() || !flow.variables.isEmpty()) && !flow.steps.empty())
+    if (flow.runInputs) {
+        lines.append(QStringLiteral("    inputs {"));
+        for (auto it = flow.runInputs->constBegin(); it != flow.runInputs->constEnd(); ++it) {
+            QString line = QStringLiteral("        input ") + it.key();
+            const VariableInput &input = it.value();
+            appendInputAttributes(line, input);
+            if (input.min)
+                line += QStringLiteral(" min %1").arg(*input.min, 0, 'g', 17);
+            if (input.max)
+                line += QStringLiteral(" max %1").arg(*input.max, 0, 'g', 17);
+            lines.append(line);
+        }
+        lines.append(QStringLiteral("    }"));
+    }
+    if ((flow.runInputs || !flow.locals.isEmpty() || !flow.variables.isEmpty()) && !flow.steps.empty())
         lines.append(QString());
     formatSteps(flow.steps, 1, lines);
     if (!flow.cleanup.empty()) {

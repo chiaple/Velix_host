@@ -33,28 +33,6 @@ void setChoiceSourceFiles(const FileStore *files);
 QString choiceSourceCodeName(const QString &source);
 QString choiceSourceFromCodeName(const QString &codeName);
 
-struct VariableInput
-{
-    bool ask = false;
-    QString label;
-    QStringList choices;    // 有 choicesFrom 时是生成出来的列表
-    QString choicesFrom;    // 可选值来源，见 choiceSourceValues
-    std::optional<double> min;
-    std::optional<double> max;
-    QString choicesScript;
-    bool allowCustom = false;
-    QHash<QString, QString> choiceLabels;  // 候选值 → 显示名称
-    QString choiceError;
-    QStringList choiceDependencies;
-    bool isDefault() const
-    {
-        return !ask && label.isEmpty() && choices.isEmpty() && choicesFrom.isEmpty() && choicesScript.isEmpty()
-               && !allowCustom && !min && !max;
-    }
-    // 这个值能不能用：不在可选值里、不是数字、超出范围时返回原因，能用返回空
-    QString check(const QString &value) const;
-};
-
 VariableInput resolveVariableChoices(VariableInput input, const Variables &variables);
 
 // 所有规则和流程，以及"流程运行时手动发送怎么办"。存在 workspace.json 的 "automation" 里：
@@ -90,9 +68,11 @@ public:
     VariableInput variableInput(const QString &name, const Variables &overrides = {}) const;
     // 运行这个流程前要问的变量：流程(连同它调用的子流程)里用到的、设了 "ask" 的，按名字排
     QStringList askVariables(const QString &flowId) const;
+    QMap<QString, VariableInput> inputsForFlow(const QString &flowId) const;
+    VariableInput flowVariableInput(const QString &flowId, const QString &name, const Variables &overrides = {}) const;
     // 一次改几个变量的值(运行前问到的)：先查能不能用，有一个不行就都不改、返回 false；
     // 改了就重新代入运行用的那份，下次问的时候默认填这次的
-    bool setVariableValues(const QMap<QString, QString> &values, QString *error = nullptr);
+    bool setVariableValues(const Variables &values, QString *error = nullptr, const QString &flowId = {});
 
     // 保留的变量("keep": true)：每次流程开始不回到初始值，接着用上次的值；所有流程共用；值写回配置，重启也在
     bool isKept(const QString &name) const { return m_keptVariables.contains(name); }
@@ -135,7 +115,7 @@ public:
     // 代码视图的 var 声明：flow 用到的方案变量(参数、局部变量除外)，带上值和运行前询问等设置
     QList<VariableDecl> declarationsFor(const Flow &flow) const;
     // 把 var 声明写进配置的 "variables"：有就改值 / 询问 / 说明 / 可选值(其他设置保留)，没有就新建
-    static void mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls);
+    static void mergeDeclarations(QJsonObject &config, const QList<VariableDecl> &decls, bool valuesOnly = false);
 
     // 一份能直接用「测试数据」跑的示例：握手测试、调用子流程，再加一条(默认停用的)规则
     static QJsonObject example();

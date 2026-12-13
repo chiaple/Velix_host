@@ -951,7 +951,16 @@ void FlowPanel::editFlow(const QString &id)
         flow.name = tr("新流程 %1").arg(n);
     }
     // 代码视图里用 var 显示这个流程用到的方案变量，改了保存时写回方案
+    if (!flow.runInputs)
+        flow.runInputs = m_store->inputsForFlow(flow.id);
     flow.variables = m_store->declarationsFor(flow);
+    for (auto &decl : flow.variables) {
+        const QString name = decl.name;
+        const QString value = decl.value;
+        decl = {};
+        decl.name = name;
+        decl.value = value;
+    }
 
     // 保存时：把这个流程放进整份配置(替换同编号的，或者加在最后)，交给 applyConfig 检查和换上
     FlowDialog dialog(flow, m_store->flows(), m_commands, m_files, m_store->variables(),
@@ -968,9 +977,9 @@ void FlowPanel::editFlow(const QString &id)
         if (!replaced)
             flows.append(edited.toJson());
         json.insert("flows", flows);
-        AutomationStore::mergeDeclarations(json, edited.variables);
+        AutomationStore::mergeDeclarations(json, edited.variables, edited.runInputs.has_value());
         return applyConfig(json);
-    }, this);
+    }, this, m_store);
     dialog.exec();
 }
 

@@ -376,6 +376,7 @@ private slots:
     void modbusStep();
     void varDeclarations();
     void scriptChoicesResolveAndRoundTrip();
+    void runInputsBelongToEachFlow();
     void flowNeedsDeviceCheck();
 };
 
@@ -2951,10 +2952,11 @@ void TestAutomation::askedVariables()
     QVERIFY(!store.share("NOPE"));
     QVERIFY(store.toJson().value("variables").toObject().value("VOLT").toObject().value("static").toBool());
 
-    // 读配置时查：值不在 choices 里、超范围、min > max、写成别的类型
-    for (const char *bad : {R"({"variables": {"M": {"value": "C", "choices": ["A"]}}})",
-                            R"({"variables": {"V": {"value": 30, "max": 24}}})",
-                            R"({"variables": {"V": {"value": 1, "min": 5, "max": 2}}})",
+    // 全局当前值可以来自别的流程，输入范围只检查询问时提交的值。
+    const auto outside = QJsonDocument::fromJson(R"({"variables": {"V": {"value": 30, "max": 24}}})").object();
+    QVERIFY(copy.load(outside, nullptr, &errors));
+    QVERIFY(!copy.setVariableValues({{"V", "30"}}));
+    for (const char *bad : {R"({"variables": {"V": {"value": 1, "min": 5, "max": 2}}})",
                             R"({"variables": {"V": {"value": 1, "min": "0"}}})",
                             R"({"variables": {"V": {"value": "A", "choices": ["A"], "max": 2}}})"}) {
         errors.clear();
@@ -4813,6 +4815,59 @@ void TestAutomation::scriptChoicesResolveAndRoundTrip()
     const auto invalid = resolveVariableChoices(input, {});
     QVERIFY(!invalid.choiceError.isEmpty());
     QVERIFY(invalid.choices.isEmpty());
+}
+
+void TestAutomation::runInputsBelongToEachFlow()
+{
+    const QString code = QStringLiteral(R"flow(flow Tag {
+        var CRC_FOLDER = "old"
+        inputs {
+            input CRC_FOLDER label "客户目录" choices_js "return [{label: '${notGlobal}', value: 'tag'}];"
+        }
+        log "${CRC_FOLDER}"
+    })flow");
+    Flow tag;
+    QString error;
+    QVERIFY2(FlowCode::parse(code, &tag, &error), qPrintable(error));
+    QVERIFY(tag.runInputs);
+    Flow parsed;
+    QVERIFY2(FlowCode::parse(FlowCode::format(tag), &parsed, &error), qPrintable(error));
+    QCOMPARE(parsed.toJson(), tag.toJson());
+
+    Flow upgrade = tag;
+    upgrade.id = QStringLiteral("Upgrade");
+    upgrade.runInputs->clear();
+    Flow legacy = upgrade;
+    legacy.id = QStringLiteral("Legacy");
+    legacy.runInputs.reset();
+    Flow check = tag;
+    check.id = QStringLiteral("Check");
+    VariableInput plain;
+    plain.choices = {QStringLiteral("check")};
+    *check.runInputs = {{QStringLiteral("CRC_FOLDER"), plain}};
+    const QJsonObject globals{{"CRC_FOLDER", QJsonObject{{"value", "old"}, {"ask", true},
+                                                           {"choices", QJsonArray{"old"}}}}};
+    const QJsonObject config{{"variables", globals}, {"flows", QJsonArray{
+        tag.toJson(), check.toJson(), upgrade.toJson(), legacy.toJson()}}};
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.askVariables("Tag"), QStringList{"CRC_FOLDER"});
+    QCOMPARE(store.askVariables("Check"), QStringList{"CRC_FOLDER"});
+    QCOMPARE(store.askVariables("Legacy"), QStringList{"CRC_FOLDER"});
+    QVERIFY(store.askVariables("Upgrade").isEmpty());
+    QCOMPARE(store.flowVariableInput("Tag", "CRC_FOLDER").choiceLabels.value("tag"), QStringLiteral("${notGlobal}"));
+    QCOMPARE(store.flowVariableInput("Check", "CRC_FOLDER").choices, QStringList{"check"});
+    QCOMPARE(store.flowVariableInput("Legacy", "CRC_FOLDER").choices, QStringList{"old"});
+    QVERIFY(!store.setVariableValues({{"CRC_FOLDER", "check"}}, &error, "Tag"));
+    QVERIFY(store.setVariableValues({{"CRC_FOLDER", "tag"}}, &error, "Tag"));
+    QCOMPARE(store.runtimeFlows().at(2).steps.front().message, QStringLiteral("tag"));
+    QVERIFY2(store.load(store.toJson(), nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.variables().value("CRC_FOLDER"), QStringLiteral("tag"));
+    QVERIFY(store.askVariables("Upgrade").isEmpty());
+    const QJsonObject missing{{"flows", QJsonArray{tag.toJson()}}};
+    QVERIFY(!store.load(missing, nullptr, &errors));
+    QVERIFY(errors.join('\n').contains(QStringLiteral("没有对应的全局变量")));
 }
 
 // 不用连接设备就能运行的流程：没有发送、等待、传输、通道发送(子流程里也没有)

@@ -1,11 +1,14 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QPair>
 #include <QString>
 
+#include <optional>
 #include <vector>
 
 #include "automation/check.h"
@@ -250,6 +253,30 @@ struct VariableDecl
     bool allowCustom = false;
 };
 
+struct VariableInput
+{
+    bool ask = false;
+    QString label;
+    QStringList choices;    // 有 choicesFrom 时是生成出来的列表
+    QString choicesFrom;    // 可选值来源，见 choiceSourceValues
+    std::optional<double> min;
+    std::optional<double> max;
+    QString choicesScript;
+    bool allowCustom = false;
+    QHash<QString, QString> choiceLabels;  // 候选值 → 显示名称
+    QString choiceError;
+    QStringList choiceDependencies;
+    bool isDefault() const
+    {
+        return !ask && label.isEmpty() && choices.isEmpty() && choicesFrom.isEmpty() && choicesScript.isEmpty()
+               && !allowCustom && !min && !max;
+    }
+    // 这个值能不能用：不在可选值里、不是数字、超出范围时返回原因，能用返回空
+    QString check(const QString &value) const;
+    QJsonObject settingsJson() const;
+    static QStringList readSettings(const QJsonObject &json, VariableInput &input);
+};
+
 struct Flow
 {
     QString id;
@@ -264,13 +291,15 @@ struct Flow
     std::vector<Step> cleanup;
     // 代码视图里声明的方案变量(不进 toJson)
     QList<VariableDecl> variables;
+    // 直接运行时询问的全局变量。未设置时沿用旧方案中的全局询问规则；空表表示无需询问。
+    std::optional<QMap<QString, VariableInput>> runInputs;
 
     QStringList paramNames() const;
     QStringList localNames() const;
 
     // {"id": "DeviceUpgrade", "name": "设备升级", "params": [...], "locals": {...}, "steps": [...]}
     static bool fromJson(const QJsonObject &json, Flow &out, QString *error);
-    QJsonObject toJson() const;
+    QJsonObject toJson(bool includeRunInputs = true) const;
 };
 
 QString stepTypeName(Step::Type type);  // "send"、"wait"……日志和出错信息里用

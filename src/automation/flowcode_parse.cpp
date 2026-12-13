@@ -79,8 +79,14 @@ public:
         if (!expectSymbol(QStringLiteral("{")))
             return false;
 
-        while (peek().kind == Token::Kind::Ident
-               && (peek().text == QLatin1String("local") || peek().text == QLatin1String("var"))) {
+        while (peekIdent(QStringLiteral("local")) || peekIdent(QStringLiteral("var")) || peekIdent(QStringLiteral("inputs"))) {
+            if (consumeIdent(QStringLiteral("inputs"))) {
+                if (flow.runInputs)
+                    return fail(peek().line, QObject::tr("一个流程只能有一个 inputs 块"));
+                if (!readRunInputs(flow))
+                    return false;
+                continue;
+            }
             if (peek().text == QLatin1String("var")) {
                 // var NAME = "值" [ask] [label "说明"] [choices("A", "B")]：方案变量
                 const int line = next().line;
@@ -91,48 +97,8 @@ public:
                     if (!readScalar(&decl.value))
                         return false;
                 }
-                while (true) {
-                    if (consumeIdent(QStringLiteral("ask"))) {
-                        decl.ask = true;
-                    } else if (consumeIdent(QStringLiteral("label"))) {
-                        if (!readScalar(&decl.label))
-                            return false;
-                    } else if (consumeIdent(QStringLiteral("allow_custom"))) {
-                        decl.allowCustom = true;
-                    } else if (consumeIdent(QStringLiteral("choices_js"))) {
-                        if (!readString(&decl.choicesScript, QObject::tr("候选值表达式")))
-                            return false;
-                        if (decl.choicesScript.trimmed().isEmpty())
-                            return fail(line, QObject::tr("choices_js 需要非空的 JavaScript"));
-                    } else if (consumeIdent(QStringLiteral("choices"))) {
-                        if (!expectSymbol(QStringLiteral("(")))
-                            return false;
-                        if (peek().kind == Token::Kind::Ident) {
-                            // choices(checksum_models)：可选值由程序生成
-                            const Token source = next();
-                            decl.choicesFrom = choiceSourceFromCodeName(source.text);
-                            if (decl.choicesFrom.isEmpty())
-                                return fail(source.line, QObject::tr("不认识的可选值来源 %1(可写 checksum_models 全部校验模型、file_folders 文件区的文件夹)").arg(source.text));
-                            if (!expectSymbol(QStringLiteral(")")))
-                                return false;
-                            continue;
-                        }
-                        while (!consumeSymbol(QStringLiteral(")"))) {
-                            QString choice;
-                            if (!readScalar(&choice))
-                                return false;
-                            if (!choice.isEmpty() && !decl.choices.contains(choice))
-                                decl.choices.append(choice);
-                            if (!consumeSymbol(QStringLiteral(","))) {
-                                if (!expectSymbol(QStringLiteral(")")))
-                                    return false;
-                                break;
-                            }
-                        }
-                    } else {
-                        break;
-                    }
-                }
+                if (!readInputAttributes(decl, line))
+                    return false;
                 for (const VariableDecl &other : std::as_const(flow.variables)) {
                     if (other.name == decl.name)
                         return fail(line, QObject::tr("变量 %1 重复声明").arg(decl.name));
@@ -400,6 +366,88 @@ private:
     {
         if (consumeIdent(word)) return true;
         return fail(peek().line, QObject::tr("此处应为关键字「%1」，实际为「%2」").arg(word, peek().text));
+    }
+
+    template <typename Input>
+    bool readInputAttributes(Input &input, int line)
+    {
+        while (true) {
+            if (consumeIdent(QStringLiteral("ask"))) {
+                input.ask = true;
+            } else if (consumeIdent(QStringLiteral("label"))) {
+                if (!readScalar(&input.label))
+                    return false;
+            } else if (consumeIdent(QStringLiteral("allow_custom"))) {
+                input.allowCustom = true;
+            } else if (consumeIdent(QStringLiteral("choices_js"))) {
+                if (!readString(&input.choicesScript, QObject::tr("候选值表达式")))
+                    return false;
+                if (input.choicesScript.trimmed().isEmpty())
+                    return fail(line, QObject::tr("choices_js 需要非空的 JavaScript"));
+            } else if (consumeIdent(QStringLiteral("choices"))) {
+                if (!expectSymbol(QStringLiteral("(")))
+                    return false;
+                if (peek().kind == Token::Kind::Ident) {
+                    // choices(checksum_models)：可选值由程序生成
+                    const Token source = next();
+                    input.choicesFrom = choiceSourceFromCodeName(source.text);
+                    if (input.choicesFrom.isEmpty())
+                        return fail(source.line, QObject::tr("不认识的可选值来源 %1(可写 checksum_models 全部校验模型、file_folders 文件区的文件夹)").arg(source.text));
+                    if (!expectSymbol(QStringLiteral(")")))
+                        return false;
+                    continue;
+                }
+                while (!consumeSymbol(QStringLiteral(")"))) {
+                    QString choice;
+                    if (!readScalar(&choice))
+                        return false;
+                    if (!choice.isEmpty() && !input.choices.contains(choice))
+                        input.choices.append(choice);
+                    if (!consumeSymbol(QStringLiteral(","))) {
+                        if (!expectSymbol(QStringLiteral(")")))
+                            return false;
+                        break;
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        return true;
+    }
+
+    bool readRunInputs(Flow &flow)
+    {
+        if (!expectSymbol(QStringLiteral("{")))
+            return false;
+        flow.runInputs.emplace();
+        while (!consumeSymbol(QStringLiteral("}"))) {
+            const int line = peek().line;
+            QString name;
+            if (!expectIdent(QStringLiteral("input")) || !readIdent(&name, QObject::tr("运行参数名")))
+                return false;
+            if (flow.runInputs->contains(name))
+                return fail(line, QObject::tr("运行参数 %1 重复声明").arg(name));
+            VariableInput input;
+            input.ask = true;
+            if (!readInputAttributes(input, line))
+                return false;
+            while (peekIdent(QStringLiteral("min")) || peekIdent(QStringLiteral("max"))) {
+                const bool minimum = next().text == QLatin1String("min");
+                QString text;
+                if (!readScalar(&text))
+                    return false;
+                bool ok = false;
+                const double value = text.toDouble(&ok);
+                if (!ok || !std::isfinite(value))
+                    return fail(line, QObject::tr("运行参数 %1 的范围必须为数字").arg(name));
+                (minimum ? input.min : input.max) = value;
+            }
+            if (!input.choicesScript.isEmpty() && (!input.choicesFrom.isEmpty() || !input.choices.isEmpty()))
+                return fail(line, QObject::tr("choices_js 和 choices 只能写一种"));
+            flow.runInputs->insert(name, input);
+        }
+        return true;
     }
 
     bool readIdent(QString *out, const QString &what)

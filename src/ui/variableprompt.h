@@ -5,6 +5,8 @@
 #include <QStringList>
 #include <functional>
 
+#include "automation/variables.h"
+
 class QWidget;
 
 namespace Automation {
@@ -33,5 +35,7 @@ private:
     bool m_initialized = false;
 };
 
-bool ask(QWidget *parent, Automation::AutomationStore *store, const QString &flowName, const QStringList &names);
+bool edit(QWidget *parent, const QString &name, Automation::VariableInput &input, const Automation::Variables &variables);
+bool ask(QWidget *parent, Automation::AutomationStore *store, const QString &flowName, const QStringList &names,
+         const QString &flowId = {});
 }
