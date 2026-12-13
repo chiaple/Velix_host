@@ -2,6 +2,10 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCompleter>
+#include <QAbstractItemView>
+#include <QMenu>
+#include <QTextCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -10,6 +14,7 @@
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
@@ -116,6 +121,26 @@ Automation::VariableInput settingsForScript(const QString &text)
     return input;
 }
 
+class ChoiceScriptEdit : public QPlainTextEdit
+{
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+    QCompleter *completion = nullptr;
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        // QCompleter 先把按键转给编辑器，忽略确认键后才会选中补全项。
+        if (completion && completion->popup()->isVisible()
+            && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter
+                || event->key() == Qt::Key_Tab || event->key() == Qt::Key_Escape)) {
+            event->ignore();
+            return;
+        }
+        QPlainTextEdit::keyPressEvent(event);
+    }
+};
+
 class ChoiceEditor : public QWidget
 {
 public:
@@ -125,17 +150,69 @@ public:
     {
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
-        script = new QPlainTextEdit(originalScript, this);
+        script = new ChoiceScriptEdit(originalScript, this);
         script->setObjectName(QStringLiteral("variableChoicesScript"));
         script->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         script->setMinimumSize(300, 100);
         script->setPlaceholderText(QStringLiteral("return [\"A\", \"B\"];"));
+        auto *insert = new QPushButton(QObject::tr("插入接口"), this);
+        insert->setAutoDefault(false);
+        auto *menu = new QMenu(insert);
+        insert->setMenu(menu);
+        QStringList calls;
+        const auto add = [&](const QString &call, const QString &example) {
+            calls.append(call);
+            auto *action = menu->addAction(call);
+            action->setObjectName(call);
+            connect(action, &QAction::triggered, this, [this, call, example] {
+                if (text().isEmpty())
+                    script->selectAll();
+                script->insertPlainText(text().isEmpty() ? example : call);
+                script->setFocus();
+            });
+        };
+        add(QStringLiteral("ctx.files.folders()"), kFolderScript);
+        add(QStringLiteral("ctx.files.list()"), QStringLiteral("return ctx.files.list().map(f => f.name);"));
+        add(QStringLiteral("ctx.files.tags()"), QStringLiteral("return ctx.files.tags();"));
+        add(QStringLiteral("ctx.files.findByTag(\"75EF\")"),
+            QStringLiteral("return ctx.files.findByTag(\"75EF\").map(f => f.name);"));
+        add(QStringLiteral("ctx.var(\"CRC_FOLDER\")"), QStringLiteral("return ctx.files.tags(ctx.var(\"CRC_FOLDER\"));"));
+        add(QStringLiteral("ctx.checksumModels()"), kChecksumScript);
+        layout->addWidget(insert, 0, Qt::AlignRight);
         layout->addWidget(script);
-        auto *hint = new QLabel(QObject::tr("留空可直接填写变量值。也可用 JavaScript 返回数组，支持 {label, value}、"
-                                          "ctx.var(\"变量名\")、ctx.files.folders() 和 ctx.checksumModels()。"), this);
+        auto *hint = new QLabel(QObject::tr("留空可直接填写。表达式返回值数组或 {label, value} 对象数组。"), this);
         hint->setWordWrap(true);
         hint->setProperty("role", "note");
         layout->addWidget(hint);
+
+        auto *completion = new QCompleter(calls, script);
+        script->completion = completion;
+        completion->setWidget(script);
+        connect(completion, qOverload<const QString &>(&QCompleter::activated), this,
+                [this, completion](const QString &call) {
+            script->insertPlainText(call.mid(completion->completionPrefix().size()));
+        });
+        connect(script, &QPlainTextEdit::textChanged, this, [this, completion] {
+            if (!script->hasFocus())
+                return;
+            QTextCursor cursor = script->textCursor();
+            cursor.movePosition(QTextCursor::StartOfBlock, QTextCursor::KeepAnchor);
+            const QString line = cursor.selectedText();
+            const auto start = line.lastIndexOf(QStringLiteral("ctx."));
+            if (start < 0) {
+                completion->popup()->hide();
+                return;
+            }
+            completion->setCompletionPrefix(line.mid(start));
+            if (completion->completionCount() > 0 && completion->currentCompletion() != line.mid(start)) {
+                QRect area = script->cursorRect();
+                area.setWidth(300);
+                completion->complete(area);
+                completion->popup()->setCurrentIndex(completion->completionModel()->index(0, 0));
+            } else {
+                completion->popup()->hide();
+            }
+        });
         auto *actions = new QHBoxLayout;
         allowCustom = new QCheckBox(QObject::tr("允许手动输入"), this);
         allowCustom->setChecked(input.allowCustom);
@@ -209,7 +286,7 @@ public:
         previewList->setVisible(!input.choices.isEmpty());
     }
 
-    QPlainTextEdit *script;
+    ChoiceScriptEdit *script;
 
 private:
     Automation::VariableInput original;
@@ -286,16 +363,10 @@ bool editDeclaration(QWidget *parent, Automation::VariableDecl &decl, const Auto
 {
     const bool isNew = decl.name.isEmpty();
     QDialog dialog(parent);
-    dialog.setWindowTitle(isNew ? QObject::tr("新建全局变量") : QObject::tr("编辑输入方式"));
+    dialog.setWindowTitle(isNew ? QObject::tr("新建全局变量") : QObject::tr("编辑全局变量"));
     auto *name = new QLineEdit(decl.name, &dialog);
     name->setObjectName(QStringLiteral("globalName"));
     name->setReadOnly(!isNew);
-    auto *type = new QComboBox(&dialog);
-    type->setObjectName(QStringLiteral("globalInputType"));
-    type->addItem(QObject::tr("纯文本"), QString());
-    type->addItem(QObject::tr("文件区的文件夹"), QStringLiteral("fileFolders"));
-    type->addItem(QObject::tr("全部校验模型"), QStringLiteral("checksumModels"));
-    type->addItem(QObject::tr("自定义表达式"), QStringLiteral("custom"));
     auto *value = new QLineEdit(decl.value, &dialog);
     value->setObjectName(QStringLiteral("globalInitialValue"));
 
@@ -312,32 +383,9 @@ bool editDeclaration(QWidget *parent, Automation::VariableDecl &decl, const Auto
         showVariableChoices(value, {{{}, {}, choices->settings()}}, variables, files,
                             [value](const QString &picked) { value->setText(picked); });
     });
-    const auto syncType = [=] {
-        const auto text = choices->text();
-        QString kind;
-        if (text == kFolderScript)
-            kind = QStringLiteral("fileFolders");
-        else if (text == kChecksumScript)
-            kind = QStringLiteral("checksumModels");
-        else if (!text.isEmpty())
-            kind = QStringLiteral("custom");
-        const QSignalBlocker blocker(type);
-        type->setCurrentIndex(type->findData(kind));
+    picker->setVisible(choices->hasChoices());
+    QObject::connect(choices->script, &QPlainTextEdit::textChanged, &dialog, [choices, picker] {
         picker->setVisible(choices->hasChoices());
-    };
-    syncType();
-    QObject::connect(choices->script, &QPlainTextEdit::textChanged, &dialog, syncType);
-    QObject::connect(type, &QComboBox::currentIndexChanged, &dialog, [=] {
-        const auto kind = type->currentData().toString();
-        if (kind == QLatin1String("custom")) {
-            choices->script->setFocus();
-            return;
-        }
-        Automation::VariableInput preset;
-        preset.choicesFrom = kind;
-        const QString next = scriptForChoices(preset);
-        if (next != choices->text())
-            choices->script->setPlainText(next);
     });
 
     auto *error = new QLabel(&dialog);
@@ -348,7 +396,6 @@ bool editDeclaration(QWidget *parent, Automation::VariableDecl &decl, const Auto
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     auto *form = new QFormLayout(&dialog);
     form->addRow(QObject::tr("变量名"), name);
-    form->addRow(QObject::tr("输入方式"), type);
     form->addRow(isNew ? QObject::tr("初始值（可选）") : QObject::tr("变量的值"), value);
     form->addRow(QObject::tr("候选值表达式"), choices);
     form->addRow(error);

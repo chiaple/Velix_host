@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCompleter>
 #include <QToolButton>
 #include <QDialogButtonBox>
 #include <QJsonArray>
@@ -564,15 +565,15 @@ void TestAutomationUi::flowEditorCreatesGlobalVariable()
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         QVERIFY(dialog && dialog != &editor);
         auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("globalName"));
-        auto *type = dialog->findChild<QComboBox *>(QStringLiteral("globalInputType"));
+        auto *folders = dialog->findChild<QAction *>(QStringLiteral("ctx.files.folders()"));
         auto *value = dialog->findChild<QLineEdit *>(QStringLiteral("globalInitialValue"));
-        QVERIFY(name && type && value && okButton(dialog));
-        QCOMPARE(type->currentText(), QStringLiteral("纯文本"));
+        QVERIFY(name && folders && value && okButton(dialog));
+        QVERIFY(!dialog->findChild<QComboBox *>(QStringLiteral("globalInputType")));
         name->setText(QStringLiteral("EXISTING"));
         okButton(dialog)->click();
         QVERIFY(dialog->isVisible());
         name->setText(QStringLiteral("CRC_FOLDER"));
-        selectData(type, QStringLiteral("fileFolders"));
+        folders->trigger();
         value->setText(QStringLiteral("客户A/固件"));
         okButton(dialog)->click();
     });
@@ -627,10 +628,10 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
     QTimer::singleShot(0, this, [&] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         QVERIFY(dialog && dialog != &editor);
-        auto *kind = dialog->findChild<QComboBox *>(QStringLiteral("globalInputType"));
-        QVERIFY(kind && okButton(dialog));
-        QCOMPARE(kind->currentData().toString(), QStringLiteral("fileFolders"));
-        selectData(kind, QString());
+        auto *script = dialog->findChild<QPlainTextEdit *>(QStringLiteral("variableChoicesScript"));
+        QVERIFY(script && okButton(dialog));
+        QCOMPARE(script->toPlainText(), QStringLiteral("return ctx.files.folders();"));
+        script->clear();
         okButton(dialog)->click();
     });
     type->click();
@@ -658,6 +659,29 @@ void TestAutomationUi::flowEditorFiltersFoldersWithGlobalExpression()
     setChoiceSourceFiles(&files);
     const auto resetFiles = qScopeGuard([] { setChoiceSourceFiles(nullptr); });
 
+    for (const QString &folder : {customer, other}) {
+        FileEntry entry;
+        entry.name = QStringLiteral("Flash.bin");
+        entry.folder = folder;
+        entry.tags = {folder == customer ? QStringLiteral("75EF") : QStringLiteral("ABCD")};
+        files.add(entry);
+        entry.name = QStringLiteral("EEPROM.bin");
+        entry.tags = {QStringLiteral("D04E")};
+        files.add(entry);
+    }
+    VariableInput tags;
+    tags.choicesScript = QStringLiteral("return ctx.files.list(ctx.var('CRC_FOLDER'))"
+                                        ".filter(f => f.name.includes('Flash')).flatMap(f => f.tags);");
+    auto result = resolveVariableChoices(tags, {{"CRC_FOLDER", customer}});
+    QVERIFY2(result.choiceError.isEmpty(), qPrintable(result.choiceError));
+    QCOMPARE(result.choices, QStringList{"75EF"});
+    QCOMPARE(result.choiceDependencies, QStringList{"CRC_FOLDER"});
+    QCOMPARE(resolveVariableChoices(tags, {{"CRC_FOLDER", other}}).choices, QStringList{"ABCD"});
+    tags.choicesScript = QStringLiteral("return ctx.files.tags();");
+    QCOMPARE(resolveVariableChoices(tags, {}).choices, QStringList({"75EF", "D04E", "ABCD"}));
+    tags.choicesScript = QStringLiteral("return ctx.files.findByTag('D04E').map(f => f.folder);");
+    QCOMPARE(resolveVariableChoices(tags, {}).choices, QStringList({customer, other}));
+
     Flow flow;
     flow.id = QStringLiteral("FilterFolders");
     flow.runInputs.emplace();
@@ -677,20 +701,28 @@ void TestAutomationUi::flowEditorFiltersFoldersWithGlobalExpression()
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         QVERIFY(dialog && dialog != &editor);
         auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("globalName"));
-        auto *type = dialog->findChild<QComboBox *>(QStringLiteral("globalInputType"));
+        auto *folders = dialog->findChild<QAction *>(QStringLiteral("ctx.files.folders()"));
         auto *script = dialog->findChild<QPlainTextEdit *>(QStringLiteral("variableChoicesScript"));
         auto *preview = dialog->findChild<QPushButton *>(QStringLiteral("previewVariableChoices"));
         auto *table = dialog->findChild<QTableWidget *>(QStringLiteral("variableChoicePreviewList"));
-        QVERIFY(name && type && script && preview && table && okButton(dialog));
+        QVERIFY(name && folders && script && preview && table && okButton(dialog));
         name->setText(QStringLiteral("CRC_FOLDER"));
-        selectData(type, QStringLiteral("fileFolders"));
+        auto *completer = script->findChild<QCompleter *>();
+        QVERIFY(completer);
+        script->setFocus();
+        QTRY_VERIFY(script->hasFocus());
+        QTest::keyClicks(script, "return ctx.files.t");
+        QCOMPARE(completer->currentCompletion(), QStringLiteral("ctx.files.tags()"));
+        QTest::keyClick(completer->popup(), Qt::Key_Return);
+        QTRY_COMPARE(script->toPlainText(), QStringLiteral("return ctx.files.tags()"));
+        script->clear();
+        folders->trigger();
         QCOMPARE(script->toPlainText(), QStringLiteral("return ctx.files.folders();"));
         script->setPlainText(QStringLiteral("return 42;"));
         okButton(dialog)->click();
         QVERIFY(dialog->isVisible());
 
         script->setPlainText(expression);
-        QCOMPARE(type->currentData().toString(), QStringLiteral("custom"));
         preview->click();
         QCOMPARE(table->rowCount(), 1);
         QCOMPARE(table->item(0, 1)->text(), firmware);

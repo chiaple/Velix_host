@@ -269,13 +269,68 @@ VariableInput resolveVariableChoices(VariableInput input, const Variables &varia
     const QJSValue dependencies = engine.newArray();
     const QJSValue folders = engine.toScriptValue(choiceSourceValues(QStringLiteral("fileFolders")));
     const QJSValue models = engine.toScriptValue(choiceSourceValues(QStringLiteral("checksumModels")));
-    // 脚本只接触数据快照和自己的 JavaScript 对象。
-    const QJSValue ctx = engine.evaluate(QStringLiteral(
-        "(function(values, folders, models, deps) {"
-        " return Object.freeze({ var: name => { name = String(name); deps.push(name);"
-        " return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : ''; },"
-        " files: Object.freeze({ folders: () => folders.slice() }), checksumModels: () => models.slice() });"
-        "})")).call({values, folders, models, dependencies});
+    // 只复制文件区已有的元数据，表达式不接触磁盘、在线连接或 FileStore 对象。
+    QJSValue files = engine.newArray();
+    if (g_choiceFiles) {
+        for (int i = 0; i < g_choiceFiles->count(); ++i) {
+            const auto &entry = g_choiceFiles->at(i);
+            QJSValue file = engine.newObject();
+            file.setProperty(QStringLiteral("id"), entry.id);
+            file.setProperty(QStringLiteral("name"), entry.name);
+            file.setProperty(QStringLiteral("folder"), entry.folder);
+            QJSValue tags = engine.newArray(entry.tags.size());
+            for (qsizetype j = 0; j < entry.tags.size(); ++j)
+                tags.setProperty(j, entry.tags.at(j));
+            file.setProperty(QStringLiteral("tags"), tags);
+            files.setProperty(i, file);
+        }
+    }
+    const QJSValue ctx = engine.evaluate(QStringLiteral(R"JS(
+        (function(values, folders, models, deps, files) {
+            // 部分 Qt 版本的 JavaScript 引擎没有 Array.flatMap。
+            if (!Array.prototype.flatMap) {
+                Object.defineProperty(Array.prototype, 'flatMap', {
+                    value: function(fn, receiver) {
+                        const result = [];
+                        this.forEach((item, i, array) => {
+                            const part = fn.call(receiver, item, i, array);
+                            if (Array.isArray(part))
+                                part.forEach(value => result.push(value));
+                            else
+                                result.push(part);
+                        });
+                        return result;
+                    }
+                });
+            }
+            const list = folder => folder === undefined
+                ? files.slice() : files.filter(file => file.folder === folder);
+            const tags = folder => {
+                const seen = new Set();
+                const result = [];
+                list(folder).forEach(file => file.tags.forEach(tag => {
+                    if (!seen.has(tag)) {
+                        seen.add(tag);
+                        result.push(tag);
+                    }
+                }));
+                return result;
+            };
+            return Object.freeze({
+                var: name => {
+                    name = String(name);
+                    deps.push(name);
+                    return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : '';
+                },
+                files: Object.freeze({
+                    folders: () => folders.slice(),
+                    list, tags,
+                    findByTag: (tag, folder) => list(folder).filter(file => file.tags.indexOf(tag) >= 0)
+                }),
+                checksumModels: () => models.slice()
+            });
+        })
+    )JS")).call({values, folders, models, dependencies, files});
 
     ScriptWatchdog watchdog;
     const bool ok = watchdog.execute(&engine, [&] {
