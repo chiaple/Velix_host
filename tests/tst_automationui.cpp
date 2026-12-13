@@ -15,6 +15,7 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QTableWidget>
 #include <QTest>
 #include <QTimer>
 
@@ -61,6 +62,7 @@ private slots:
     void flowEditorUsesVariableChoices();
     void flowEditorCreatesGlobalVariable();
     void flowEditorChangesGlobalInputType();
+    void flowEditorFiltersFoldersWithGlobalExpression();
     void flowEditorSavesRunInputs();
     void folderChoicesKeepTheirHierarchy();
     void extensionStepForm();
@@ -644,6 +646,84 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
     QVERIFY(!variable.contains("choicesFrom"));
     QCOMPARE(variable.value("label").toString(), QStringLiteral("目标目录"));
     QCOMPARE(variable.value("value").toString(), QStringLiteral("客户A"));
+}
+
+void TestAutomationUi::flowEditorFiltersFoldersWithGlobalExpression()
+{
+    FileStore files;
+    const auto customer = files.addFolder(QStringLiteral("客户A"));
+    const auto firmware = files.addFolder(QStringLiteral("固件"), customer);
+    const auto other = files.addFolder(QStringLiteral("客户B"));
+    files.addFolder(QStringLiteral("固件"), other);
+    setChoiceSourceFiles(&files);
+    const auto resetFiles = qScopeGuard([] { setChoiceSourceFiles(nullptr); });
+
+    Flow flow;
+    flow.id = QStringLiteral("FilterFolders");
+    flow.runInputs.emplace();
+    QJsonObject config{{"variables", QJsonObject{{"CUSTOMER_FOLDER", customer}}}};
+    FlowDialog editor(flow, {flow}, nullptr, &files, {{"CUSTOMER_FOLDER", customer}}, [&](const Flow &edited) {
+        AutomationStore::mergeDeclarations(config, edited.variables, AutomationStore::DeclarationMerge::ValuesAndChoices);
+        return QStringList{};
+    });
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    const auto expression = QStringLiteral("const root = ctx.var('CUSTOMER_FOLDER');\n"
+                                           "return ctx.files.folders().filter(path => path.startsWith(root + '/'));");
+    auto *add = editor.findChild<QPushButton *>(QStringLiteral("addGlobalButton"));
+    QVERIFY(add);
+    closeLater();
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog && dialog != &editor);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("globalName"));
+        auto *type = dialog->findChild<QComboBox *>(QStringLiteral("globalInputType"));
+        auto *script = dialog->findChild<QPlainTextEdit *>(QStringLiteral("variableChoicesScript"));
+        auto *preview = dialog->findChild<QPushButton *>(QStringLiteral("previewVariableChoices"));
+        auto *table = dialog->findChild<QTableWidget *>(QStringLiteral("variableChoicePreviewList"));
+        QVERIFY(name && type && script && preview && table && okButton(dialog));
+        name->setText(QStringLiteral("CRC_FOLDER"));
+        selectData(type, QStringLiteral("fileFolders"));
+        QCOMPARE(script->toPlainText(), QStringLiteral("return ctx.files.folders();"));
+        script->setPlainText(QStringLiteral("return 42;"));
+        okButton(dialog)->click();
+        QVERIFY(dialog->isVisible());
+
+        script->setPlainText(expression);
+        QCOMPARE(type->currentData().toString(), QStringLiteral("custom"));
+        preview->click();
+        QCOMPARE(table->rowCount(), 1);
+        QCOMPARE(table->item(0, 1)->text(), firmware);
+        okButton(dialog)->click();
+    });
+    add->click();
+    auto *value = editor.findChild<QLineEdit *>(QStringLiteral("globalValue_CRC_FOLDER"));
+    QVERIFY(value);
+    QTRY_VERIFY(value->isVisible());
+    auto *choice = value->findChild<QAction *>(QStringLiteral("variableChoices_CRC_FOLDER"));
+    QVERIFY(choice);
+    choice->trigger();
+    auto *menu = value->findChild<FolderMenu *>(QStringLiteral("variableChoicesMenu"));
+    QVERIFY(menu);
+    QCOMPARE(menu->actions().size(), 1);
+    auto *branch = menu->actions().first()->menu();
+    QVERIFY(branch);
+    QCOMPARE(branch->actions().size(), 1);
+    branch->actions().first()->trigger();
+    menu->close();
+    QCOMPARE(value->text(), firmware);
+
+    auto *codeTab = editor.findChild<QPushButton *>(QStringLiteral("flowCodeTab"));
+    auto *code = editor.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
+    QVERIFY(codeTab && code);
+    codeTab->click();
+    QVERIFY(code->toPlainText().contains(QStringLiteral(" choices_js ")));
+    auto *save = editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+    QVERIFY(save);
+    save->click();
+    const auto stored = config.value("variables").toObject().value("CRC_FOLDER").toObject();
+    QCOMPARE(stored.value("value").toString(), firmware);
+    QCOMPARE(stored.value("choicesScript").toString(), expression);
 }
 
 void TestAutomationUi::flowEditorSavesRunInputs()

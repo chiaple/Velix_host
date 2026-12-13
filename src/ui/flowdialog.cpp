@@ -4,7 +4,6 @@
 #include "ui/revealhover.h"
 
 #include <algorithm>
-#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QFormLayout>
@@ -431,9 +430,7 @@ QWidget *FlowDialog::createGlobalsPanel()
         declared.choices = decl.choices;
         declared.choicesFrom = decl.choicesFrom;
         declared.choicesScript = decl.choicesScript;
-        auto sources = variableChoiceSources(name, m_allFlows, declared, &m_flow);
-        if (sources.isEmpty() && !declared.choicesFrom.isEmpty())
-            sources.append({{}, {}, declared});
+        const auto sources = variableChoiceSources(name, m_allFlows, declared, &m_flow);
         auto *label = new QPushButton(panel);
         label->setFlat(true);
         label->setProperty("size", "small");
@@ -471,7 +468,7 @@ QWidget *FlowDialog::createGlobalsPanel()
         auto *type = new QPushButton(declaredInputType(declared), panel);
         type->setObjectName(QStringLiteral("globalType_") + name);
         type->setProperty("size", "small");
-        type->setToolTip(tr("编辑输入类型"));
+        type->setToolTip(tr("编辑输入方式"));
         connect(type, &QPushButton::clicked, this, [this, name] { editGlobal(name); });
         layout->addWidget(type, row, 1, Qt::AlignLeft);
         auto *value = new QLineEdit(globals.value(name), panel);
@@ -502,83 +499,9 @@ void FlowDialog::editGlobal(const QString &existingName)
 {
     const bool isNew = existingName.isEmpty();
     auto decl = isNew ? Automation::VariableDecl{} : globalDeclaration(existingName);
-    QDialog dialog(this);
-    dialog.setWindowTitle(isNew ? tr("新建全局变量") : tr("编辑输入类型"));
-    auto *form = new QFormLayout(&dialog);
-    auto *name = new QLineEdit(existingName, &dialog);
-    name->setObjectName(QStringLiteral("globalName"));
-    name->setReadOnly(!isNew);
-    auto *type = new QComboBox(&dialog);
-    type->setObjectName(QStringLiteral("globalInputType"));
-    type->addItem(tr("纯文本"), QString());
-    type->addItem(tr("文件区的文件夹"), QStringLiteral("fileFolders"));
-    type->addItem(tr("全部校验模型"), QStringLiteral("checksumModels"));
-    const bool custom = !decl.choicesScript.isEmpty() || !decl.choices.isEmpty();
-    const QString initialSource = custom ? QStringLiteral("custom") : decl.choicesFrom;
-    if (custom)
-        type->addItem(decl.choicesScript.isEmpty() ? tr("可选值") : tr("候选值表达式"), QStringLiteral("custom"));
-    type->setCurrentIndex(type->findData(initialSource));
-    auto *value = new QLineEdit(decl.value, &dialog);
-    value->setObjectName(QStringLiteral("globalInitialValue"));
-    form->addRow(tr("变量名"), name);
-    form->addRow(tr("输入类型"), type);
-    form->addRow(isNew ? tr("初始值（可选）") : tr("变量的值"), value);
-
-    auto *choices = value->addAction(Theme::icon(QStringLiteral("chevron-down"), QStringLiteral("mutedText"), 12),
-                                     QLineEdit::TrailingPosition);
-    choices->setToolTip(tr("选择候选值"));
-    choices->setVisible(!type->currentData().toString().isEmpty());
-    connect(type, &QComboBox::currentIndexChanged, &dialog, [type, choices] {
-        choices->setVisible(!type->currentData().toString().isEmpty());
-    });
-    connect(choices, &QAction::triggered, &dialog, [this, type, value, &decl] {
-        Automation::VariableInput input;
-        const auto source = type->currentData().toString();
-        if (source == QLatin1String("custom")) {
-            input.choices = decl.choices;
-            input.choicesScript = decl.choicesScript;
-        } else {
-            input.choicesFrom = source;
-        }
-        showVariableChoices(value, {{{}, {}, input}}, globalVariables(), m_files,
-                            [value](const QString &picked) { value->setText(picked); });
-    });
-
-    auto *error = new QLabel(&dialog);
-    error->setWordWrap(true);
-    error->setProperty("role", "hint");
-    error->setProperty("error", true);
-    error->hide();
-    form->addRow(error);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    form->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    const auto occupied = effectiveVariables();
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-        const QString key = name->text().trimmed();
-        if (!Automation::isValidVariableName(key)) {
-            error->setText(tr("变量名只能用字母、数字和下划线，且不能以数字开头"));
-        } else if (isNew && occupied.contains(key)) {
-            error->setText(tr("变量「%1」已声明").arg(key));
-        } else {
-            dialog.accept();
-            return;
-        }
-        error->show();
-        name->setFocus();
-    });
-    if (dialog.exec() != QDialog::Accepted)
+    if (!VariablePrompt::editDeclaration(this, decl, globalVariables(), effectiveVariables(), m_files))
         return;
 
-    decl.name = name->text().trimmed();
-    decl.value = value->text();
-    const auto source = type->currentData().toString();
-    if (source != initialSource) {
-        decl.choicesFrom = source;
-        decl.choices.clear();
-        decl.choicesScript.clear();
-        decl.allowCustom = false;
-    }
     const auto current = std::find_if(m_flow.variables.begin(), m_flow.variables.end(), [&](const auto &item) {
         return item.name == decl.name;
     });

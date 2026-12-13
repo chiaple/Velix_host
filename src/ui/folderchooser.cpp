@@ -18,11 +18,9 @@ QList<VariableChoiceSource> variableChoiceSources(const QString &name, const QLi
         return !input.choices.isEmpty() || !input.choicesFrom.isEmpty() || !input.choicesScript.isEmpty();
     };
     QList<VariableChoiceSource> sources;
-    bool hasFlowInput = false;
     const auto addFlow = [&](const Automation::Flow &flow) {
         if (!flow.runInputs || !flow.runInputs->contains(name))
             return;
-        hasFlowInput = true;
         const auto input = flow.runInputs->value(name);
         if (hasChoices(input))
             sources.append({flow.id, flow.name.isEmpty() ? flow.id : flow.name, input});
@@ -33,7 +31,7 @@ QList<VariableChoiceSource> variableChoiceSources(const QString &name, const QLi
         if (!draft || flow.id != draft->id)
             addFlow(flow);
     }
-    if (!hasFlowInput && hasChoices(legacy))
+    if (sources.isEmpty() && hasChoices(legacy))
         sources.append({{}, {}, legacy});
     return sources;
 }

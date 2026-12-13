@@ -8,10 +8,12 @@
 #include "automation/variables.h"
 
 class QWidget;
+class FileStore;
 
 namespace Automation {
 class AutomationStore;
 struct VariableInput;
+struct VariableDecl;
 }
 
 // 运行流程前问变量的窗口：流程里用到了设了「运行前询问」的变量(序列号、批次、型号……)，
@@ -36,6 +38,8 @@ private:
 };
 
 bool edit(QWidget *parent, const QString &name, Automation::VariableInput &input, const Automation::Variables &variables);
+bool editDeclaration(QWidget *parent, Automation::VariableDecl &decl, const Automation::Variables &variables,
+                     const Automation::Variables &occupied, const FileStore *files);
 bool ask(QWidget *parent, Automation::AutomationStore *store, const QString &flowName, const QStringList &names,
          const QString &flowId = {});
 }
