@@ -28,6 +28,7 @@
 #include <QTimer>
 #include <QWidget>
 #include <QPainter>
+#include <QPainterPath>
 #include <QRadialGradient>
 #include <cmath>
 #include <array>
@@ -597,6 +598,49 @@ QColor color(const QString &key)
     if (g_current.isEmpty())
         rebuild();  // 还没 apply 就有人要颜色(比如单独测试某个控件)：先按默认值算一遍
     return g_current.value(key, QColor(Qt::magenta));
+}
+
+static QPainterPath sparkle(QPointF c, qreal r)
+{
+    QPainterPath path;
+    const qreal k = r * 0.18;
+    path.moveTo(c.x(), c.y() - r);
+    path.quadTo(c.x() + k, c.y() - k, c.x() + r, c.y());
+    path.quadTo(c.x() + k, c.y() + k, c.x(), c.y() + r);
+    path.quadTo(c.x() - k, c.y() + k, c.x() - r, c.y());
+    path.quadTo(c.x() - k, c.y() - k, c.x(), c.y() - r);
+    return path;
+}
+
+QIcon aiIcon(int size)
+{
+    const qreal dpr = qMax<qreal>(2.0, qApp ? qApp->devicePixelRatio() : 1.0);
+    QPixmap pixmap(QSize(size, size) * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.scale(size / 18.0, size / 18.0);
+    painter.setRenderHint(QPainter::Antialiasing);
+    // 气泡右上角留空，让小星在 18 像素下也能和描边分开。
+    QPainterPath bubble;
+    bubble.moveTo(10.2, 3.5);
+    bubble.lineTo(5.0, 3.5);
+    bubble.quadTo(1.8, 3.5, 1.8, 6.7);
+    bubble.lineTo(1.8, 10.4);
+    bubble.quadTo(1.8, 12.7, 3.3, 13.4);
+    bubble.lineTo(2.9, 16.3);
+    bubble.lineTo(6.5, 13.8);
+    bubble.lineTo(11.4, 13.8);
+    bubble.quadTo(14.6, 13.8, 14.6, 10.6);
+    bubble.lineTo(14.6, 7.8);
+    painter.setPen(QPen(Theme::color(QStringLiteral("iconText")), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPath(bubble);
+
+    QLinearGradient gradient(QPointF(12.1, 2.0), QPointF(16.8, 5.8));
+    gradient.setColorAt(0.0, Theme::color(QStringLiteral("logBlue")));
+    gradient.setColorAt(1.0, Theme::color(QStringLiteral("logPurple")));
+    painter.fillPath(sparkle(QPointF(14.5, 3.8), 2.8), gradient);
+    return QIcon(pixmap);
 }
 
 QIcon icon(const QString &name, const QString &colorKey, int size, const QString &hoverColorKey)

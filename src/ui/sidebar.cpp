@@ -1,14 +1,10 @@
 #include "ui/sidebar.h"
 
 #include <QFrame>
-#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
-#include <QLinearGradient>
 #include <QPainter>
-#include <QPainterPath>
-#include <QPixmap>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -26,48 +22,6 @@ constexpr int kExpandedMinWidth = 280;
 constexpr int kActivityBarWidth = 48;
 constexpr int kActivityButtonSize = 38;
 constexpr int kAiIconSize = 18;
-
-QPainterPath sparkle(QPointF c, qreal r)
-{
-    QPainterPath path;
-    const qreal k = r * 0.18;
-    path.moveTo(c.x(), c.y() - r);
-    path.quadTo(c.x() + k, c.y() - k, c.x() + r, c.y());
-    path.quadTo(c.x() + k, c.y() + k, c.x(), c.y() + r);
-    path.quadTo(c.x() - k, c.y() + k, c.x() - r, c.y());
-    path.quadTo(c.x() - k, c.y() - k, c.x(), c.y() - r);
-    return path;
-}
-
-QIcon aiIcon()
-{
-    const qreal dpr = qMax<qreal>(2.0, qApp ? qApp->devicePixelRatio() : 1.0);
-    QPixmap pixmap(QSize(kAiIconSize, kAiIconSize) * dpr);
-    pixmap.setDevicePixelRatio(dpr);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    // 气泡右上角留空，让小星在 18 像素下也能和描边分开。
-    QPainterPath bubble;
-    bubble.moveTo(10.2, 3.5);
-    bubble.lineTo(5.0, 3.5);
-    bubble.quadTo(1.8, 3.5, 1.8, 6.7);
-    bubble.lineTo(1.8, 10.4);
-    bubble.quadTo(1.8, 12.7, 3.3, 13.4);
-    bubble.lineTo(2.9, 16.3);
-    bubble.lineTo(6.5, 13.8);
-    bubble.lineTo(11.4, 13.8);
-    bubble.quadTo(14.6, 13.8, 14.6, 10.6);
-    bubble.lineTo(14.6, 7.8);
-    painter.setPen(QPen(Theme::color(QStringLiteral("iconText")), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.drawPath(bubble);
-
-    QLinearGradient gradient(QPointF(12.1, 2.0), QPointF(16.8, 5.8));
-    gradient.setColorAt(0.0, Theme::color(QStringLiteral("logBlue")));
-    gradient.setColorAt(1.0, Theme::color(QStringLiteral("logPurple")));
-    painter.fillPath(sparkle(QPointF(14.5, 3.8), 2.8), gradient);
-    return QIcon(pixmap);
-}
 
 QToolButton *makeActivityButton(QWidget *parent, const QString &tip, bool checkable = true)
 {
@@ -112,8 +66,17 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     m_stack->addWidget(commands);
     m_stack->addWidget(flows);
     m_stack->addWidget(files);
-    if (agent)
+    if (agent) {
         m_stack->addWidget(agent);
+        // 复用侧栏标题行，保留左侧的展开工作台按钮。
+        auto *bar = agent->conversationBar();
+        headerLayout->addWidget(bar, 1);
+        bar->hide();
+        connect(m_stack, &QStackedWidget::currentChanged, this, [this, bar](int index) {
+            bar->setVisible(index == AiTab);
+            m_titleLabel->setVisible(index != AiTab);
+        });
+    }
 
     connect(channels, &ChannelPanel::countChanged, this, [this](int count) {
         m_channelCount = count;
@@ -229,10 +192,10 @@ ActivityBar::ActivityBar(QWidget *parent)
 
     // AI 助手彩色图标
     QToolButton *aiBtn = makeActivityButton(this, tr("AI 助手"), true);
-    aiBtn->setIcon(aiIcon());
+    aiBtn->setIcon(Theme::aiIcon(kAiIconSize));
     aiBtn->setIconSize(QSize(kAiIconSize, kAiIconSize));
     connect(aiBtn, &QToolButton::clicked, this, [this] { emit builtinTabClicked(SideBar::AiTab); });
-    connect(Theme::notifier(), &Theme::Notifier::changed, aiBtn, [aiBtn] { aiBtn->setIcon(aiIcon()); });
+    connect(Theme::notifier(), &Theme::Notifier::changed, aiBtn, [aiBtn] { aiBtn->setIcon(Theme::aiIcon(kAiIconSize)); });
     root->addWidget(aiBtn, 0, Qt::AlignHCenter);
     m_builtinBtns.append(aiBtn);
 

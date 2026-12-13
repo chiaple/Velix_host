@@ -1428,32 +1428,82 @@ QPushButton#recordButton {
 
 /* ---------- AI 助手面板 ---------- */
 
-QFrame#aiUserMessage {
-    background: @accentSoft;
-    border: 1px solid @accent;
-    border-radius: 10px;
+QWidget#aiPanel {
+    background: @aiCanvas;
 }
 
-QLabel#aiUserMessageSender {
-    color: @text;
+QLabel#aiWelcomeTitle {
+    font-size: 21px;
     font-weight: 600;
-    font-size: 11px;
+}
+
+QPushButton[role="aiSuggestion"] {
+    text-align: left;
+    padding: 10px 14px;
+    background: @aiRaised;
+    border: 1px solid @aiLine;
+    border-radius: 12px;
+    font-size: 13px;
+}
+
+QPushButton[role="aiSuggestion"]:hover {
+    border-color: @aiAccent;
+}
+
+QFrame#aiUserMessage {
+    background: @aiBubble;
+    border: none;
+    border-radius: 14px;
 }
 
 QFrame#aiReplyCard {
-    background: @inputBg;
-    border: 1px solid @cardBorder;
-    border-radius: 8px;
+    background: transparent;
+    border: none;
 }
 
-QFrame#aiComposer {
-    background: @inputBg;
-    border: 1px solid @border;
+QLabel#aiToolDone, QLabel#aiToolError {
+    padding: 1px 4px;
+    font-size: 12px;
+    color: @mutedText;
+}
+
+QLabel#aiToolError {
+    color: @danger;
+}
+
+QFrame#aiApproval, QFrame#aiCodeCard {
+    background: @aiRaised;
+    border: 1px solid @aiLine;
     border-radius: 10px;
 }
 
+QFrame#aiCodeHeader {
+    background: @aiCanvas;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+    border-bottom: 1px solid @aiLine;
+}
+
+QLabel#aiCodeLanguage {
+    color: @mutedText;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QTextEdit#aiCodeView {
+    border: none;
+    background: transparent;
+    padding: 0px;
+}
+
+QFrame#aiComposer {
+    background: @aiRaised;
+    border: 1px solid @aiLine;
+    border-radius: 17px;
+}
+
 QFrame#aiComposer[focused="true"] {
-    border-color: @accent;
+    border-color: @mutedText;
 }
 
 QPlainTextEdit#aiPromptInput {
@@ -1497,6 +1547,8 @@ QToolButton[role="aiGhost"]::menu-indicator {
 }
 
 QPushButton#aiConversationButton {
+    color: @text;
+    font-size: 14px;
     text-align: left;
     font-weight: 600;
 }
@@ -1511,28 +1563,18 @@ QPushButton[role="aiGhost"][unconfigured="true"] {
 }
 
 QPushButton#aiSendButton {
-    background: transparent;
+    background: @aiBubble;
     border: none;
-    border-radius: 5px;
+    border-radius: 10px;
     padding: 0px;
     color: @mutedText;
-    font-size: 14px;
+    font-size: 19px;
     font-weight: 600;
     min-height: 0px;
 }
 
-QPushButton#aiSendButton:hover {
-    background: @buttonHoverBg;
-    color: @text;
-}
-
-QPushButton#aiSendButton[hasText="true"] {
-    background: @accentSoft;
-    color: @accent;
-}
-
-QPushButton#aiSendButton[hasText="true"]:hover {
-    background: @accent;
+QPushButton#aiSendButton[hasText="true"], QPushButton#aiSendButton:hover {
+    background: @aiAccent;
     color: @onAccent;
 }
 

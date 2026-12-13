@@ -568,7 +568,7 @@ qt_add_executable(appVelixHost
     src/ui/revealhover.h
     src/ui/revealhover.cpp
     src/ui/agentpanel.h
-    src/ui/agentpanel.cpp
+    src/ui/agentpanel.cpp src/ui/agentcodeblock.cpp src/ui/agentcodeblock.h
     src/ui/commandpanel.h
     src/ui/commandpanel.cpp
     src/ui/modbuscommandeditor.h
@@ -691,6 +691,8 @@ qt_add_resources(appVelixHost "theme"
         src/style/settings.svg
         src/style/more.svg
         src/style/plus.svg
+        src/style/compose.svg
+        src/style/copy.svg
         src/style/reset.svg
         src/style/arrow-up.svg
         src/style/arrow-down.svg
@@ -1480,7 +1482,7 @@ target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Con
 qt_add_resources(tst_bode "bode_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
 add_test(NAME tst_bode COMMAND tst_bode)
 
-qt_add_executable(tst_ai tests/tst_ai.cpp src/ui/agentpanel.cpp src/ui/agentpanel.h
+qt_add_executable(tst_ai tests/tst_ai.cpp src/ui/agentpanel.cpp src/ui/agentcodeblock.cpp src/ui/agentcodeblock.h src/ui/agentpanel.h
     src/ui/theme.cpp src/ui/theme.h)
 target_link_libraries(tst_ai PRIVATE velixcore Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME tst_ai COMMAND tst_ai)

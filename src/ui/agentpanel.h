@@ -35,6 +35,7 @@ public:
     static constexpr int kCharFadeMs = 340;     // 每个字完成像素马赛克解码的时长
     static constexpr int kScrollAnimMs = 250;   // 自动跟随：新出现的距离大约多久走完
 
+    QWidget *conversationBar() const { return m_conversationBar; }
     void refreshConfig();
     bool autoApprove() const;
     void setAutoApprove(bool enabled);
@@ -77,13 +78,13 @@ private:
     void flushReveal();  // 剩下的立即显示(停止、出错、开始新一段回复时)
     void fadeIn(QWidget *widget);
     bool renderReveal();             // 按每个字出现了多久更新像素马赛克解码状态并用 QTextLayout 绘制
-    void finishReveal();             // 这张卡片的文字全部显示完：切换为原生可选纯文本状态
+    void finishReveal();             // 渐显结束后显示可选中的正文和独立代码块
     void smoothScrollToBottom();     // 平滑跟到底，代替瞬间跳到底
     void stopFollowing();            // 用户往上翻、拖滚动条：停止自动跟随
     void finalizeInterruptedReply(bool aborted);
 
     void appendUserMessage(const QString &text);
-    // AI 回复卡片：右上角「复制」，正文先逐字渐显，结束后按 Markdown 排版。返回正文容器
+    // AI 回复卡片：底部「复制」，正文先逐字渐显，结束后按 Markdown 排版。返回正文容器
     QWidget *appendReplyCard();
     void appendToolPill(const QString &title, bool ok, const QString &detail);
     void appendApprovalCard(const Ai::ToolCall &call);
@@ -135,6 +136,7 @@ private:
     QPlainTextEdit *m_input = nullptr;
     QPushButton *m_configButton = nullptr;
     QToolButton *m_menuButton = nullptr;
+    QWidget *m_conversationBar = nullptr;
     QPushButton *m_conversationButton = nullptr;
     QMenu *m_conversationMenu = nullptr;
     QToolButton *m_newConversationButton = nullptr;

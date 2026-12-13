@@ -51,6 +51,7 @@
 #include "data/functionmanager.h"
 #include "data/timewindow.h"
 #include "ui/agentpanel.h"
+#include "ui/agentcodeblock.h"
 #include <QCheckBox>
 
 namespace {
@@ -296,7 +297,7 @@ private slots:
             input->setPlainText(QStringLiteral("第一句话"));
             send->click();
             QTRY_COMPARE(api.requests, 1);
-            QTRY_VERIFY(send->text() == QStringLiteral("↵"));
+            QTRY_VERIFY(send->text() == QStringLiteral("↑"));
         }
         const auto list = Ai::ConversationStore().list();
         QCOMPARE(list.size(), 1);
@@ -652,7 +653,7 @@ private slots:
         approve->click();
         QCOMPARE(store.variables().value(QStringLiteral("N")), QStringLiteral("1"));
         QTRY_COMPARE(api.requests, 2);           // 操作结果交回给 AI，继续这一轮
-        QTRY_VERIFY(send->isEnabled() && send->text() == QStringLiteral("↵"));
+        QTRY_VERIFY(send->isEnabled() && send->text() == QStringLiteral("↑"));
         QVERIFY(!input->isReadOnly());
         QSettings().clear();
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());  // Windows / macOS 上存进了系统凭据库
@@ -964,7 +965,7 @@ private slots:
         // AI 正在输出时用户往上滚：之后新出现的内容不再把视图拉回底部
         auto *input = panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"));
         auto *send = panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"));
-        QTRY_COMPARE(send->text(), QStringLiteral("↵"));
+        QTRY_COMPARE(send->text(), QStringLiteral("↑"));
         const int firstMax = bar->maximum();
         input->setPlainText(QStringLiteral("再来"));
         send->click();
@@ -983,6 +984,28 @@ private slots:
     }
 
 
+    void codeCardFoldsWithoutTruncatingClipboard()
+    {
+        QWidget parent;
+        const QString source = QStringLiteral("    /* test */\n").repeated(35) + "    return 0;";
+        auto *card = agentCodeBlock("cpp", source, &parent);
+        auto *view = card->findChild<QTextEdit *>("aiCodeView");
+        auto *toggle = card->findChild<QPushButton *>("aiExpandCode");
+        auto *copy = card->findChild<QPushButton *>("aiCopyCode");
+        QVERIFY(view && toggle && copy);
+        QCOMPARE(card->findChild<QLabel *>("aiCodeLanguage")->text(), "C++");
+        QCOMPARE(view->document()->blockCount(), 18);
+        copy->click();
+        QCOMPARE(QGuiApplication::clipboard()->text(), source);
+        toggle->click();
+        QCOMPARE(view->toPlainText(), source);
+        toggle->click();
+        QCOMPARE(view->document()->blockCount(), 18);
+        auto *diagram = agentCodeBlock("text", "  [ ch0 ]  [ ch1 ]", &parent);
+        QCOMPARE(diagram->findChild<QTextEdit *>("aiCodeView")->toPlainText(), "  [ ch0 ]  [ ch1 ]");
+        QVERIFY(!diagram->findChild<QPushButton *>("aiExpandCode"));
+    }
+
     void panelRendersMarkdownAndCopiesSource()
     {
         QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
@@ -992,7 +1015,7 @@ private slots:
         const QString source = QStringLiteral("## 已连接\n\n- **测试数据**\n- 协议 `Modbus`\n\n"
                                               "|参数|数值|\n|---|---|\n|通道|46|\n\n"
                                               "```js\nreturn **literal**; // 0123456789abcdefghijklmnopqrstuvwxyz0123456789\n```\n\n"
-                                              "![示意图](file:///missing.png) <b>原文</b>");
+                                              "![示意图](file:///missing.png) <b>原文</b>\n\n~~~~text\n  ch0   ch1\n~~~\n~~~~");
         const auto delta = QJsonDocument(QJsonObject{{"content", source}}).toJson(QJsonDocument::Compact);
         FakeApi api({QStringLiteral("data: {\"choices\":[{\"delta\":%1}]}\n\ndata: [DONE]\n\n")
                          .arg(QString::fromUtf8(delta))});
@@ -1021,15 +1044,29 @@ private slots:
             QVERIFY(bold.currentList());
             QVERIFY(bold.charFormat().fontWeight() >= QFont::Bold);
             QVERIFY(doc->find("46").currentTable());
-            QVERIFY(reply->toPlainText().contains("return **literal**; // 0123456789abcdefghijklmnopqrstuvwxyz0123456789"));
-            QVERIFY(reply->toPlainText().contains("示意图"));
-            QVERIFY(reply->toPlainText().contains("<b>原文</b>"));
-            QTRY_VERIFY(reply->horizontalScrollBar()->maximum() > 0);
-            QTRY_COMPARE(reply->verticalScrollBar()->maximum(), 0);
-            QTRY_VERIFY(reply->parentWidget()->height() <= reply->height() + 2);
-            panel.resize(900, 520);
+            const auto parts = panel.findChildren<QTextEdit *>("aiMarkdownReply");
+            QCOMPARE(parts.size(), 2);
+            QVERIFY(parts.last()->toPlainText().contains("示意图"));
+            QVERIFY(parts.last()->toPlainText().contains("<b>原文</b>"));
+            const auto blocks = panel.findChildren<QTextEdit *>("aiCodeView");
+            QCOMPARE(blocks.size(), 2);
+            QCOMPARE(blocks.last()->toPlainText(), QStringLiteral("  ch0   ch1\n~~~"));
+            const auto code = blocks.first();
+            QCOMPARE(code->toPlainText(), QStringLiteral("return **literal**; // 0123456789abcdefghijklmnopqrstuvwxyz0123456789"));
+            auto *copyCode = panel.findChild<QPushButton *>("aiCopyCode");
+            QVERIFY(copyCode);
+            QCOMPARE(copyCode->text(), QStringLiteral("复制代码"));
+            copyCode->click();
+            QCOMPARE(QGuiApplication::clipboard()->text(), code->toPlainText());
+            QCOMPARE(copyCode->text(), QStringLiteral("已复制"));
+            QTRY_VERIFY(!code->document()->begin().layout()->formats().isEmpty());
+            QTRY_VERIFY(code->horizontalScrollBar()->maximum() > 0);
+            QTRY_COMPARE(code->verticalScrollBar()->maximum(), 0);
             QTRY_COMPARE(reply->horizontalScrollBar()->maximum(), 0);
             QTRY_COMPARE(reply->verticalScrollBar()->maximum(), 0);
+            panel.resize(900, 520);
+            QTRY_COMPARE(code->horizontalScrollBar()->maximum(), 0);
+            QTRY_COMPARE(code->verticalScrollBar()->maximum(), 0);
             panel.findChild<QPushButton *>("aiCopyButton")->click();
             QCOMPARE(QGuiApplication::clipboard()->text(), source);
         }
@@ -1275,7 +1312,7 @@ private slots:
         QTRY_COMPARE(api.requests, 2);
         QCOMPARE(store.variables().value(QStringLiteral("POWER")), QStringLiteral("ON"));
         QVERIFY(panel.findChild<QPushButton *>(QStringLiteral("aiApproveButton")) == nullptr);
-        QTRY_COMPARE(panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->text(), QStringLiteral("↵"));
+        QTRY_COMPARE(panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->text(), QStringLiteral("↑"));
         QSettings().clear();
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
     }

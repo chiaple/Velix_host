@@ -119,6 +119,8 @@ QString importBackgroundImage(const QString &sourcePath);
 // 现在这套配色里某个颜色：用户改过用改过的，没改用默认值。名字写错会得到品红色，一眼看得出来
 QColor color(const QString &key);
 
+QIcon aiIcon(int size);
+
 // 从 :/style/<name>.svg 生成单色图标（2x 矢量渲染后按 colorKey 着色；悬停用 hoverColorKey，禁用态使用 disabledText）
 QIcon icon(const QString &name, const QString &colorKey = QStringLiteral("iconText"), int size = 16,
            const QString &hoverColorKey = QString());

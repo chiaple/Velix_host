@@ -1,4 +1,5 @@
 #include "ui/agentpanel.h"
+#include "ui/agentcodeblock.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
@@ -566,6 +567,49 @@ private:
     }
 };
 
+// 按行识别 Markdown 围栏，保留缩进、空行以及代码中的较短围栏。
+void addReplyParts(QWidget *body, const QString &source)
+{
+    static const QRegularExpression opening(QStringLiteral(R"(^ {0,3}(`{3,}|~{3,})[ \t]*([^ \t]*).*$)"));
+    const auto lines = QStringView(source).split('\n');
+    const auto slice = [&](int begin, int end) {
+        if (begin >= end)
+            return QString();
+        const auto *first = lines[begin].data();
+        const auto last = lines[end - 1];
+        return QString(first, last.data() + last.size() - first);
+    };
+    int start = 0;
+    const auto prose = [&](int end) {
+        while (start < end && lines[start].trimmed().isEmpty())
+            ++start;
+        while (start < end && lines[end - 1].trimmed().isEmpty())
+            --end;
+        if (start < end)
+            body->layout()->addWidget(new MarkdownReply(slice(start, end), body));
+    };
+    for (int i = 0; i < lines.size(); ++i) {
+        const auto match = opening.matchView(lines[i]);
+        if (!match.hasMatch() || (match.capturedView(1).front() == QLatin1Char('`')
+                                  && lines[i].mid(match.capturedEnd(1)).contains(QLatin1Char('`'))))
+            continue;
+        prose(i);
+        const auto fence = match.capturedView(1);
+        const QString language = match.captured(2);
+        start = ++i;
+        for (; i < lines.size(); ++i) {
+            const auto end = lines[i].trimmed();
+            if (end.startsWith(fence) && lines[i].indexOf(fence.front()) <= 3
+                && std::all_of(end.begin(), end.end(), [&](QChar c) { return c == fence.front(); }))
+                break;
+        }
+        const QString code = slice(start, i);
+        body->layout()->addWidget(agentCodeBlock(language, code, body));
+        start = i + 1;
+    }
+    prose(lines.size());
+}
+
 void showReply(QWidget *body, const QString &source, FadeBlockLabel *stream = nullptr)
 {
     // 普通消息保留原有换行和空行，避免 Markdown 合并单换行。
@@ -577,7 +621,7 @@ void showReply(QWidget *body, const QString &source, FadeBlockLabel *stream = nu
             stream->hide();
             stream->deleteLater();
         }
-        body->layout()->addWidget(new MarkdownReply(source, body));
+        addReplyParts(body, source);
     } else {
         if (!stream) {
             stream = new FadeBlockLabel(body);
@@ -594,7 +638,8 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     , m_host(host)
     , m_client(new Ai::Client(this))
 {
-    // ---- 对话区（顶部零占用，直接从最上方开始）----
+    setObjectName("aiPanel");
+    setAttribute(Qt::WA_StyledBackground);
     m_scroll = new QScrollArea(this);
     m_scroll->setWidgetResizable(true);
     m_scroll->setFrameShape(QFrame::NoFrame);
@@ -603,25 +648,29 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_chatBody = new QWidget;
     m_chatLayout = new QVBoxLayout(m_chatBody);
     m_chatLayout->setContentsMargins(0, 4, 0, 4);
-    m_chatLayout->setSpacing(8);
+    m_chatLayout->setSpacing(12);
 
     // 空状态欢迎卡 + 快捷提问
     m_welcome = new QFrame(m_chatBody);
-    m_welcome->setProperty("role", "staticCard");
     auto *welcomeLayout = new QVBoxLayout(m_welcome);
-    welcomeLayout->setContentsMargins(10, 10, 10, 10);
-    welcomeLayout->setSpacing(8);
-    auto *welcomeTitle = new QLabel(tr("Velix AI 全权助手"), m_welcome);
-    welcomeTitle->setProperty("role", "sectionTitle");
-    auto *welcomeDesc = new QLabel(
-        tr("接入你自己的 API Key（DeepSeek / OpenAI / 通义千问 / Claude / 本地 Ollama）。\n"
-           "已开放软件内全权操控：连接与协议、工作台页面与控件拖动排列、通道与 JS function、指令、自动化流程与录制导出。\n"
-           "可通过左下角「⋯」切换全权自动执行或附带终端日志；上方可切换、新建对话。"),
-        m_welcome);
-    welcomeDesc->setProperty("role", "note");
-    welcomeDesc->setWordWrap(true);
+    welcomeLayout->setContentsMargins(6, 16, 6, 16);
+    welcomeLayout->setSpacing(9);
+    welcomeLayout->addStretch();
+    auto *mark = new QLabel(m_welcome);
+    const auto updateMark = [mark] {
+        mark->setPixmap(Theme::aiIcon(40).pixmap(QSize(40, 40), mark->devicePixelRatioF()));
+    };
+    updateMark();
+    connect(Theme::notifier(), &Theme::Notifier::changed, mark, updateMark);
+    mark->setObjectName("aiMark");
+    mark->setAlignment(Qt::AlignCenter);
+    welcomeLayout->addWidget(mark);
+    auto *welcomeTitle = new QLabel(tr("今天想做什么？"), m_welcome);
+    welcomeTitle->setObjectName("aiWelcomeTitle");
+    welcomeTitle->setAlignment(Qt::AlignCenter);
+    welcomeTitle->setWordWrap(true);
     welcomeLayout->addWidget(welcomeTitle);
-    welcomeLayout->addWidget(welcomeDesc);
+    welcomeLayout->addSpacing(10);
 
     const QList<QPair<QString, QString>> quickPrompts = {
         {tr("分析最近终端日志"), tr("请查看最近的终端日志与软件状态，帮我分析设备当前状态和可能的问题。")},
@@ -629,14 +678,16 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
         {tr("检查并优化当前流程"), tr("请读取当前自动化方案，检查现有流程与规则是否有潜在问题，并给出优化建议。")},
     };
     for (const auto &item : quickPrompts) {
-        auto *btn = new QPushButton(item.first, m_welcome);
+        auto *btn = new QPushButton(item.first + QStringLiteral("    ↗"), m_welcome);
+        btn->setProperty("role", "aiSuggestion");
         btn->setProperty("size", "small");
         const QString prompt = item.second;
         connect(btn, &QPushButton::clicked, this, [this, prompt] { sendUserInput(prompt); });
         welcomeLayout->addWidget(btn);
     }
 
-    m_chatLayout->addWidget(m_welcome);
+    welcomeLayout->addStretch();
+    m_chatLayout->addWidget(m_welcome, 3);
     m_chatLayout->addStretch();
     m_scroll->setWidget(m_chatBody);
 
@@ -657,12 +708,14 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_newConversationButton->setObjectName(QStringLiteral("aiNewConversationButton"));
     m_newConversationButton->setProperty("role", "aiGhost");
     m_newConversationButton->setCursor(Qt::PointingHandCursor);
+    m_newConversationButton->setAccessibleName(tr("新建对话"));
     m_newConversationButton->setToolTip(tr("新建对话"));
-    Theme::setButtonIcon(m_newConversationButton, QStringLiteral("plus"), QStringLiteral("mutedText"), 13,
+    Theme::setButtonIcon(m_newConversationButton, QStringLiteral("compose"), QStringLiteral("mutedText"), 17,
                          QStringLiteral("text"));
     connect(m_newConversationButton, &QToolButton::clicked, this, &AgentPanel::newConversation);
 
-    auto *topRow = new QHBoxLayout;
+    m_conversationBar = new QWidget(this);
+    auto *topRow = new QHBoxLayout(m_conversationBar);
     topRow->setContentsMargins(0, 0, 0, 0);
     topRow->setSpacing(4);
     topRow->addWidget(m_conversationButton, 1);
@@ -672,7 +725,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_composer = new QFrame(this);
     m_composer->setObjectName(QStringLiteral("aiComposer"));
     auto *composerLayout = new QVBoxLayout(m_composer);
-    composerLayout->setContentsMargins(8, 6, 8, 6);
+    composerLayout->setContentsMargins(10, 9, 10, 9);
     composerLayout->setSpacing(4);
 
     m_input = new QPlainTextEdit(m_composer);
@@ -688,13 +741,16 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_configButton->setObjectName(QStringLiteral("aiConfigButton"));
     m_configButton->setProperty("role", "aiGhost");
     m_configButton->setFlat(true);
+    m_configButton->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    m_configButton->setMinimumWidth(0);
     m_configButton->setCursor(Qt::PointingHandCursor);
     connect(m_configButton, &QPushButton::clicked, this, &AgentPanel::configureRequested);
 
     m_menuButton = new QToolButton(m_composer);
     m_menuButton->setObjectName(QStringLiteral("aiMenuButton"));
     m_menuButton->setProperty("role", "aiGhost");
-    m_menuButton->setText(QStringLiteral("⋯"));
+    Theme::setButtonIcon(m_menuButton, "plus", "text", 16);
+    m_menuButton->setAccessibleName(tr("对话选项"));
     m_menuButton->setPopupMode(QToolButton::InstantPopup);
     m_menuButton->setCursor(Qt::PointingHandCursor);
 
@@ -720,11 +776,12 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_menuButton->setMenu(menu);
     updateAutoApproveUi();
 
-    m_sendButton = new QPushButton(QStringLiteral("↵"), m_composer);
+    m_sendButton = new QPushButton(QStringLiteral("↑"), m_composer);
     m_sendButton->setObjectName(QStringLiteral("aiSendButton"));
     m_sendButton->setFlat(true);
     m_sendButton->setCursor(Qt::PointingHandCursor);
-    m_sendButton->setFixedSize(26, 22);
+    m_sendButton->setFixedSize(30, 30);
+    m_sendButton->setAccessibleName(tr("发送"));
     m_sendButton->setToolTip(tr("发送 (Enter)"));
     m_sendButton->setProperty("hasText", false);
     m_sendButton->setProperty("busy", false);
@@ -746,18 +803,18 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     auto *bottomRow = new QHBoxLayout;
     bottomRow->setContentsMargins(0, 0, 0, 0);
     bottomRow->setSpacing(4);
-    bottomRow->addWidget(m_configButton);
     bottomRow->addWidget(m_menuButton);
     bottomRow->addStretch(1);
+    bottomRow->addWidget(m_configButton);
     bottomRow->addWidget(m_sendButton);
 
     composerLayout->addWidget(m_input);
     composerLayout->addLayout(bottomRow);
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(6);
-    layout->addLayout(topRow);
+    layout->setContentsMargins(11, 5, 11, 11);
+    layout->setSpacing(9);
+    layout->addWidget(m_conversationBar);
     layout->addWidget(m_scroll, 1);
     layout->addWidget(m_composer);
 
@@ -849,7 +906,7 @@ void AgentPanel::refreshConfig()
     QString reason;
     if (m_config.isReady(&reason)) {
         const QString elided = m_configButton->fontMetrics().elidedText(m_config.model, Qt::ElideRight, 140);
-        m_configButton->setText(elided);
+        m_configButton->setText(elided + QStringLiteral("  ⌄"));
         m_configButton->setToolTip(tr("当前模型：%1\n%2\n点击修改配置").arg(m_config.model, m_config.endpointUrl().toString()));
         m_configButton->setProperty("unconfigured", false);
     } else {
@@ -1134,7 +1191,8 @@ void AgentPanel::clearConversation()
 
 void AgentPanel::setBusy(bool busy)
 {
-    m_sendButton->setText(busy ? QStringLiteral("■") : QStringLiteral("↵"));
+    m_sendButton->setText(busy ? QStringLiteral("■") : QStringLiteral("↑"));
+    m_sendButton->setAccessibleName(busy ? tr("停止生成") : tr("发送"));
     m_sendButton->setProperty("busy", busy);
     m_sendButton->style()->unpolish(m_sendButton);
     m_sendButton->style()->polish(m_sendButton);
@@ -1235,34 +1293,27 @@ QWidget *AgentPanel::appendReplyCard()
     auto *card = new QFrame(m_chatBody);
     card->setObjectName(QStringLiteral("aiReplyCard"));
     auto *layout = new QVBoxLayout(card);
-    layout->setContentsMargins(8, 6, 8, 6);
-    layout->setSpacing(4);
-
-    auto *tag = new QLabel(tr("AI"), card);
-    tag->setProperty("role", "commandTag");
-    tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    layout->setContentsMargins(3, 1, 3, 0);
+    layout->setSpacing(5);
     auto *body = new QWidget(card);
     body->setObjectName(QStringLiteral("aiReplyBody"));
     auto *bodyLayout = new QVBoxLayout(body);
     bodyLayout->setContentsMargins(0, 0, 0, 0);
-    bodyLayout->setSpacing(0);
-    auto *copy = new QPushButton(tr("复制"), card);
+    bodyLayout->setSpacing(10);
+    auto *copy = new QPushButton(card);
+    copy->setAccessibleName(tr("复制这段回答"));
     copy->setObjectName(QStringLiteral("aiCopyButton"));
     copy->setProperty("role", "aiGhost");
+    Theme::setButtonIcon(copy, "copy", "mutedText", 15, "text");
     copy->setToolTip(tr("复制这段回答"));
     connect(copy, &QPushButton::clicked, body, [body, copy] {
         QGuiApplication::clipboard()->setText(body->property("fullText").toString());
         copy->setText(tr("已复制"));
-        QTimer::singleShot(1500, copy, [copy] { copy->setText(tr("复制")); });
+        QTimer::singleShot(1500, copy, [copy] { copy->setText(QString()); });
     });
 
-    auto *header = new QHBoxLayout;
-    header->setContentsMargins(0, 0, 0, 0);
-    header->addWidget(tag);
-    header->addStretch();
-    header->addWidget(copy);
-    layout->addLayout(header);
     layout->addWidget(body);
+    layout->addWidget(copy, 0, Qt::AlignLeft);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
     scrollToBottom(false);
     return body;
@@ -1277,22 +1328,17 @@ void AgentPanel::appendUserMessage(const QString &text)
     auto *card = new QFrame(row);
     card->setObjectName(QStringLiteral("aiUserMessage"));
     auto *layout = new QVBoxLayout(card);
-    layout->setContentsMargins(10, 6, 10, 8);
+    layout->setContentsMargins(13, 9, 13, 9);
     layout->setSpacing(3);
-
-    auto *tag = new QLabel(tr("你"), card);
-    tag->setObjectName(QStringLiteral("aiUserMessageSender"));
-    tag->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
     auto *body = new WrapLabel(text, card);
     body->setTextFormat(Qt::PlainText);
     body->setTextInteractionFlags(Qt::TextSelectableByMouse);
     body->ensurePolished();
     const int textWidth = body->fontMetrics().size(Qt::TextExpandTabs, text).width();
-    card->setMaximumWidth(qMax(80, textWidth) + layout->contentsMargins().left() + layout->contentsMargins().right()
+    card->setMaximumWidth(qMax(24, textWidth + 4) + layout->contentsMargins().left() + layout->contentsMargins().right()
                           + 2 * card->frameWidth());
 
-    layout->addWidget(tag);
     layout->addWidget(body);
     rowLayout->addStretch(1);
     rowLayout->addWidget(card, 4);
@@ -1304,7 +1350,8 @@ void AgentPanel::appendUserMessage(const QString &text)
 void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &detail)
 {
     auto *label = new WrapLabel(ok ? tr("✓ %1").arg(title) : tr("✕ %1").arg(title), m_chatBody);
-    label->setProperty("role", "commandContent");
+    label->setObjectName(ok ? "aiToolDone" : "aiToolError");
+    label->setTextFormat(Qt::PlainText);
     label->setToolTip(detail);
     label->setWordWrap(true);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, label);
@@ -1314,7 +1361,7 @@ void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &de
 void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
 {
     auto *card = new QFrame(m_chatBody);
-    card->setProperty("role", "staticCard");
+    card->setObjectName("aiApproval");
     auto *layout = new QVBoxLayout(card);
     layout->setContentsMargins(10, 8, 10, 8);
     layout->setSpacing(6);
