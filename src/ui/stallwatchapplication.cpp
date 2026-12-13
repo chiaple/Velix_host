@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QEvent>
 #include <QMetaEnum>
+#include <QPointer>
 #include <QThread>
 
 #ifdef Q_OS_WIN
@@ -52,12 +53,14 @@ bool StallWatchApplication::notify(QObject *receiver, QEvent *event)
     m_frames.back().cpuStartNs = threadCpuNs();
     m_frames.back().loopLevel = level;
     const QEvent::Type type = event->type();  // 事件处理完可能已经被删掉，先记下来
+    // 菜单打开原生对话框、DeferredDelete 等都可能在 notify 返回前销毁接收者。
+    const QPointer<QObject> targetObject(receiver);
     const bool result = QApplication::notify(receiver, event);
 
     const Frame frame = m_frames.back();
     m_frames.pop_back();
     const qint64 elapsed = frame.clock.elapsed();
-    if (elapsed >= kStallMs && !frame.nestedLoop && !frame.reported) {
+    if (elapsed >= kStallMs && !frame.nestedLoop && !frame.reported && targetObject) {
         // 外面套着的事件也一样慢，是因为里面这个：只记这一个
         for (Frame &outer : m_frames)
             outer.reported = true;
@@ -66,17 +69,14 @@ bool StallWatchApplication::notify(QObject *receiver, QEvent *event)
         const qint64 cpuMs = frame.cpuStartNs >= 0 && cpuEnd >= 0 ? (cpuEnd - frame.cpuStartNs) / 1000000 : -1;
         const bool paused = cpuMs >= 0 && cpuMs * 10 < elapsed * 3;
         // 卡顿提示：主窗口每秒取一次，跟这一秒谁占得多一起提示(系统停住的不算)
+        const QString objectName = targetObject->objectName();
+        const QString className = QString::fromLatin1(targetObject->metaObject()->className());
         if (!paused)
-            PerfMonitor::reportStall(int(elapsed), receiver->objectName().isEmpty()
-                                                       ? QString::fromLatin1(receiver->metaObject()->className())
-                                                       : receiver->objectName());
+            PerfMonitor::reportStall(int(elapsed), objectName.isEmpty() ? className : objectName);
         if (!m_lastReport.isValid() || m_lastReport.elapsed() >= 1000) {
             m_lastReport.start();
             const char *name = QMetaEnum::fromType<QEvent::Type>().valueToKey(type);
-            const QString target = receiver->objectName().isEmpty()
-                ? QString::fromLatin1(receiver->metaObject()->className())
-                : QStringLiteral("%1「%2」").arg(QString::fromLatin1(receiver->metaObject()->className()),
-                                                receiver->objectName());
+            const QString target = objectName.isEmpty() ? className : QStringLiteral("%1「%2」").arg(className, objectName);
             QString message = QStringLiteral("主线程卡住 %1 ms：处理 %2 事件 → %3")
                                   .arg(elapsed)
                                   .arg(name ? QString::fromLatin1(name) : QString::number(int(type)))

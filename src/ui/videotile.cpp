@@ -1999,11 +1999,18 @@ void VideoTile::fillSubtitleMenu(QMenu *menu)
         addTrack(m_externalSubtitles.fileName().replace("&", "&&"), -2);
     menu->addSeparator();
     menu->addAction(tr("加载字幕文件…"), this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("加载字幕文件"),
+        // 不在菜单的鼠标事件里运行原生文件对话框的嵌套事件循环。
+        auto *dialog = new QFileDialog(this, tr("加载字幕文件"),
             m_source.isLocalFile() ? QFileInfo(m_source.toLocalFile()).absolutePath() : QString(),
             tr("字幕文件 (*.srt *.vtt)"));
-        if (!path.isEmpty())
-            loadSubtitle(path);
+        dialog->setObjectName("videoSubtitleDialog");
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setFileMode(QFileDialog::ExistingFile);
+        connect(dialog, &QFileDialog::fileSelected, this, [this, source = m_source](const QString &path) {
+            if (!path.isEmpty() && m_source == source)
+                loadSubtitle(path);
+        });
+        dialog->open();
     });
 }
 

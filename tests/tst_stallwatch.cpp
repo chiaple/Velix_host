@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QObject>
+#include <QPointer>
 #include <QStringList>
 #include <QTest>
 #include <QThread>
@@ -70,6 +71,21 @@ private slots:
         g_previous = qInstallMessageHandler(capture);
     }
     void cleanup() { qInstallMessageHandler(g_previous); }
+
+    void receiverDestroyedDuringSlowEvent()
+    {
+        // 模拟菜单在事件返回前被回收。DeferredDelete 本身也会销毁事件接收者。
+        QPointer<QObject> receiver = new QObject;
+        receiver->setObjectName(QStringLiteral("已关闭的菜单"));
+        connect(receiver, &QObject::destroyed, this, [] {
+            QThread::msleep(StallWatchApplication::kStallMs + 20);
+        });
+        receiver->deleteLater();
+        QCoreApplication::sendPostedEvents(receiver, QEvent::DeferredDelete);
+        QVERIFY(receiver.isNull());
+        settle();
+        QVERIFY(g_logs.isEmpty());
+    }
 
     void reportsSlowEvent()
     {

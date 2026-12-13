@@ -1,5 +1,7 @@
 #include <QTest>
 #include <QMenu>
+#include <QFileDialog>
+#include <QScopeGuard>
 #include <QMimeData>
 #include <QDropEvent>
 #include <QJsonArray>
@@ -84,7 +86,9 @@ void TestVideoTile::switchesSubtitles()
     const auto movie = dir.filePath("clip.test.mkv");
     QProcess process;
     process.start(ffmpeg, {"-v", "error", "-f", "lavfi", "-i", "color=black:size=160x90:duration=5",
-                           "-i", embedded.fileName(), "-c:s", "srt", movie});
+                           "-f", "lavfi", "-i", "anullsrc=d=5", "-i", embedded.fileName(),
+                           "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "2:s", "-c:s", "srt",
+                           "-metadata:s:s:1", "language=eng", "-metadata:s:s:1", "title=SDH", movie});
     QVERIFY(process.waitForFinished(30000));
     QCOMPARE(process.exitCode(), 0);
     QFile sidecar(dir.filePath("clip.test.srt"));
@@ -106,7 +110,7 @@ void TestVideoTile::switchesSubtitles()
     auto *label = tile.findChild<QLabel *>("videoSubtitle");
     QVERIFY(player && label);
     QTRY_COMPARE(player->playbackState(), QMediaPlayer::PlayingState);
-    QTRY_COMPARE(player->subtitleTracks().size(), 1);
+    QTRY_COMPARE(player->subtitleTracks().size(), 2);
     player->pause();
     player->setPosition(2300);
     QTRY_COMPARE(label->text(), QStringLiteral("第二行"));
@@ -116,18 +120,19 @@ void TestVideoTile::switchesSubtitles()
     auto *subs = menu.findChild<QMenu *>("videoSubtitleMenu");
     QVERIFY(subs);
     const auto actions = subs->actions();
-    QVERIFY(actions.size() >= 5);
-    QVERIFY(actions.at(2)->isChecked());
+    QVERIFY(actions.size() >= 6);
+    QVERIFY(actions.at(2)->text().contains("SDH"));
+    QVERIFY(actions.at(3)->isChecked());
     actions.at(0)->trigger();
     QVERIFY(!label->isVisible());
     player->setPosition(200);
-    actions.at(2)->trigger();
+    actions.at(3)->trigger();
     QCOMPARE(label->text(), QStringLiteral("第一行"));
     actions.at(1)->trigger();
     QCOMPARE(player->activeSubtitleTrack(), 0);
     player->play();
     QTRY_VERIFY_WITH_TIMEOUT(label->text().contains("Embedded"), 3000);
-    actions.at(2)->trigger();
+    actions.at(3)->trigger();
     QCOMPARE(player->activeSubtitleTrack(), -1);
     QTRY_COMPARE(label->text(), QStringLiteral("第一行"));
     // 将字幕拖入播放区，不应把字幕当成新视频。
@@ -148,6 +153,33 @@ void TestVideoTile::switchesSubtitles()
     QCoreApplication::sendEvent(surface, &drop);
     QCOMPARE(player->source(), QUrl::fromLocalFile(movie));
     QCOMPARE(label->text(), QStringLiteral("Embedded"));
+    // 走实际 CC 菜单：弹出文件选择框后菜单可以先销毁，选完字幕仍能回到当前视频。
+    const bool previous = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([previous] {
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previous);
+    });
+    QToolButton *cc = nullptr;
+    for (auto *button : tile.findChildren<QToolButton *>())
+        if (button->accessibleName() == QStringLiteral("字幕"))
+            cc = button;
+    QVERIFY(cc);
+    cc->click();
+    QPointer<QMenu> popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    QVERIFY(popup);
+    const QRect loadFile = popup->actionGeometry(popup->actions().last());
+    QTest::mouseClick(popup, Qt::LeftButton, Qt::NoModifier, loadFile.center());
+    QPointer<QFileDialog> dialog = tile.findChild<QFileDialog *>("videoSubtitleDialog");
+    QVERIFY(dialog);
+    QTRY_VERIFY(popup.isNull());
+    QTest::qWait(150);
+    auto *edit = dialog->findChild<QLineEdit *>("fileNameEdit");
+    QVERIFY(edit);
+    edit->setText(sidecar.fileName());
+    QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+    QTRY_VERIFY(dialog.isNull());
+    QTRY_COMPARE(label->text(), QStringLiteral("第一行"));
+    QCOMPARE(player->source(), QUrl::fromLocalFile(movie));
     entry.id = "sub2";
     entry.path = dir.filePath("next.mkv");
     QVERIFY(QFile::copy(movie, entry.path));
