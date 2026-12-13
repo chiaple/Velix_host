@@ -2123,8 +2123,16 @@ void VideoTile::loadRemoteSubtitle(const QString &remote)
             showToast(error, true);
             return;
         }
-        if ((total >= 0 && data.size() != total) || !m_externalSubtitles.loadData(data, name)) {
-            showToast(tr("无法读取字幕，请使用不超过 4 MB 的 UTF-8 SRT 或 WebVTT 文件"), true);
+        if (total > VideoSubtitles::maxBytes) {
+            showToast(tr("字幕文件超过 4 MB"), true);
+            return;
+        }
+        if (total >= 0 && data.size() != total) {
+            showToast(tr("在线字幕读取不完整，收到 %1 / %2 字节").arg(data.size()).arg(total), true);
+            return;
+        }
+        if (!m_externalSubtitles.loadData(data, name)) {
+            showToast(m_externalSubtitles.errorString(), true);
             return;
         }
         selectSubtitle(-2);
@@ -2140,7 +2148,7 @@ void VideoTile::loadSubtitle(const QString &path)
         return;
     }
     if (!m_externalSubtitles.load(path)) {
-        showToast(tr("无法读取字幕，请使用不超过 4 MB 的 UTF-8 SRT 或 WebVTT 文件"), true);
+        showToast(m_externalSubtitles.errorString(), true);
         return;
     }
     selectSubtitle(-2);

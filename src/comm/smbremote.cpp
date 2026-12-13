@@ -177,6 +177,10 @@ bool LocalDirRemote::read(const QString &path, qint64 offset, qint64 length, QBy
         return false;
     }
     *data = file.read(length);
+    if (file.error() != QFileDevice::NoError) {
+        *error = file.errorString();
+        return false;
+    }
     return true;
 }
 

@@ -1,4 +1,5 @@
 #include <QTest>
+#include <QStringConverter>
 #include <QMenu>
 #include <QFileDialog>
 #include <QScopeGuard>
@@ -41,6 +42,7 @@ class TestVideoTile : public QObject
     Q_OBJECT
 private slots:
     void subtitleTiming();
+    void subtitleEncodings();
     void switchesSubtitles();
     void scalesFrames();
     void glassFadesTowardsMiddle();
@@ -70,6 +72,27 @@ void TestVideoTile::subtitleTiming()
     file.close();
     QVERIFY(!track.load(file.fileName()));
     QCOMPARE(track.textAt(100), QStringLiteral("Hello & hi\nline 2"));
+}
+
+void TestVideoTile::subtitleEncodings()
+{
+    VideoSubtitles track;
+    const QString name = QStringLiteral("demo.srt");
+    const QString text = QStringLiteral("1\r\n00:00:01,000-->00:00:02,000\r\n字幕\r\nTest\r\n");
+    QStringEncoder encoder(QStringEncoder::Utf16LE, QStringConverter::Flag::WriteBom);
+    const QByteArray utf16 = encoder(text);
+    QVERIFY(track.loadData(utf16, name));
+    QCOMPARE(track.textAt(1500), QStringLiteral("字幕\nTest"));
+    QVERIFY(!track.loadData({}, name));
+    const auto empty = track.errorString();
+    QVERIFY(!empty.isEmpty());
+    QVERIFY(!track.loadData(QByteArray(VideoSubtitles::maxBytes + 1, 'x'), name));
+    QVERIFY(track.errorString() != empty);
+    QVERIFY(!track.loadData("not a subtitle", name));
+    QVERIFY(!track.errorString().isEmpty());
+    QCOMPARE(track.textAt(1500), QStringLiteral("字幕\nTest"));
+    QVERIFY(track.loadData(text.toUtf8(), name));
+    QVERIFY(track.errorString().isEmpty());
 }
 
 void TestVideoTile::switchesSubtitles()
@@ -186,8 +209,14 @@ void TestVideoTile::switchesSubtitles()
     FileEntry online;
     online.id = "online";
     online.folder = "Cloud";
-    online.remote = "c1:/clip.test.srt";
-    online.path = dir.filePath("cache/clip.test.srt");
+    QFile gbk(dir.filePath("online.srt"));
+    QVERIFY(gbk.open(QIODevice::WriteOnly));
+    gbk.write("1\r\n00:00:01,000 --> 00:00:02,000\r\n");
+    gbk.write(QByteArray::fromHex("d7d6c4bb")); // GBK「字幕」
+    gbk.write("\r\nTest\r\n");
+    gbk.close();
+    online.remote = "c1:/online.srt";
+    online.path = dir.filePath("cache/online.srt");
     files.add(online);
     FileEntry local;
     local.name = "Local";
@@ -228,7 +257,7 @@ void TestVideoTile::switchesSubtitles()
     QCOMPARE(list->currentRow(), 1);
     QCOMPARE(opens, 0);
     picker->accept();
-    QTRY_COMPARE(label->text(), QStringLiteral("第一行"));
+    QTRY_COMPARE(label->text(), QStringLiteral("字幕\nTest"));
     QCOMPARE(opens, 1);
     QVERIFY(!QFileInfo::exists(online.path));
     QCOMPARE(player->source(), QUrl::fromLocalFile(movie));
