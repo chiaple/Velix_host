@@ -19,6 +19,10 @@ signals:
 
 protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+
+private:
+    bool pickFolderAction(const QAction *action);
 };
 
 // 变量可选值来自「文件区的文件夹」时用的下拉框：点开是一层层的菜单——先列一级文件夹，

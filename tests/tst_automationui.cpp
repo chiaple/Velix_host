@@ -473,7 +473,8 @@ void TestAutomationUi::folderChoicesKeepTheirHierarchy()
     QAction *client = folders.actions().at(0);
     QCOMPARE(client->text(), first);
     QVERIFY(client->menu() && client->isChecked());
-    QCOMPARE(client->menu()->actions().last()->text(), QStringLiteral("驱动"));
+    QCOMPARE(client->menu()->actions().size(), 1);
+    QCOMPARE(client->menu()->actions().first()->text(), QStringLiteral("驱动"));
 
     QAction *test = folders.actions().at(1);
     QCOMPARE(test->text(), QStringLiteral("测试"));
@@ -489,6 +490,21 @@ void TestAutomationUi::folderChoicesKeepTheirHierarchy()
     options.first()->trigger();
     QCOMPARE(picked.size(), 1);
     QCOMPARE(picked.first().first().toString(), deeper);
+
+    folders.popup(QPoint(0, 0));
+    QTRY_VERIFY(folders.isVisible());
+    QTest::mouseClick(&folders, Qt::LeftButton, Qt::NoModifier, folders.actionGeometry(client).center());
+    QCOMPARE(picked.size(), 2);
+    QCOMPARE(picked.last().first().toString(), first);
+    QVERIFY(!folders.isVisible());
+
+    folders.popup(QPoint(0, 0));
+    QTRY_VERIFY(folders.isVisible());
+    folders.setActiveAction(client);
+    QTest::keyClick(&folders, Qt::Key_Return);
+    QCOMPARE(picked.size(), 3);
+    QCOMPARE(picked.last().first().toString(), first);
+    QVERIFY(!folders.isVisible());
 }
 
 // 调用子流程：选中有参数的子流程后，动态列出参数输入框并写入 callArgs

@@ -1,31 +1,41 @@
 #include "ui/folderchooser.h"
 
 #include <QAction>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QSet>
 
 #include <functional>
 
-// 带子菜单的那一项：鼠标停在上面会展开子文件夹，直接点这一项就是「选这个文件夹」——
-// 不用再进子菜单点一次(QMenu 默认点带子菜单的项只会展开子菜单)
 void FolderMenu::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton) {
-        const QAction *action = actionAt(event->position().toPoint());
-        if (action && action->menu() && action->data().isValid()) {
-            const QString path = action->data().toString();
-            QMenu *root = this;
-            while (auto *parent = qobject_cast<QMenu *>(root->parentWidget()))
-                root = parent;
-            const QPointer<QMenu> guard(root);
-            emit folderPicked(path);
-            if (guard)
-                guard->close();
-            return;
-        }
-    }
+    if (event->button() == Qt::LeftButton && pickFolderAction(actionAt(event->position().toPoint())))
+        return;
     QMenu::mouseReleaseEvent(event);
+}
+
+void FolderMenu::keyPressEvent(QKeyEvent *event)
+{
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && pickFolderAction(activeAction()))
+        return;
+    QMenu::keyPressEvent(event);
+}
+
+// 悬停或按方向键展开子菜单，点击或回车选择文件夹本身。
+bool FolderMenu::pickFolderAction(const QAction *action)
+{
+    if (!action || !action->isEnabled() || !action->menu() || !action->data().isValid())
+        return false;
+    const QString path = action->data().toString();
+    QMenu *root = this;
+    while (auto *parent = qobject_cast<QMenu *>(root->parentWidget()))
+        root = parent;
+    const QPointer<QMenu> guard(root);
+    emit folderPicked(path);
+    if (guard)
+        guard->close();
+    return true;
 }
 
 void FolderMenu::addFolders(const QStringList &paths, const QHash<QString, QString> &labels, const QString &current)
@@ -69,11 +79,8 @@ void FolderMenu::addFolders(const QStringList &paths, const QHash<QString, QStri
                 sub->setTitle(label);
                 target->addMenu(sub);
                 connect(sub, &FolderMenu::folderPicked, target, &FolderMenu::folderPicked);
-                if (selectable.contains(path)) {
-                    markChoice(sub->menuAction(), path);  // 点父项可直接选择；键盘也可在子菜单内选择
-                    addChoice(sub, tr("选择此文件夹"), path);
-                    sub->addSeparator();
-                }
+                if (selectable.contains(path))
+                    markChoice(sub->menuAction(), path);
                 fill(sub, path);
             } else if (selectable.contains(path)) {
                 addChoice(target, label, path);
