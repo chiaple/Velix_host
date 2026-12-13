@@ -507,7 +507,7 @@ void TestAutomationUi::flowEditorUsesVariableChoices()
     details->click();
     QVERIFY(showsLegacySource);
 
-    auto *edit = editor.findChild<QPushButton *>(QStringLiteral("globalType_CRC_FOLDER"));
+    auto *edit = editor.findChild<QToolButton *>(QStringLiteral("editGlobal_CRC_FOLDER"));
     QVERIFY(edit);
     closeLater();
     QTimer::singleShot(0, this, [&] {
@@ -573,9 +573,9 @@ void TestAutomationUi::flowEditorCreatesGlobalVariable()
     auto *row = editor.findChild<QPushButton *>(QStringLiteral("globalDetails_CRC_FOLDER"));
     QVERIFY(row);
     QTRY_VERIFY(row->isVisible());
-    auto *type = editor.findChild<QPushButton *>(QStringLiteral("globalType_CRC_FOLDER"));
+    auto *type = editor.findChild<QToolButton *>(QStringLiteral("editGlobal_CRC_FOLDER"));
     QVERIFY(type);
-    QCOMPARE(type->text(), QStringLiteral("文件区的文件夹"));
+    QVERIFY(type->text().isEmpty());
     QVERIFY(!config.value("variables").toObject().contains("CRC_FOLDER"));
 
     auto *codeTab = editor.findChild<QPushButton *>(QStringLiteral("flowCodeTab"));
@@ -611,9 +611,9 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
     }, nullptr, &store);
     editor.show();
     QVERIFY(QTest::qWaitForWindowExposed(&editor));
-    auto *type = editor.findChild<QPushButton *>(QStringLiteral("globalType_FOLDER"));
+    auto *type = editor.findChild<QToolButton *>(QStringLiteral("editGlobal_FOLDER"));
     QVERIFY(type);
-    QCOMPARE(type->text(), QStringLiteral("文件区的文件夹"));
+    QVERIFY(type->text().isEmpty());
     QVERIFY(type->parentWidget()->findChildren<QLineEdit *>().isEmpty());
 
     closeLater();
@@ -628,9 +628,9 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
     });
     type->click();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    type = editor.findChild<QPushButton *>(QStringLiteral("globalType_FOLDER"));
+    type = editor.findChild<QToolButton *>(QStringLiteral("editGlobal_FOLDER"));
     QVERIFY(type);
-    QCOMPARE(type->text(), QStringLiteral("纯文本"));
+    QVERIFY(type->text().isEmpty());
     QVERIFY(type->parentWidget()->findChildren<QLineEdit *>().isEmpty());
     auto *save = editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
     QVERIFY(save);

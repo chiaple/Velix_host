@@ -465,12 +465,11 @@ QWidget *FlowDialog::createGlobalsPanel()
             if (edit && details.clickedButton() == edit)
                 editRunInput(name);
         });
-        auto *type = new QPushButton(declaredInputType(declared), panel);
-        type->setObjectName(QStringLiteral("globalType_") + name);
-        type->setProperty("size", "small");
-        type->setToolTip(tr("编辑输入方式"));
-        connect(type, &QPushButton::clicked, this, [this, name] { editGlobal(name); });
-        layout->addWidget(type, row++, 1, Qt::AlignLeft);
+        auto *edit = cardButton(QStringLiteral("settings"), 13, tr("编辑全局变量"), panel);
+        edit->setObjectName(QStringLiteral("editGlobal_") + name);
+        edit->setAccessibleName(tr("%1 · %2").arg(tr("编辑全局变量"), name));
+        connect(edit, &QToolButton::clicked, this, [this, name] { editGlobal(name); });
+        layout->addWidget(edit, row++, 1, Qt::AlignLeft);
     }
     return panel;
 }
