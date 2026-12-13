@@ -120,6 +120,7 @@ void FilePanel::unlinkLocalFolder(const QString &folder)
     if (QMessageBox::question(this, tr("断开关联"), text) != QMessageBox::Yes)
         return;
     m_store->unlinkFolder(root);
+    remapFolderViews(root);
 }
 
 void FilePanel::openLinkedDirectory(const QString &folder)

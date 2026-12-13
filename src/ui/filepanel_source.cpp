@@ -129,6 +129,7 @@ bool FilePanel::removeSourceFolder(const QString &folder)
             QMessageBox::warning(self, tr("未删除"), error);
             return;
         }
+        self->remapFolderViews(folder);
         if (self->m_folder == folder || self->m_folder.startsWith(folder + QLatin1Char('/'))) {
             self->m_folder = FileStore::folderParent(folder);
             self->refresh();

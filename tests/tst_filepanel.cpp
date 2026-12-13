@@ -42,6 +42,13 @@ class TestFilePanel : public QObject
 {
     Q_OBJECT
 private slots:
+    void init()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+        QSettings().remove("files/folderViews");
+    }
+    void remembersViewPerFolder();
     void browsesFoldersBreadcrumbAndSearch();
     void importsLocalFolder();
     void doubleClickActivatesVideo();
@@ -779,6 +786,62 @@ void TestFilePanel::areaMenuAccessibleWithFullList()
     QCOMPARE(more->menu()->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly).size(), 1);
 }
 
+void TestFilePanel::remembersViewPerFolder()
+{
+    using View = FilePanel::View;
+    QSettings().setValue("files/view", QStringLiteral("list"));
+    const auto cleanup = qScopeGuard([] {
+        QSettings().remove("files/view");
+        QSettings().remove("files/folderViews");
+    });
+    FileStore store;
+    const auto a = store.addFolder("甲");
+    const auto b = store.addFolder("乙");
+    const auto child = store.addFolder("固件", a);
+    const auto other = store.addFolder("固件", b);
+    {
+        FilePanel panel(&store);
+        auto *grid = panel.findChild<QToolButton *>("fileViewGrid");
+        auto *list = panel.findChild<QToolButton *>("fileViewList");
+        auto *favorite = panel.findChild<QToolButton *>("fileFavoritesToggle");
+        auto *search = panel.findChild<QLineEdit *>();
+        auto *browser = panel.findChild<QListWidget *>("fileBrowserList");
+        QVERIFY(grid && list && favorite && search && browser);
+        QCOMPARE(panel.view(), View::List);
+        grid->click();
+        panel.openFolder(a);
+        QCOMPARE(panel.view(), View::List);
+        panel.openFolder(child);
+        grid->click();
+        grid->click();
+        QVERIFY(grid->isChecked() && !list->isChecked());
+        panel.openFolder(other);
+        QVERIFY(list->isChecked() && !grid->isChecked());
+        QCOMPARE(browser->viewMode(), QListView::ListMode);
+        panel.openFolder(child);
+        QCOMPARE(browser->viewMode(), QListView::IconMode);
+        favorite->click();
+        QCOMPARE(panel.view(), View::List);
+        favorite->click();
+        QCOMPARE(panel.view(), View::Grid);
+        panel.openFolder(a);
+        search->setText("固件");
+        grid->click();
+        search->clear();
+        QCOMPARE(panel.view(), View::List);
+    }
+    QSettings().sync();
+    FilePanel restored(&store);
+    QCOMPARE(restored.view(), View::Grid);
+    restored.openFolder(child);
+    QCOMPARE(restored.view(), View::Grid);
+    restored.openFolder(other);
+    QCOMPARE(restored.view(), View::List);
+    restored.openFolder(a);
+    QCOMPARE(restored.view(), View::List);
+    QCOMPARE(QSettings().value("files/view").toString(), QStringLiteral("list"));
+}
+
 void TestFilePanel::viewToggleFavoriteAndMultiSelect()
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -808,10 +871,10 @@ void TestFilePanel::viewToggleFavoriteAndMultiSelect()
     QVERIFY(listBtn && gridBtn);
     listBtn->click();
     QCOMPARE(panel.view(), FilePanel::View::List);
-    QCOMPARE(QSettings().value("files/view").toString(), QStringLiteral("list"));
+    QCOMPARE(FilePanel(&store).view(), FilePanel::View::List);
     gridBtn->click();
     QCOMPARE(panel.view(), FilePanel::View::Grid);
-    QCOMPARE(QSettings().value("files/view").toString(), QStringLiteral("grid"));
+    QCOMPARE(FilePanel(&store).view(), FilePanel::View::Grid);
 
     auto *list = panel.findChild<QListWidget *>(QStringLiteral("fileBrowserList"));
     QListWidgetItem *it1 = itemById(list, QStringLiteral("g1"));
@@ -1005,6 +1068,8 @@ void TestFilePanel::removesFolderWithNestedFilesAndCaches()
     panel.resize(320, 420);
     panel.show();
     QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    panel.openFolder(sub);
+    panel.setView(FilePanel::View::List);
     panel.openFolder(top);
 
     auto *more = panel.findChild<QToolButton *>(QStringLiteral("folderMoreButton"));
@@ -1024,6 +1089,10 @@ void TestFilePanel::removesFolderWithNestedFilesAndCaches()
 
     QVERIFY(!store.folders().contains(top));
     QVERIFY(!store.folders().contains(sub));
+    store.addFolder("固件包");
+    store.addFolder("子目录", top);
+    panel.openFolder(sub);
+    QCOMPARE(panel.view(), FilePanel::View::Grid);
     QCOMPARE(store.count(), 1);
     QCOMPARE(store.at(0).id, QStringLiteral("keep"));
     QVERIFY(QFileInfo::exists(localPath));    // 电脑原文件不动

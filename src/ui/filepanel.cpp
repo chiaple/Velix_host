@@ -66,6 +66,7 @@ namespace {
 
 constexpr int kDownloadStallMs = 30000;  // 保存到本机时多久没收到数据算断了
 constexpr int kDefaultThumb = 116;       // 侧边栏默认较窄，116px 可稳定排两列
+constexpr char kFolderViews[] = "files/folderViews";
 constexpr char kFileMime[] = "application/x-velix-file-id";
 constexpr char kFolderMime[] = "application/x-velix-folder";
 
@@ -353,9 +354,10 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     layout->addWidget(m_items, 1);
     layout->addWidget(m_status);
 
-    // 视图设置：默认方格，记在 QSettings 里
+    // 保留旧版全局视图作为未设置目录的默认值。完整路径放在映射内，避免被 QSettings 拆成分组。
     const QSettings settings;
-    m_view = settings.value("files/view").toString() == QLatin1String("list") ? View::List : View::Grid;
+    m_defaultView = settings.value("files/view").toString() == QLatin1String("list") ? View::List : View::Grid;
+    m_folderViews = settings.value(kFolderViews).toMap();
     const int sortBy = settings.value("files/sortBy", int(SortBy::Name)).toInt();
     if (sortBy >= int(SortBy::Name) && sortBy <= int(SortBy::Size))
         m_sortBy = SortBy(sortBy);
@@ -498,13 +500,55 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     refresh();
 }
 
+QString FilePanel::viewKey() const
+{
+    if (!m_search->text().trimmed().isEmpty())
+        return QStringLiteral("search");
+    if (m_favoritesOnly)
+        return QStringLiteral("favorites");
+    return QLatin1Char('/') + m_folder;
+}
+
 void FilePanel::setView(View view)
 {
-    if (m_view == view)
+    if (m_view == view) {
+        // 再点当前模式时仍保持按钮选中。
+        m_grid->setChecked(view == View::Grid);
+        m_list->setChecked(view == View::List);
         return;
+    }
     m_view = view;
-    QSettings().setValue("files/view", view == View::List ? QStringLiteral("list") : QStringLiteral("grid"));
+    if (view == m_defaultView)
+        m_folderViews.remove(viewKey());
+    else
+        m_folderViews.insert(viewKey(), view == View::List);
+    QSettings().setValue(kFolderViews, m_folderViews);
     applyView();
+}
+
+// 移动或重命名时连同子目录一起迁移；删除或断开关联时清理记录。
+void FilePanel::remapFolderViews(const QString &folder, const QString &target)
+{
+    if (folder.isEmpty() || folder == target || m_folderViews.isEmpty())
+        return;
+    const QString oldKey = QLatin1Char('/') + folder;
+    const QString prefix = oldKey + QLatin1Char('/');
+    QVariantMap moved;
+    bool changed = false;
+    for (auto it = m_folderViews.begin(); it != m_folderViews.end();) {
+        if (it.key() != oldKey && !it.key().startsWith(prefix)) {
+            ++it;
+            continue;
+        }
+        if (!target.isEmpty())
+            moved.insert(QLatin1Char('/') + target + it.key().mid(oldKey.size()), it.value());
+        it = m_folderViews.erase(it);
+        changed = true;
+    }
+    if (changed) {
+        m_folderViews.insert(moved);
+        QSettings().setValue(kFolderViews, m_folderViews);
+    }
 }
 
 void FilePanel::setSortOrder(SortBy by, bool descending)
@@ -690,6 +734,13 @@ void FilePanel::refresh()
     const QStringList allFolders = m_store->folders();
     while (!m_folder.isEmpty() && !allFolders.contains(m_folder))
         m_folder = FileStore::folderParent(m_folder);
+
+    const bool list = m_folderViews.value(viewKey(), m_defaultView == View::List).toBool();
+    const View view = list ? View::List : View::Grid;
+    if (m_view != view) {
+        m_view = view;
+        applyView();
+    }
 
     const QString search = m_search->text().trimmed();
     const bool flat = !search.isEmpty() || m_favoritesOnly;
@@ -1354,6 +1405,9 @@ void FilePanel::dropInto(const QMimeData *mime, const QString &folder)
             if (!m_store->moveFolder(dragged, folder)) {
                 QMessageBox::warning(this, tr("未移动"),
                                      tr("那里已经有一个叫「%1」的文件夹了").arg(FileStore::folderName(dragged)));
+            } else {
+                const QString name = FileStore::folderName(dragged);
+                remapFolderViews(dragged, folder.isEmpty() ? name : folder + QLatin1Char('/') + name);
             }
         });
         return;
@@ -1908,6 +1962,7 @@ void FilePanel::renameFolder(const QString &folder)
 
 void FilePanel::followFolderRename(const QString &folder, const QString &renamed)
 {
+    remapFolderViews(folder, renamed);
     const QString oldPrefix = folder + QLatin1Char('/');
     QList<QPair<QString, qint64>> movedRefresh;
     for (auto it = m_lastRefresh.begin(); it != m_lastRefresh.end();) {
@@ -1994,6 +2049,7 @@ void FilePanel::removeFolder(const QString &folder)
             m_lastRefresh.remove(f);
         }
     }
+    remapFolderViews(folder);
     if (m_folder == folder || m_folder.startsWith(prefix))
         m_folder = FileStore::folderParent(folder);
     m_store->notifyListingChanged();
@@ -2066,6 +2122,7 @@ void FilePanel::disconnectRemoteFolder(const QString &folder)
             m_lastRefresh.remove(f);
         }
     }
+    remapFolderViews(folder);
     m_store->notifyListingChanged();
     for (const QString &cache : std::as_const(caches)) {
         bool stillUsed = false;

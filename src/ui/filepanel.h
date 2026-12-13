@@ -6,6 +6,7 @@
 #include <QPoint>
 #include <QPointer>
 #include <QSet>
+#include <QVariantMap>
 #include <QWidget>
 
 #include <functional>
@@ -108,6 +109,8 @@ private:
     void refresh();
     void scheduleRefresh();
     void applyView();
+    QString viewKey() const;
+    void remapFolderViews(const QString &folder, const QString &target = {});
     void updateFavoritesIcon();
     void setThumbSize(int size);
     void updateFolderBar();
@@ -190,6 +193,8 @@ private:
     QTimer *m_linkTimer;
     QSet<QString> m_pendingSync;
     View m_view = View::Grid;
+    View m_defaultView = View::Grid;
+    QVariantMap m_folderViews;
     enum class SortBy { Name, Modified, Type, Size };
     SortBy m_sortBy = SortBy::Name;
     bool m_sortDescending = false;
