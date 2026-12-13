@@ -30,6 +30,10 @@ public:
     // opener 按连接编号造访问在线位置的对象(文件区设置，它管着连接和密码)
     using RemoteOpener = std::function<RemoteFs *(const QString &connectionId, QObject *parent)>;
     void setRemoteOpener(RemoteOpener opener) { m_remoteOpener = std::move(opener); }
+    RemoteFs *openRemote(const QString &connectionId, QObject *parent) const
+    {
+        return m_remoteOpener ? m_remoteOpener(connectionId, parent) : nullptr;
+    }
     // remoteRef："<连接编号>:<在线路径>"(FileEntry::remote)
     QString urlForRemote(const QString &remoteRef);
 

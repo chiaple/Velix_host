@@ -11,6 +11,7 @@
 #include <memory>
 
 class FileStore;
+class RemoteFs;
 class QComboBox;
 class QHBoxLayout;
 class QLabel;
@@ -87,6 +88,9 @@ private:
     void buildPicker();
     void buildControls();
     void fillSubtitleMenu(QMenu *menu);
+    void chooseSubtitleEntry();
+    void cancelSubtitleRead();
+    void loadRemoteSubtitle(const QString &remote);
     void loadSubtitle(const QString &path);
     void selectSubtitle(int track);
     void updateSubtitle();
@@ -136,6 +140,7 @@ private:
     QLabel *m_subtitle = nullptr;
     QToolButton *m_subtitleButton = nullptr;
     VideoSubtitles m_externalSubtitles;
+    QPointer<RemoteFs> m_subtitleRead;
     int m_subtitleTrack = -1; // -1 关闭，-2 外挂，非负为内嵌轨道编号
     QLabel *m_toast = nullptr;
     QTimer *m_toastTimer = nullptr;

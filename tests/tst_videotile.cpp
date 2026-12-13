@@ -22,6 +22,8 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
+#include "comm/smbremote.h"
+#include "ui/localmediaserver.h"
 #include "data/filestore.h"
 #include "ui/videotile.h"
 
@@ -132,12 +134,12 @@ void TestVideoTile::switchesSubtitles()
     QCOMPARE(player->activeSubtitleTrack(), 0);
     player->play();
     QTRY_VERIFY_WITH_TIMEOUT(label->text().contains("Embedded"), 3000);
+    player->pause();
+    player->setPosition(1500);
     actions.at(3)->trigger();
     QCOMPARE(player->activeSubtitleTrack(), -1);
     QTRY_COMPARE(label->text(), QStringLiteral("第一行"));
     // 将字幕拖入播放区，不应把字幕当成新视频。
-    player->pause();
-    player->setPosition(1500);
     QMimeData mime;
     mime.setUrls({QUrl::fromLocalFile(embedded.fileName())});
     auto *surface = tile.findChild<QWidget *>("videoSurface");
@@ -179,6 +181,56 @@ void TestVideoTile::switchesSubtitles()
     QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
     QTRY_VERIFY(dialog.isNull());
     QTRY_COMPARE(label->text(), QStringLiteral("第一行"));
+    QCOMPARE(player->source(), QUrl::fromLocalFile(movie));
+    // 文件区只列字幕，同目录优先。浏览和选本机文件都不连接在线位置。
+    FileEntry online;
+    online.id = "online";
+    online.folder = "Cloud";
+    online.remote = "c1:/clip.test.srt";
+    online.path = dir.filePath("cache/clip.test.srt");
+    files.add(online);
+    FileEntry local;
+    local.name = "Local";
+    local.path = embedded.fileName();
+    files.add(local);
+    int opens = 0;
+    LocalMediaServer::instance()->setRemoteOpener([&opens, root = dir.path()](const QString &id, QObject *parent) -> RemoteFs * {
+        ++opens;
+        if (id != "c1")
+            return nullptr;
+        return new ThreadedRemoteFs([root] { return std::make_unique<LocalDirRemote>(root); }, parent);
+    });
+    const auto resetOpener = qScopeGuard([] { LocalMediaServer::instance()->setRemoteOpener({}); });
+    QAction *choose = nullptr;
+    for (auto *action : actions)
+        if (action->text() == QStringLiteral("从文件区选择…"))
+            choose = action;
+    QVERIFY(choose);
+    choose->trigger();
+    auto *list = tile.findChild<QListWidget *>("videoSubtitleFiles");
+    QVERIFY(list);
+    QCOMPARE(list->count(), 2);
+    QVERIFY(list->item(0)->text().contains("track.srt"));
+    QPointer<QDialog> picker = qobject_cast<QDialog *>(list->window());
+    QVERIFY(picker);
+    picker->accept();
+    QTRY_VERIFY(picker.isNull());
+    QCOMPARE(label->text(), QStringLiteral("Embedded"));
+    QCOMPARE(opens, 0);
+    choose->trigger();
+    list = tile.findChild<QListWidget *>("videoSubtitleFiles");
+    QVERIFY(list);
+    picker = qobject_cast<QDialog *>(list->window());
+    QVERIFY(picker);
+    auto *filter = picker->findChild<QLineEdit *>();
+    QVERIFY(filter);
+    filter->setText("cloud");
+    QCOMPARE(list->currentRow(), 1);
+    QCOMPARE(opens, 0);
+    picker->accept();
+    QTRY_COMPARE(label->text(), QStringLiteral("第一行"));
+    QCOMPARE(opens, 1);
+    QVERIFY(!QFileInfo::exists(online.path));
     QCOMPARE(player->source(), QUrl::fromLocalFile(movie));
     entry.id = "sub2";
     entry.path = dir.filePath("next.mkv");

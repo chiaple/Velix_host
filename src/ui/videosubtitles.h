@@ -3,10 +3,12 @@
 #include <QList>
 #include <QString>
 
-// 本地 UTF-8 SRT / WebVTT 文本轨，时间单位为毫秒。
+// UTF-8 SRT / WebVTT 文本轨，时间单位为毫秒。
 class VideoSubtitles
 {
 public:
+    static constexpr int maxBytes = 4 * 1024 * 1024;
+    bool loadData(const QByteArray &data, const QString &name);
     bool load(const QString &path);
     QString textAt(qint64 ms) const;
     QString fileName() const { return m_fileName; }

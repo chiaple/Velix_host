@@ -2,7 +2,10 @@
 
 #include <cmath>
 
+#include "comm/remotefs.h"
+#include "data/remoteconnections.h"
 #include "data/filestore.h"
+#include <QDialogButtonBox>
 #include "ui/glass.h"
 #include "ui/localmediaserver.h"
 #include "ui/theme.h"
@@ -1998,7 +2001,9 @@ void VideoTile::fillSubtitleMenu(QMenu *menu)
     if (!m_externalSubtitles.fileName().isEmpty())
         addTrack(m_externalSubtitles.fileName().replace("&", "&&"), -2);
     menu->addSeparator();
-    menu->addAction(tr("加载字幕文件…"), this, [this] {
+    if (m_files)
+        menu->addAction(tr("从文件区选择…"), this, &VideoTile::chooseSubtitleEntry);
+    menu->addAction(tr("从本机选择…"), this, [this] {
         // 不在菜单的鼠标事件里运行原生文件对话框的嵌套事件循环。
         auto *dialog = new QFileDialog(this, tr("加载字幕文件"),
             m_source.isLocalFile() ? QFileInfo(m_source.toLocalFile()).absolutePath() : QString(),
@@ -2014,8 +2019,122 @@ void VideoTile::fillSubtitleMenu(QMenu *menu)
     });
 }
 
+void VideoTile::chooseSubtitleEntry()
+{
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("从文件区选择字幕"));
+    dialog->resize(460, 380);
+    auto *layout = new QVBoxLayout(dialog);
+    auto *search = new QLineEdit(dialog);
+    search->setPlaceholderText(tr("搜索字幕名称或文件夹"));
+    layout->addWidget(search);
+    auto *list = new QListWidget(dialog);
+    list->setObjectName("videoSubtitleFiles");
+    layout->addWidget(list);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(list, &QListWidget::itemActivated, dialog, &QDialog::accept);
+
+    // 只查文件区索引，不在列出候选项时访问在线目录。
+    const int current = sourceIsFileEntry() ? m_files->indexOf(m_lastFileId) : -1;
+    const auto isSubtitle = [](const QString &name) {
+        return name.endsWith(".srt", Qt::CaseInsensitive) || name.endsWith(".vtt", Qt::CaseInsensitive);
+    };
+    int nearby = 0;
+    for (int i = 0; i < m_files->count(); ++i) {
+        const auto &entry = m_files->at(i);
+        const QString file = entry.remote.isEmpty() ? entry.fileName() : entry.remote.section('/', -1);
+        if (!isSubtitle(file) && !isSubtitle(entry.name))
+            continue;
+        QString title = entry.name.isEmpty() ? file : entry.name;
+        if (!file.isEmpty() && title != file)
+            title += QStringLiteral(" · ") + file;
+        if (!entry.folder.isEmpty())
+            title.prepend(entry.folder + "/");
+        auto *item = new QListWidgetItem(title);
+        item->setToolTip(title);
+        item->setData(Qt::UserRole, entry.id);
+        const bool sameFolder = current >= 0 && entry.folder == m_files->at(current).folder;
+        list->insertItem(sameFolder ? nearby++ : list->count(), item);
+    }
+    if (!list->count()) {
+        dialog->deleteLater();
+        showToast(tr("文件区没有 SRT 或 WebVTT 字幕"), true);
+        return;
+    }
+    list->setCurrentRow(0);
+    connect(search, &QLineEdit::textChanged, dialog, [list, buttons](const QString &text) {
+        int first = -1;
+        for (int i = 0; i < list->count(); ++i) {
+            auto *item = list->item(i);
+            item->setHidden(!item->text().contains(text.trimmed(), Qt::CaseInsensitive));
+            if (!item->isHidden() && first < 0)
+                first = i;
+        }
+        list->setCurrentRow(first);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(first >= 0);
+    });
+    connect(dialog, &QDialog::accepted, this, [this, list, source = m_source] {
+        if (source != m_source || !list->currentItem())
+            return;
+        const int i = m_files->indexOf(list->currentItem()->data(Qt::UserRole).toString());
+        if (i < 0) {
+            showToast(tr("字幕文件已移除"), true);
+            return;
+        }
+        const auto &entry = m_files->at(i);
+        if (entry.remote.isEmpty() || QFileInfo(entry.path).isFile())
+            loadSubtitle(entry.path);
+        else
+            loadRemoteSubtitle(entry.remote);
+    });
+    dialog->open();
+}
+
+void VideoTile::cancelSubtitleRead()
+{
+    if (auto *fs = m_subtitleRead.data()) {
+        m_subtitleRead.clear();
+        fs->cancel();
+        fs->deleteLater();
+    }
+}
+
+void VideoTile::loadRemoteSubtitle(const QString &remote)
+{
+    cancelSubtitleRead();
+    const auto ref = RemoteRef::parse(remote);
+    auto *fs = ref.isValid() ? LocalMediaServer::instance()->openRemote(ref.connectionId, this) : nullptr;
+    if (!fs) {
+        showToast(tr("无法打开在线字幕"), true);
+        return;
+    }
+    m_subtitleRead = fs;
+    connect(fs, &RemoteFs::rangeRead, this, [this, fs, name = ref.path.section('/', -1)]
+            (quint64, const QByteArray &data, qint64 total, const QString &error) {
+        if (m_subtitleRead != fs)
+            return;
+        m_subtitleRead.clear();
+        fs->deleteLater();
+        if (!error.isEmpty()) {
+            showToast(error, true);
+            return;
+        }
+        if ((total >= 0 && data.size() != total) || !m_externalSubtitles.loadData(data, name)) {
+            showToast(tr("无法读取字幕，请使用不超过 4 MB 的 UTF-8 SRT 或 WebVTT 文件"), true);
+            return;
+        }
+        selectSubtitle(-2);
+    });
+    fs->readRange(ref.path, 0, VideoSubtitles::maxBytes + 1, 0);
+}
+
 void VideoTile::loadSubtitle(const QString &path)
 {
+    cancelSubtitleRead();
     if (!hasSource()) {
         showToast(tr("请先打开视频"), true);
         return;
@@ -2029,6 +2148,7 @@ void VideoTile::loadSubtitle(const QString &path)
 
 void VideoTile::selectSubtitle(int track)
 {
+    cancelSubtitleRead();
     m_subtitleTrack = track;
 #ifdef VELIX_HAS_MULTIMEDIA
     m_player->setActiveSubtitleTrack(track < 0 ? -1 : track);

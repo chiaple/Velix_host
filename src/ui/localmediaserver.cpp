@@ -441,9 +441,7 @@ QString LocalMediaServer::urlForRemote(const QString &remoteRef)
 bool LocalMediaServer::ensureRemoteFs(const std::shared_ptr<RemoteSource> &source)
 {
     if (!source->fs) {
-        if (!m_remoteOpener)
-            return false;
-        source->fs = m_remoteOpener(source->connectionId, this);
+        source->fs = openRemote(source->connectionId, this);
         if (!source->fs)
             return false;
         source->inFlight.clear();

@@ -8,12 +8,16 @@
 
 bool VideoSubtitles::load(const QString &path)
 {
-    constexpr int limit = 4 * 1024 * 1024;
     QFile file(path);
     if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly))
         return false;
-    const QByteArray data = file.read(limit + 1);
-    if (data.size() > limit || file.error() != QFileDevice::NoError)
+    const QByteArray data = file.read(maxBytes + 1);
+    return file.error() == QFileDevice::NoError && loadData(data, QFileInfo(path).fileName());
+}
+
+bool VideoSubtitles::loadData(const QByteArray &data, const QString &name)
+{
+    if (data.size() > maxBytes)
         return false;
     QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
     QString source = decoder(data);
@@ -68,7 +72,7 @@ bool VideoSubtitles::load(const QString &path)
         cue.latestEnd = latest;
     }
     m_cues = std::move(cues);
-    m_fileName = QFileInfo(path).fileName();
+    m_fileName = name;
     return true;
 }
 
