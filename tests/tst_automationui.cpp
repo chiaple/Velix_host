@@ -21,6 +21,7 @@
 #include <QTimer>
 
 #include "automation/automationstore.h"
+#include "automation/choiceapi.h"
 #include "automation/describe.h"
 #include "comm/filetransfer.h"
 #include "data/filestore.h"
@@ -661,6 +662,15 @@ void TestAutomationUi::flowEditorFiltersFoldersWithGlobalExpression()
         entry.tags = {QStringLiteral("D04E")};
         files.add(entry);
     }
+    VariableInput metadata;
+    metadata.choicesScript = QStringLiteral(
+        "return [ctx.files.folderInfo(ctx.var('ROOT')).type, ctx.files.extensions()[0], "
+        "ctx.var('MISSING', 'fallback'), ctx.vars().ROOT, typeof ctx.time.now(), "
+        "typeof ctx.system.platform(), Array.isArray(ctx.serial.ports())];");
+    const auto info = resolveVariableChoices(metadata, {{"ROOT", customer}});
+    QVERIFY2(info.choiceError.isEmpty(), qPrintable(info.choiceError));
+    QCOMPARE(info.choices, QStringList({"normal", ".bin", "fallback", customer, "number", "string", "true"}));
+
     VariableInput tags;
     tags.choicesScript = QStringLiteral("return ctx.files.list(ctx.var('CRC_FOLDER'))"
                                         ".filter(f => f.name.includes('Flash')).flatMap(f => f.tags);");
@@ -699,6 +709,11 @@ void TestAutomationUi::flowEditorFiltersFoldersWithGlobalExpression()
         auto *table = dialog->findChild<QTableWidget *>(QStringLiteral("variableChoicePreviewList"));
         QVERIFY(name && folders && script && preview && table && okButton(dialog));
         name->setText(QStringLiteral("CRC_FOLDER"));
+        for (const auto &api : choiceApis()) {
+            auto *action = dialog->findChild<QAction *>(api.call);
+            QVERIFY2(action, qPrintable(api.call));
+            QVERIFY(action->toolTip().contains(api.example));
+        }
         auto *completer = script->findChild<QCompleter *>();
         QVERIFY(completer);
         script->setFocus();

@@ -1,4 +1,5 @@
 #include "automation/automationstore.h"
+#include "automation/choiceapi.h"
 
 #include "comm/checksum.h"
 #include "data/filestore.h"
@@ -209,7 +210,70 @@ bool AutomationStore::setSharedValue(const QString &name, const QString &value)
 }
 
 namespace {
-const FileStore *g_choiceFiles = nullptr;
+QPointer<const FileStore> g_choiceFiles;
+}
+
+void registerFileChoiceApis()
+{
+    registerChoiceApi({"ctx.files.folders()", "return ctx.files.folders();", "文件区目录路径",
+                       "() => read().slice()", {}, [] {
+        return QJsonArray::fromStringList(choiceSourceValues("fileFolders"));
+    }});
+    registerChoiceApi({"ctx.files.list()", "return ctx.files.list().map(f => f.name);", "文件列表，可传入目录路径",
+                       "folder => folder === undefined ? read().slice() : read().filter(f => f.folder === folder)", {}, [] {
+        QJsonArray files;
+        if (g_choiceFiles) {
+            for (int i = 0; i < g_choiceFiles->count(); ++i) {
+                const auto &entry = g_choiceFiles->at(i);
+                files.append(QJsonObject{{"id", entry.id}, {"name", entry.name}, {"folder", entry.folder},
+                                         {"tags", QJsonArray::fromStringList(entry.tags)}});
+            }
+        }
+        return files;
+    }});
+    registerChoiceApi({"ctx.files.tags()", "return ctx.files.tags();", "去重标签，可传入目录路径",
+                       R"JS(folder => {
+                           const seen = new Set();
+                           return ctx.files.list(folder).flatMap(f => f.tags).filter(tag => {
+                               if (seen.has(tag)) return false;
+                               seen.add(tag);
+                               return true;
+                           });
+                       })JS", {}, {}});
+    registerChoiceApi({"ctx.files.findByTag(\"75EF\")", "return ctx.files.findByTag(\"75EF\").map(f => f.name);",
+                       "按标签查找文件，可传入目录路径",
+                       "(tag, folder) => ctx.files.list(folder).filter(f => f.tags.indexOf(tag) >= 0)", {}, {}});
+    registerChoiceApi({"ctx.files.extensions()", "return ctx.files.extensions();", "文件扩展名，含点号，可传入目录路径",
+                       R"JS(folder => {
+                           const seen = new Set();
+                           const result = [];
+                           ctx.files.list(folder).forEach(f => {
+                               const dot = f.name.lastIndexOf('.');
+                               if (dot <= 0 || dot === f.name.length - 1) return;
+                               const ext = f.name.slice(dot).toLowerCase();
+                               if (!seen.has(ext)) result.push(ext);
+                               seen.add(ext);
+                           });
+                           return result;
+                       })JS", {}, {}});
+    registerChoiceApi({"ctx.files.folderInfo(ctx.var(\"CRC_FOLDER\"))",
+                       "return ctx.files.folders().filter(p => ctx.files.folderInfo(p).type === 'online');",
+                       "目录属性和来源，找不到时返回 null",
+                       "path => Object.prototype.hasOwnProperty.call(read(), path) ? read()[path] : null", {}, [] {
+        QJsonObject info;
+        if (g_choiceFiles) {
+            for (const auto &path : g_choiceFiles->folders()) {
+                QString type = QStringLiteral("normal");
+                if (g_choiceFiles->isOnlineFolder(path))
+                    type = QStringLiteral("online");
+                else if (g_choiceFiles->isLinkedFolder(path))
+                    type = QStringLiteral("linked");
+                info.insert(path, QJsonObject{{"name", FileStore::folderName(path)}, {"path", path},
+                                              {"parent", FileStore::folderParent(path)}, {"type", type}});
+            }
+        }
+        return info;
+    }});
 }
 
 void setChoiceSourceFiles(const FileStore *files)
@@ -267,70 +331,11 @@ VariableInput resolveVariableChoices(VariableInput input, const Variables &varia
     for (auto it = variables.cbegin(); it != variables.cend(); ++it)
         values.setProperty(it.key(), it.value());
     const QJSValue dependencies = engine.newArray();
-    const QJSValue folders = engine.toScriptValue(choiceSourceValues(QStringLiteral("fileFolders")));
-    const QJSValue models = engine.toScriptValue(choiceSourceValues(QStringLiteral("checksumModels")));
-    // 只复制文件区已有的元数据，表达式不接触磁盘、在线连接或 FileStore 对象。
-    QJSValue files = engine.newArray();
-    if (g_choiceFiles) {
-        for (int i = 0; i < g_choiceFiles->count(); ++i) {
-            const auto &entry = g_choiceFiles->at(i);
-            QJSValue file = engine.newObject();
-            file.setProperty(QStringLiteral("id"), entry.id);
-            file.setProperty(QStringLiteral("name"), entry.name);
-            file.setProperty(QStringLiteral("folder"), entry.folder);
-            QJSValue tags = engine.newArray(entry.tags.size());
-            for (qsizetype j = 0; j < entry.tags.size(); ++j)
-                tags.setProperty(j, entry.tags.at(j));
-            file.setProperty(QStringLiteral("tags"), tags);
-            files.setProperty(i, file);
-        }
+    const auto ctx = choiceContext(engine, values, dependencies);
+    if (ctx.isError() || !ctx.isObject()) {
+        input.choiceError = ctx.toString();
+        return input;
     }
-    const QJSValue ctx = engine.evaluate(QStringLiteral(R"JS(
-        (function(values, folders, models, deps, files) {
-            // 部分 Qt 版本的 JavaScript 引擎没有 Array.flatMap。
-            if (!Array.prototype.flatMap) {
-                Object.defineProperty(Array.prototype, 'flatMap', {
-                    value: function(fn, receiver) {
-                        const result = [];
-                        this.forEach((item, i, array) => {
-                            const part = fn.call(receiver, item, i, array);
-                            if (Array.isArray(part))
-                                part.forEach(value => result.push(value));
-                            else
-                                result.push(part);
-                        });
-                        return result;
-                    }
-                });
-            }
-            const list = folder => folder === undefined
-                ? files.slice() : files.filter(file => file.folder === folder);
-            const tags = folder => {
-                const seen = new Set();
-                const result = [];
-                list(folder).forEach(file => file.tags.forEach(tag => {
-                    if (!seen.has(tag)) {
-                        seen.add(tag);
-                        result.push(tag);
-                    }
-                }));
-                return result;
-            };
-            return Object.freeze({
-                var: name => {
-                    name = String(name);
-                    deps.push(name);
-                    return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : '';
-                },
-                files: Object.freeze({
-                    folders: () => folders.slice(),
-                    list, tags,
-                    findByTag: (tag, folder) => list(folder).filter(file => file.tags.indexOf(tag) >= 0)
-                }),
-                checksumModels: () => models.slice()
-            });
-        })
-    )JS")).call({values, folders, models, dependencies, files});
 
     ScriptWatchdog watchdog;
     const bool ok = watchdog.execute(&engine, [&] {

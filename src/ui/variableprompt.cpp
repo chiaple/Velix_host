@@ -1,3 +1,4 @@
+#include "automation/choiceapi.h"
 #include "ui/variableprompt.h"
 
 #include <QCheckBox>
@@ -160,24 +161,29 @@ public:
         auto *menu = new QMenu(insert);
         insert->setMenu(menu);
         QStringList calls;
-        const auto add = [&](const QString &call, const QString &example) {
+        menu->setToolTipsVisible(true);
+        QMap<QString, QMenu *> groups;
+        for (const auto &api : Automation::choiceApis()) {
+            const QString call = api.call;
+            const QString example = api.example;
+            const QString path = call.section('(', 0, 0);
+            const QString group = path.section('.', 0, -2);
+            if (!groups.contains(group)) {
+                auto *sub = menu->addMenu(group);
+                sub->setToolTipsVisible(true);
+                groups.insert(group, sub);
+            }
             calls.append(call);
-            auto *action = menu->addAction(call);
+            auto *action = groups.value(group)->addAction(call);
             action->setObjectName(call);
+            action->setToolTip(QObject::tr(api.help.toUtf8().constData()) + QLatin1Char('\n') + example);
             connect(action, &QAction::triggered, this, [this, call, example] {
                 if (text().isEmpty())
                     script->selectAll();
                 script->insertPlainText(text().isEmpty() ? example : call);
                 script->setFocus();
             });
-        };
-        add(QStringLiteral("ctx.files.folders()"), kFolderScript);
-        add(QStringLiteral("ctx.files.list()"), QStringLiteral("return ctx.files.list().map(f => f.name);"));
-        add(QStringLiteral("ctx.files.tags()"), QStringLiteral("return ctx.files.tags();"));
-        add(QStringLiteral("ctx.files.findByTag(\"75EF\")"),
-            QStringLiteral("return ctx.files.findByTag(\"75EF\").map(f => f.name);"));
-        add(QStringLiteral("ctx.var(\"CRC_FOLDER\")"), QStringLiteral("return ctx.files.tags(ctx.var(\"CRC_FOLDER\"));"));
-        add(QStringLiteral("ctx.checksumModels()"), kChecksumScript);
+        }
         layout->addWidget(insert, 0, Qt::AlignRight);
         layout->addWidget(script);
         auto *hint = new QLabel(QObject::tr("留空可直接填写。表达式返回值数组或 {label, value} 对象数组。"), this);

@@ -103,6 +103,24 @@
 - `ctx.files.tags(folder)` 按首次出现的顺序返回去重标签。
 - `ctx.files.findByTag(tag, folder)` 返回所有精确匹配标签的文件对象，找不到时返回空数组。
 
+- `ctx.files.currentFolder()` 返回文件区打开的目录，根目录返回空字符串。
+- `ctx.files.selected()` 返回选中的文件对象数组。
+- `ctx.files.folderInfo(path)` 返回 `name`、`path`、`parent` 和 `type`（普通 normal、关联本机 linked、在线 online），目录不存在时返回 null。
+- `ctx.files.extensions(folder)` 返回带点的小写扩展名，去重并保留首次出现的顺序。
+
+「插入接口」按模块分组，悬停可查看用法和示例。候选值表达式还可以读取下列信息，每次求值按需获取快照。
+
+| 接口 | 结果 |
+| --- | --- |
+| `ctx.var(name, defaultValue)`、`ctx.vars()` | 变量不存在时使用默认值，省略时返回空字符串。后者返回全部变量的键值对象 |
+| `ctx.channels.list()`、`ctx.channels.value(name)` | 通道的 index、name、unit、address、value、stale。按名称或数字索引查询时，缺失或过期返回 null |
+| `ctx.serial.ports()` | 可用串口的 name、description |
+| `ctx.connection.info()` | 当前连接的 kind、status、description |
+| `ctx.modbus.registers()` | 已配置点位，包含 name、function、address（从零开始）、type |
+| `ctx.commands.list()`、`ctx.flows.list()` | 快捷指令、当前方案已保存流程的 id 和 name |
+| `ctx.profile.name()` | 当前方案名称 |
+| `ctx.time.now()`、`ctx.system.platform()` | Unix 毫秒时间戳、系统内核名称（如 darwin、winnt、linux） |
+
 例如给 `CRC_FOLDER` 填入 `return ctx.files.folders();`，然后让 `FLASH_TARGET` 只显示该目录下名称含 Flash 的文件标签。
 
 ```js

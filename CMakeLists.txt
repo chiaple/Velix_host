@@ -303,6 +303,7 @@ qt_add_library(velixcore STATIC
     src/automation/flowrunner_files.cpp
     src/automation/flowrunner_modbus.cpp
     src/automation/automationstore.h
+    src/automation/choiceapi.cpp src/automation/choiceapi.h
     src/automation/automationstore.cpp
     src/automation/profilestore.h
     src/automation/profilestore.cpp

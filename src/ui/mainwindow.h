@@ -111,6 +111,7 @@ private:
     void updateGlass();
     // macOS：标题栏和工具栏合成一条(标题栏透明、工具栏顶到最上面)，返回给红黄绿按钮让位的那段空白
     void setupTitleBar(QToolBar *bar);
+    void registerChoiceApis();
     void setupCentralArea();
     void setupStatusBar();
     // 各部分之间的连线(mainwindow_dataflow.cpp)。connectDataFlow 按顺序调下面几段：

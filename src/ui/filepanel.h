@@ -44,6 +44,7 @@ public:
 
     View view() const { return m_view; }
     void setView(View view);
+    QStringList selectedFileIds() const;
     QString folder() const { return m_folder; }
     void openFolder(const QString &folder);
     void showMessage(const QString &text, bool error = false);
@@ -170,7 +171,6 @@ private:
     void findInFolder();
 
     void setSelecting(bool on);
-    QStringList selectedFileIds() const;
     QStringList visibleFileIds() const;
     void refreshSelection();
     void moveSelected();
