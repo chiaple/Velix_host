@@ -814,6 +814,7 @@ src/
 │   ├── automationstore.*     所有规则和流程：整体校验后读入、存取 JSON、示例、运行时手动发送的设置；变量换好的那份交给引擎
 │   ├── profilestore.*        方案：一套流程 + 规则，切换、新建、改名、删除、导入导出(文件区所有方案共用)
 │   ├── bytepattern.*         等待步骤按字节等：AA 55 ?? 00、79 | 1F、${变量:类型} 的解析和匹配
+│   ├── choiceapi.*           自动化候选值接口：文件区查询、标签联动与设备 / 方案数据
 │   └── describe.*            把步骤、条件翻成中文一句话，编辑界面的卡片和运行日志共用
 ├── ui/                     界面
 │   ├── mainwindow.*          主窗口：拼装各部分；mainwindow_dataflow.cpp 连数据流，mainwindow_config.cpp 配置存取，
@@ -848,7 +849,9 @@ src/
 │   ├── rotortile.*           转子角度控件(2D 转子截面，实测角和估计角对比)
 │   ├── plugintile.*          插件控件的外壳：放进控件卡片、存进布局
 │   ├── pluginmanager.*       插件加载：扫插件文件夹、核对接口版本、记下加载不了的原因
-│   ├── channelprofilesdialog.* 通道方案窗口：按设备代号逐路编辑通道名、单位
+│   ├── channelprofilesdialog.* 通道模板窗口：按设备代号或独立匹配 #ID 逐路编辑通道名、单位
+│   ├── agentcodeblock.*      AI 回复里的代码块：语法高亮、折叠、复制原文
+│   ├── videosubtitles.*      视频控件字幕：内嵌字幕、外挂 SRT / WebVTT 解析与时间偏移
 │   ├── codeeditor.*          带行号、能标出错行的代码框(function、JavaScript 协议共用)
 │   ├── xytile.*              XY 散点 / 李萨如图(两路通道 + 余辉轨迹)
 │   ├── trajectorytile.*      3D 轨迹(X / Y / 时间，透视 3D)
@@ -939,6 +942,7 @@ assets/templates/           「从模板新建页面」的示例页面(写法跟
 assets/i18n/                界面翻译表(en.json：中文原文 → 英文)
 assets/updater/             软件内更新的安装助手脚本(macOS / Windows)
 examples/commands/          指令的导入例子
+examples/device/            下位机协议示例：static_sync.h（#ID / #VAL 静态同步与 ?INFO 应答）
 examples/plugins/led/       插件例子：状态灯控件(通道大于阈值就亮)
 examples/plugins/protocol/  协议插件例子：A5 + 个数 + int16 + 异或，夹 # 文字行
 examples/plugins/processor/ 信号处理插件例子：一维卡尔曼滤波
@@ -1079,8 +1083,8 @@ UART_Send((const uint8_t *)interval, strlen(interval));
 - 发一次就行：上位机记住最后一次收到的代号(存进布局，重启也接着用)，要换的时候再发一次
 - 见过的代号：自动换成它下面存的通道名；新代号：之后改的名字记在它下面(第一次用代号时沿用现在的名字)
 - 选「仅 JustFloat」或自定义协议时，`#ID`、`#CH`、`#DT`、`#VAL` 这几种说明行也认
-- 通道列表右键「通道方案(设备代号)」：看现在的代号、手动切换、删除不要的代号；「管理…」(或「设置」→「数据」)
-  不接板子也能按代号逐路填名字、单位
+- 侧边栏「通道」标题行右侧可直接切换自动 / 手动模板、另存与管理模板，支持复制与 JSON 导入导出；模板支持设置独立「匹配 #ID」，并在串口 / TCP 客户端连接后通过 `?INFO` 自动查询设备代号、通道名称与静态参数（示例见 `examples/device/static_sync.h`）
+- 导出 / 导入配置（`.velix`）支持单独勾选「页面模板」，将工作台保存的页面模板随配置一起导出并按名称合入
 
 ```c
 const char *id = "#ID 电机板v2\r\n";   // 上电发一次
