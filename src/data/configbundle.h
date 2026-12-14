@@ -24,7 +24,7 @@
 // 这里只管 JSON 的拼和拆，不碰界面，放在 velixcore 里，单元测试不开窗口也能跑
 namespace ConfigBundle {
 
-enum class Part { Appearance, Workspace, Commands, Flows, Protocols, Connection };
+enum class Part { Appearance, Workspace, PageTemplates, Commands, Flows, Protocols, Connection };
 
 inline constexpr int kVersion = 1;
 

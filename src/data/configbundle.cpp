@@ -38,8 +38,8 @@ QJsonObject onlyField(const QJsonObject &profiles, const QString &field, bool wi
 
 QList<Part> allParts()
 {
-    return {Part::Appearance, Part::Workspace, Part::Commands, Part::Flows, Part::Protocols,
-            Part::Connection};
+    return {Part::Appearance, Part::Workspace, Part::PageTemplates, Part::Commands, Part::Flows,
+            Part::Protocols, Part::Connection};
 }
 
 QString key(Part part)
@@ -49,6 +49,8 @@ QString key(Part part)
         return QStringLiteral("appearance");
     case Part::Workspace:
         return QStringLiteral("workspace");
+    case Part::PageTemplates:
+        return QStringLiteral("pageTemplates");
     case Part::Commands:
         return QStringLiteral("commands");
     case Part::Flows:
@@ -68,7 +70,9 @@ QString label(Part part)
     case Part::Appearance:
         return QCoreApplication::translate("ConfigBundle", "外观(白天 / 夜间、颜色、背景图)");
     case Part::Workspace:
-        return QCoreApplication::translate("ConfigBundle", "工作台(页面和里面的控件)");
+        return QCoreApplication::translate("ConfigBundle", "工作台(页面、控件、通道模板和 function)");
+    case Part::PageTemplates:
+        return QCoreApplication::translate("ConfigBundle", "页面模板(工作台保存的页面模板)");
     case Part::Commands:
         return QCoreApplication::translate("ConfigBundle", "指令");
     case Part::Flows:

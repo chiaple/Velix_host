@@ -19,6 +19,7 @@ class TestTemplates : public QObject
 private slots:
     void templatesAreValid();
     void userTemplatesSaveListRemove();
+    void exportAndImportTemplates();
 };
 
 static QString readText(const QString &path)
@@ -110,6 +111,44 @@ void TestTemplates::userTemplatesSaveListRemove()
     QVERIFY(PageTemplateStore::remove(all.at(1).value("file").toString()));
     QCOMPARE(PageTemplateStore::list(folder).size(), 1);
     QVERIFY(!PageTemplateStore::contains(QStringLiteral("电机调参"), folder));
+}
+
+void TestTemplates::exportAndImportTemplates()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString folder = dir.filePath(QStringLiteral("src-templates"));
+    const QJsonArray tiles{QJsonObject{{"type", "waveform"}, {"x", 0}, {"y", 0}, {"w", 120}, {"h", 60}}};
+    QJsonArray two = tiles;
+    two.append(QJsonObject{{"type", "console"}, {"x", 122}, {"y", 0}, {"w", 118}, {"h", 60}});
+    QString error;
+    QVERIFY(PageTemplateStore::save(QJsonObject{{"name", "A/B: <速度>?"}, {"tiles", tiles}}, &error, folder));
+
+    // 导出与导入：导出不带本机 file 路径，导入按名称覆盖并保留本地其他模板
+    const QJsonArray exported = PageTemplateStore::toJson(folder);
+    QCOMPARE(exported.size(), 1);
+    QVERIFY(!exported.at(0).toObject().contains("file"));
+
+    const QString dest = dir.filePath(QStringLiteral("dest-templates"));
+    QVERIFY(PageTemplateStore::save(QJsonObject{{"name", "本地保留"}, {"tiles", tiles}}, &error, dest));
+    QVERIFY(PageTemplateStore::save(QJsonObject{{"name", "A/B: <速度>?"}, {"description", "旧版"}, {"tiles", two}},
+                                    &error, dest));
+    QStringList importErrors;
+    QJsonArray incoming = exported;
+    incoming.append(QStringLiteral("invalid-item"));
+    QCOMPARE(PageTemplateStore::importJson(incoming, &importErrors, dest), 1);
+    QCOMPARE(importErrors.size(), 1);
+    const QList<QJsonObject> merged = PageTemplateStore::list(dest);
+    QCOMPARE(merged.size(), 2);
+    auto findByName = [&merged](const QString &name) {
+        for (const QJsonObject &obj : merged) {
+            if (obj.value("name").toString() == name)
+                return obj;
+        }
+        return QJsonObject();
+    };
+    QCOMPARE(findByName(QStringLiteral("A/B: <速度>?")).value("tiles").toArray().size(), 1);
+    QVERIFY(PageTemplateStore::contains(QStringLiteral("本地保留"), dest));
 }
 
 QTEST_GUILESS_MAIN(TestTemplates)

@@ -72,6 +72,7 @@
 #include "data/safeconfigfile.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
+#include "data/pagetemplatestore.h"
 #include "data/terminalscreen.h"
 #include "data/mdfexport.h"
 #include "data/timewindow.h"
@@ -164,6 +165,9 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
             value = layoutForSaving();
             break;
         }
+        case Part::PageTemplates:
+            value = PageTemplateStore::toJson();
+            break;
         case Part::Commands:
             value = m_commands->toJson();
             break;
@@ -509,6 +513,12 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
         const QJsonObject workspace = value(Part::Workspace).toObject();
         loadChannelSendProfiles(workspace.value("channelSendProfiles").toArray());
         m_workspace->restoreLayout(workspace);
+    }
+    if (selected.contains(Part::PageTemplates)) {
+        QStringList templateErrors;
+        PageTemplateStore::importJson(value(Part::PageTemplates).toArray(), &templateErrors);
+        for (const QString &error : templateErrors)
+            m_console->appendInfo(tr("页面模板导入失败：%1").arg(error));
     }
 
     if (selected.contains(Part::Flows)) {

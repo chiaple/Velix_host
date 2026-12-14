@@ -102,10 +102,12 @@ void TestConfigBundle::fileRoundTrip()
     QString error;
     QCOMPARE(ConfigBundle::parts(ConfigBundle::makeFile(parts), &error), parts);
     QVERIFY(error.isEmpty());
-    QCOMPARE(ConfigBundle::allParts().size(), 6);
+    QCOMPARE(ConfigBundle::allParts().size(), 7);
     // 文件区不导出：记的是这台电脑上的路径。以前导出的文件里的 "files" 不算哪一部分(导入时不列出来)
     for (ConfigBundle::Part part : ConfigBundle::allParts())
         QVERIFY(ConfigBundle::key(part) != QLatin1String("files"));
+    QCOMPARE(ConfigBundle::key(ConfigBundle::Part::PageTemplates), QStringLiteral("pageTemplates"));
+    QVERIFY(ConfigBundle::label(ConfigBundle::Part::PageTemplates).contains(QStringLiteral("页面模板")));
     QCOMPARE(ConfigBundle::key(ConfigBundle::Part::Protocols), QStringLiteral("protocols"));
     QVERIFY(ConfigBundle::label(ConfigBundle::Part::Protocols).contains(QStringLiteral("自定义协议")));
 }

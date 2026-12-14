@@ -106,4 +106,32 @@ bool remove(const QString &file)
     return QFile::remove(file);
 }
 
+QJsonArray toJson(const QString &dir)
+{
+    QJsonArray array;
+    for (QJsonObject item : list(dir)) {
+        item.remove(QStringLiteral("file"));
+        array.append(item);
+    }
+    return array;
+}
+
+int importJson(const QJsonArray &templates, QStringList *errors, const QString &dir)
+{
+    int imported = 0;
+    for (const QJsonValue &value : templates) {
+        if (!value.isObject()) {
+            if (errors)
+                errors->append(QCoreApplication::translate("PageTemplateStore", "页面模板格式无效"));
+            continue;
+        }
+        QString error;
+        if (save(value.toObject(), &error, dir))
+            ++imported;
+        else if (errors && !error.isEmpty())
+            errors->append(error);
+    }
+    return imported;
+}
+
 }  // namespace PageTemplateStore

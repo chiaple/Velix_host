@@ -1,12 +1,14 @@
 #pragma once
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 // 用户自己保存的页面模板(工作台「将当前页面保存为模板…」)：一个模板一个 JSON 文件，
 // 写法跟程序自带的示例页面(assets/templates/*.json)一样：{"name", "description", "tiles": [...]}。
-// 模板属于这台电脑，放在数据文件夹的 page-templates/ 下，不随方案或配置导出
+// 放在数据文件夹的 page-templates/ 下，支持随配置导出和导入
 namespace PageTemplateStore {
 
 QString defaultDir();
@@ -21,5 +23,9 @@ bool save(const QJsonObject &pageTemplate, QString *error = nullptr, const QStri
 bool contains(const QString &name, const QString &dir = defaultDir());
 
 bool remove(const QString &file);
+
+// 导出 / 导入配置用：toJson 去掉本机文件路径 "file"；importJson 按名称合入(同名更新，其他模板保留)
+QJsonArray toJson(const QString &dir = defaultDir());
+int importJson(const QJsonArray &templates, QStringList *errors = nullptr, const QString &dir = defaultDir());
 
 }  // namespace PageTemplateStore
