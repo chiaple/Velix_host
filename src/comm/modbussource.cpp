@@ -152,6 +152,10 @@ void ModbusSource::onOpened()
     m_open = true;
     m_blocks = Modbus::planBlocks(m_config.points);
     m_blockErrors.clear();
+    m_checkedPoints = 0;
+    m_failedPoints = 0;
+    m_pointErrors.clear();
+    m_commandError.clear();
     m_writes.clear();
     m_hasPending = false;
     m_buffer.clear();
@@ -286,6 +290,12 @@ void ModbusSource::onBytes(const QByteArray &data)
     }
 }
 
+static QString exceptionMessage(int code)
+{
+    const auto hex = QString::number(code, 16).toUpper().rightJustified(2, QLatin1Char('0'));
+    return QStringLiteral("%1 · %2").arg(hex, Modbus::exceptionText(code));
+}
+
 void ModbusSource::finish(const Modbus::Response *response)
 {
     if (!m_hasPending)
@@ -310,7 +320,7 @@ void ModbusSource::finish(const Modbus::Response *response)
         if (!response) {
             reportBlock(request.block, tr("没有应答(超时 %1 ms)").arg(m_config.timeoutMs));
         } else if (response->result == Modbus::Parse::Exception) {
-            reportBlock(request.block, Modbus::exceptionText(response->exceptionCode));
+            reportBlock(request.block, exceptionMessage(response->exceptionCode));
         } else {
             for (int index : block.points)
                 m_values[index] = Modbus::decode(m_config.points.at(index), block, response->data);
@@ -326,7 +336,14 @@ void ModbusSource::finish(const Modbus::Response *response)
         if (!response)
             reason = tr("没有应答(超时 %1 ms)").arg(m_config.timeoutMs);
         else if (response->result == Modbus::Parse::Exception)
-            reason = Modbus::exceptionText(response->exceptionCode);
+            reason = exceptionMessage(response->exceptionCode);
+        if (request.slave == m_config.slave && request.slave != 0) {
+            const QString problem = reason.isEmpty() ? QString() : tr("%1 %2：%3").arg(verb, command.what, reason);
+            if (m_commandError != problem) {
+                m_commandError = problem;
+                emit diagnosticsChanged();
+            }
+        }
         if (!reason.isEmpty()) {
             emit notice(tr("Modbus %1 %2 失败：%3").arg(verb, command.what, reason));
             emit writeResult(QStringLiteral("MODBUS FAIL %1 %2").arg(head, response ? reason : tr("超时")));
@@ -350,20 +367,63 @@ void ModbusSource::finish(const Modbus::Response *response)
     QTimer::singleShot(gapMs, this, &ModbusSource::next);
 }
 
+QString ModbusSource::blockRange(int block) const
+{
+    const auto &b = m_blocks.at(block);
+    const int start = b.start + m_config.addressBase;
+    const auto name = Modbus::functionName(b.function);
+    return b.count > 1 ? tr("%1 %2~%3").arg(name).arg(start).arg(start + b.count - 1)
+                       : tr("%1 %2").arg(name).arg(start);
+}
+
+QString ModbusSource::diagnosticDetails() const
+{
+    QStringList lines;
+    lines << tr("正常 %1 · 异常 %2 · 待读 %3").arg(m_checkedPoints - m_failedPoints).arg(m_failedPoints)
+                                            .arg(pointCount() - m_checkedPoints);
+    if (!m_commandError.isEmpty())
+        lines << tr("上次指令失败：%1").arg(m_commandError);
+    for (int i = 0; i < m_blocks.size(); ++i) {
+        if (m_blockErrors.contains(i))
+            lines << tr("读取失败 %1：%2").arg(blockRange(i), m_blockErrors.value(i));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
 void ModbusSource::reportBlock(int block, const QString &error)
 {
-    const Modbus::Block &b = m_blocks.at(block);
-    const QString range = b.count > 1 ? tr("%1 %2~%3").arg(Modbus::functionName(b.function)).arg(b.start + m_config.addressBase).arg(b.start + m_config.addressBase + b.count - 1)
-                                      : tr("%1 %2").arg(Modbus::functionName(b.function)).arg(b.start + m_config.addressBase);
-    if (error.isEmpty()) {
-        if (m_blockErrors.remove(block))
-            emit notice(tr("Modbus 读 %1 恢复正常").arg(range));
+    const auto &points = m_blocks.at(block).points;
+    const bool firstPass = m_checkedPoints < pointCount();
+    if (firstPass)
+        m_checkedPoints += int(points.size());
+    const auto previous = m_blockErrors.value(block);
+    if (previous == error) {
+        if (firstPass && (m_checkedPoints == pointCount() || m_failedPoints))
+            emit diagnosticsChanged();
         return;
     }
-    if (m_blockErrors.value(block) == error)
-        return;  // 一直是同一个错误：只提示一次
-    m_blockErrors.insert(block, error);
-    emit notice(tr("Modbus 读 %1：%2").arg(range, error));
+
+    if (error.isEmpty()) {
+        m_blockErrors.remove(block);
+        m_failedPoints -= int(points.size());
+        for (int index : points)
+            m_pointErrors[index].clear();
+        if (m_blockErrors.isEmpty())
+            m_pointErrors.clear();
+        emit notice(tr("Modbus 读 %1 恢复正常").arg(blockRange(block)));
+    } else {
+        m_blockErrors.insert(block, error);
+        if (previous.isEmpty())
+            m_failedPoints += int(points.size());
+        if (m_pointErrors.isEmpty())
+            m_pointErrors.resize(pointCount());
+        const auto range = blockRange(block);
+        const auto detail = tr("读取失败 %1：%2").arg(range, error);
+        for (int index : points)
+            m_pointErrors[index] = detail;
+        emit notice(tr("Modbus 读 %1：%2").arg(range, error));
+    }
+    emit diagnosticsChanged();
 }
 
 qint64 ModbusSource::write(const QByteArray &data)

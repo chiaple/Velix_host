@@ -316,6 +316,8 @@ QString exceptionText(int code)
         return QCoreApplication::translate("Modbus", "设备正在处理(确认)");
     case 6:
         return QCoreApplication::translate("Modbus", "设备忙");
+    case 8:
+        return QCoreApplication::translate("Modbus", "存储奇偶校验错误");
     case 10:
         return QCoreApplication::translate("Modbus", "网关路径不通");
     case 11:

@@ -70,6 +70,9 @@ public:
     void restoreStaticChannels(const QJsonArray &channels);
     // 设备第 n 路的地址(连接方式事先知道的，比如 Modbus 寄存器表)。没给的用 CHn。
     // 还没出来的通道出来时补上；reset 时清掉
+    // 按设备帧中的通道顺序记录读取错误，不影响静态通道和计算通道。
+    void setReadErrors(const QStringList &errors) { m_readErrors = errors; }
+    QString readError(int channel) const;
     void setAddresses(const QStringList &addresses);
     // 这次连接给了自己的地址(Modbus)：参数表的提示文字用
     bool hasAddresses() const { return !m_addresses.isEmpty(); }
@@ -167,6 +170,7 @@ private:
     QHash<int, QString> m_units;    // 用户改的单位，键是通道编号
     std::vector<Channel> m_channels;
     std::vector<int> m_actualIndices;
+    QStringList m_readErrors;
     QStringList m_addresses;  // 按设备第几路
     mutable QHash<QString, int> m_nameIndex;  // 名字 / 地址 / 设备名 → 通道下标(惰性构建，channelsChanged 时失效)
     mutable bool m_nameIndexValid = false;

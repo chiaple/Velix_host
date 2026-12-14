@@ -257,15 +257,25 @@ void MainWindow::updateConnectionIndicators()
     const auto *modbus = qobject_cast<const ModbusSource *>(source);
     const bool waiting = modbus && modbus->deviceState() == ModbusSource::DeviceState::Waiting;
     const bool offline = modbus && modbus->deviceState() == ModbusSource::DeviceState::Unresponsive;
-    const bool ready = source && !waiting && !offline;
+    const bool problem = modbus && !waiting && !offline
+                         && (modbus->failedPoints() > 0 || !modbus->commandError().isEmpty());
+    const bool ready = source && !waiting && !offline && !problem;
     if (source) {
         updateReceiveStatus();
         m_brand->setToolTip(tr("已连接 %1，单击断开").arg(source->description()));
         if (modbus)
             m_brand->setToolTip(m_brand->toolTip() + QLatin1Char('\n') + m_stateLabel->toolTip());
     }
+    const bool connecting = waiting || (!source && connectingSource());
+    if (m_brand->property("connected").isValid() && m_brand->property("connected").toBool() == ready
+        && m_brand->property("connecting").toBool() == connecting
+        && m_brand->property("unresponsive").toBool() == offline
+        && m_brand->property("problem").toBool() == problem && m_stateLabel->property("waiting").toBool() == waiting)
+        return;
+    m_brand->setProperty("problem", problem);
+    m_stateLabel->setProperty("problem", problem);
     m_brand->setProperty("connected", ready);
-    m_brand->setProperty("connecting", waiting || (!source && connectingSource()));
+    m_brand->setProperty("connecting", connecting);
     m_brand->setProperty("unresponsive", offline);
     m_stateLabel->setProperty("connected", ready);
     m_stateLabel->setProperty("waiting", waiting);
@@ -288,6 +298,8 @@ void MainWindow::updateBrandGlow()
     QString key;
     if (m_brand->property("unresponsive").toBool())
         key = QStringLiteral("danger");
+    else if (m_brand->property("problem").toBool())
+        key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("diagnostic");
     else if (connected)
         key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("success");
     else if (connecting)
@@ -368,7 +380,13 @@ void MainWindow::updateReceiveStatus()
             state = tr("已连接，等待应答");
             break;
         case ModbusSource::DeviceState::Online:
-            state = tr("通信正常");
+            if (modbus->failedPoints() > 0) {
+                const int ok = modbus->checkedPoints() - modbus->failedPoints();
+                state = ok > 0 ? tr("部分异常 · %1/%2 个测点正常").arg(ok).arg(modbus->pointCount())
+                               : tr("设备异常");
+            } else {
+                state = modbus->commandError().isEmpty() ? tr("通信正常") : tr("指令异常");
+            }
             break;
         case ModbusSource::DeviceState::Unresponsive:
             state = tr("设备无响应");
@@ -377,8 +395,10 @@ void MainWindow::updateReceiveStatus()
             return;
         }
         m_stateLabel->setText(tr("● %1 · 站 %2 · %3").arg(state).arg(modbus->station()).arg(source->description()));
-        m_stateLabel->setToolTip(tr("站 %1 · %2。连续三次请求超时后仍会轮询，收到应答后自动恢复。异常应答也表示设备在线，读写结果请查看日志。")
-                                     .arg(modbus->station()).arg(state));
+        const auto online = modbus->deviceState() == ModbusSource::DeviceState::Online ? tr("在线") : state;
+        m_stateLabel->setToolTip(tr("%1 · 站 %2 · %3").arg(source->description()).arg(modbus->station()).arg(online)
+                                 + QLatin1Char('\n') + modbus->diagnosticDetails()
+                                 + QLatin1Char('\n') + tr("连续三次超时后仍会轮询，收到应答后自动恢复。"));
         return;
     }
     const QString state = !m_lastReceive.isValid() ? tr("等待数据")

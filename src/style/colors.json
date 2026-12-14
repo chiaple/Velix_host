@@ -79,6 +79,7 @@
                 { "key": "success", "label": "成功、正常", "dark": "#30a46c", "light": "#16a34a" },
                 { "key": "successSoft", "label": "成功语义按钮底色", "dark": "#2630a46c", "light": "#2616a34a" },
                 { "key": "successSoftHover", "label": "成功语义按钮悬停底色", "dark": "#3d30a46c", "light": "#3d16a34a" },
+                { "key": "diagnostic", "label": "设备通信异常", "dark": "#ff833d", "light": "#c24e00" },
                 { "key": "warning", "label": "警告(已暂停)", "dark": "#f5a524", "light": "#d97706" },
                 { "key": "warningSoft", "label": "警告语义按钮底色", "dark": "#26f5a524", "light": "#26d97706" },
                 { "key": "warningSoftHover", "label": "警告语义按钮悬停底色", "dark": "#3df5a524", "light": "#3dd97706" },

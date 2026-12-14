@@ -31,6 +31,7 @@ private slots:
     void formats();
     void notes();
     void latestValidValue();
+    void readErrors();
     void addressColumn();
     void searchesAndMonitorsReadOnly();
     void columnWidths();
@@ -252,6 +253,27 @@ void TestParameterTile::notes()
 }
 
 // 最后几帧是空值(持续生成的 function 补的帧)：显示最近一个有效值，导出也用它
+void TestParameterTile::readErrors()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    ParameterTile tile(QStringLiteral("t"), store.get());
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"decimals", 1}}}});
+    auto *table = tile.findChild<QTableWidget *>();
+    store->setReadErrors({"02 · 地址不存在", ""});
+    tile.refresh();
+    auto *value = table->item(0, 2);
+    QCOMPARE(value->text(), QString("--"));
+    QVERIFY(value->toolTip().contains("02"));
+    QVERIFY(value->data(Qt::ForegroundRole).isValid());
+    QCOMPARE(table->item(1, 2)->text(), QString("1200.0"));
+    QCOMPARE(tile.exportValues().value("params").toArray().size(), 1);
+    store->setReadErrors({});
+    tile.refresh();
+    QCOMPARE(value->text(), QString("1.5"));
+    QVERIFY(!value->toolTip().contains("02"));
+    QVERIFY(!value->data(Qt::ForegroundRole).isValid());
+}
+
 void TestParameterTile::latestValidValue()
 {
     std::unique_ptr<ChannelStore> store(makeStore());

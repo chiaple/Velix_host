@@ -24,6 +24,7 @@ public:
     QHash<int, bool> coils;
     bool silent = false;
     int exception = 0;
+    int exceptionFunction = 0;
     QList<QByteArray> requests;
 
     void close() override { emit closed(); }
@@ -39,7 +40,7 @@ public:
         const int address = (quint8(frame[2]) << 8) | quint8(frame[3]);
         const int count = (quint8(frame[4]) << 8) | quint8(frame[5]);
         QByteArray pdu;
-        if (exception) {
+        if (exception && (!exceptionFunction || function == exceptionFunction)) {
             pdu.append(char(function | 0x80));
             pdu.append(char(exception));
         } else if (function == 3 || function == 4) {
@@ -126,6 +127,7 @@ class TestModbus : public QObject
 private slots:
     void buildsFrames();
     void deviceState();
+    void diagnostics();
     void tcpDeviceState();
     void parsesCommands();
     void addressBase();
@@ -139,6 +141,41 @@ private slots:
     void sourcePollsAndEmitsFrames();
     void sourceWritesAndReportsErrors();
 };
+
+void TestModbus::diagnostics()
+{
+    FakeDevice device;
+    device.exception = 2;
+    device.exceptionFunction = 3;
+    ModbusSource source;
+    auto cfg = config();
+    cfg.addressBase = 1;
+    source.openWithTransport(cfg, &device);
+    QTRY_COMPARE_WITH_TIMEOUT(source.checkedPoints(), 3, 2000);
+    QCOMPARE(source.deviceState(), ModbusSource::DeviceState::Online);
+    QCOMPARE(source.failedPoints(), 2);
+    QVERIFY(source.pointErrors().value(0).contains("1~3"));
+    QVERIFY(source.pointErrors().value(0).contains("02"));
+    QCOMPARE(source.pointErrors().value(1), source.pointErrors().value(0));
+    QVERIFY(source.pointErrors().value(2).isEmpty());
+    QVERIFY(source.diagnosticDetails().contains("地址不存在"));
+    device.exceptionFunction = 0;
+    device.exception = 8;
+    QTRY_COMPARE_WITH_TIMEOUT(source.failedPoints(), 3, 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(source.pointErrors().value(0).contains("08"), 2000);
+    QVERIFY(source.diagnosticDetails().contains("奇偶校验"));
+    device.exceptionFunction = 6;
+    device.exception = 11;
+    QTRY_COMPARE_WITH_TIMEOUT(source.failedPoints(), 0, 2000);
+    QVERIFY(source.pointErrors().isEmpty());
+    source.write("W 40001 8\n");
+    QTRY_VERIFY_WITH_TIMEOUT(source.commandError().contains("0B"), 2000);
+    QCOMPARE(source.failedPoints(), 0);
+    device.exception = 0;
+    source.write("W 40001 8\n");
+    QTRY_VERIFY_WITH_TIMEOUT(source.commandError().isEmpty(), 2000);
+    QCOMPARE(source.deviceState(), ModbusSource::DeviceState::Online);
+}
 
 void TestModbus::deviceState()
 {

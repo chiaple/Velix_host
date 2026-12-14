@@ -49,6 +49,12 @@ public:
     enum class DeviceState { Disconnected, Waiting, Online, Unresponsive };
     Q_ENUM(DeviceState)
     DeviceState deviceState() const { return m_deviceState; }
+    int failedPoints() const { return m_failedPoints; }
+    int pointCount() const { return int(m_config.points.size()); }
+    int checkedPoints() const { return m_checkedPoints; }
+    const QStringList &pointErrors() const { return m_pointErrors; }
+    const QString &commandError() const { return m_commandError; }
+    QString diagnosticDetails() const;
     int station() const { return m_config.slave; }
 
     explicit ModbusSource(QObject *parent = nullptr);
@@ -68,6 +74,7 @@ public:
 
 signals:
     void deviceStateChanged();
+    void diagnosticsChanged();
     // 命令的结果，固定格式的一行，交给自动化(跟设备发来的文字行一样，流程「等待」、规则都能用)：
     //   MODBUS OK 40101 5            写成了(目标是命令里写的名字或地址，后面是值)
     //   MODBUS READ 30001 12.5 13    读到了(读几个就几个值)
@@ -98,6 +105,11 @@ private:
     void setDeviceState(DeviceState state);
     DeviceState m_deviceState = DeviceState::Disconnected;
     int m_timeouts = 0;
+    int m_checkedPoints = 0;
+    int m_failedPoints = 0;
+    QStringList m_pointErrors;
+    QString m_commandError;  // 本站最近一次单独读写的错误，轮询成功不能掩盖写失败
+    QString blockRange(int block) const;
 
     ModbusConfig m_config;
     QList<Modbus::Block> m_blocks;

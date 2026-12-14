@@ -393,6 +393,7 @@ void ChannelStore::refreshUnit(int index)
 
 void ChannelStore::reset()
 {
+    m_readErrors.clear();
     m_addresses.clear();  // 换了数据源：地址由新的连接方式重新给
     m_channels.clear();
     m_actualIndices.clear();
@@ -407,8 +408,17 @@ void ChannelStore::ensureActualChannels(int wanted)
     ensureChannels(qBound(0, wanted, kMaxChannels));
 }
 
+QString ChannelStore::readError(int channel) const
+{
+    if (m_readErrors.isEmpty())
+        return {};
+    const auto it = std::find(m_actualIndices.begin(), m_actualIndices.end(), channel);
+    return it == m_actualIndices.end() ? QString() : m_readErrors.value(int(it - m_actualIndices.begin()));
+}
+
 void ChannelStore::setAddresses(const QStringList &addresses)
 {
+    m_readErrors.clear();
     m_addresses = addresses;
     for (int n = 0; n < actualChannelCount(); ++n)
         m_channels[size_t(m_actualIndices[size_t(n)])].address = m_addresses.value(n, defaultAddress(n));

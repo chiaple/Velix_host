@@ -376,7 +376,19 @@ void ParameterTile::refresh()
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
         const float value = m_store->valueBefore(m_listed.at(row), displayLag());  // 暂停时跟示波器停在同一刻
         QTableWidgetItem *item = m_table->item(row, ValueColumn);
-        const QString text = formatValue(double(value), m_format, m_decimals);
+        // 历史回看保留当时的值。实时读失败时不能把上一次成功的数值当成当前值。
+        const auto error = displayLag() == 0 ? m_store->readError(m_listed.at(row)) : QString();
+        const QString text = error.isEmpty() ? formatValue(double(value), m_format, m_decimals) : QStringLiteral("--");
+        if (item && item->data(Qt::UserRole).toString() != error) {
+            item->setData(Qt::UserRole, error);
+            if (error.isEmpty()) {
+                item->setData(Qt::ForegroundRole, QVariant());
+                item->setToolTip(m_readOnly ? QString() : tr("双击这一格填要写入的值，按回车发送"));
+            } else {
+                item->setForeground(Theme::color(QStringLiteral("danger")));
+                item->setToolTip(error);
+            }
+        }
         if (item && item->text() != text)
             item->setText(text);
         if (QTableWidgetItem *name = m_table->item(row, NameColumn)) {
@@ -426,7 +438,8 @@ void ParameterTile::setReadOnly(bool readOnly)
         auto *value = m_table->item(row, ValueColumn);
         const auto flags = value->flags();
         value->setFlags(readOnly ? flags & ~Qt::ItemIsEditable : flags | Qt::ItemIsEditable);
-        value->setToolTip(readOnly ? QString() : tr("双击这一格填要写入的值，按回车发送"));
+        if (value->data(Qt::UserRole).toString().isEmpty())
+            value->setToolTip(readOnly ? QString() : tr("双击这一格填要写入的值，按回车发送"));
     }
     refreshOtherRow();
 }
@@ -544,7 +557,7 @@ QJsonObject ParameterTile::exportValues() const
     for (int channel : m_listed) {
         const ChannelStore::Channel &c = m_store->channel(channel);
         const float latest = m_store->latestValue(channel);
-        if (!std::isfinite(latest))
+        if (!std::isfinite(latest) || !m_store->readError(channel).isEmpty())
             continue;  // 没值的不存
         QJsonObject param{{"name", deviceName(channel)}, {"value", double(latest)}};
         if (!c.unit.isEmpty())
