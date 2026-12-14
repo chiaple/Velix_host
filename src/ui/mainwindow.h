@@ -229,6 +229,7 @@ private:
     void restoreState();
     void saveState();
     void updateReceiveStatus();
+    void updateConnectionIndicators();
 
     // 数据通路
     QList<ConnectionPanel *> m_panels;  // 每种连接方式一个面板(里面带着它的数据源)

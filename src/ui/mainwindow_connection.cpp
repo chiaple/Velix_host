@@ -9,6 +9,7 @@
 
 #include "comm/customprotocolstore.h"
 #include "comm/datasource.h"
+#include "comm/modbussource.h"
 #include "comm/pluginprotocol.h"
 #include "data/channelstore.h"
 #include "data/pluginregistry.h"
@@ -118,26 +119,17 @@ void MainWindow::updateConnectionState()
     for (ConnectionPanel *panel : std::as_const(m_panels))
         panel->setConnected(panel->source()->isOpen() || panel->source()->isConnecting());
 
-    if (source) {
-        updateReceiveStatus();
-        m_brand->setToolTip(tr("已连接 %1，单击断开").arg(source->description()));
-    } else if (pending) {
+    m_stateLabel->setToolTip({});
+    if (pending) {
         m_stateLabel->setText(tr("● 正在连接 %1…").arg(pending->description()));
         m_brand->setToolTip(tr("正在连接 %1… 单击取消").arg(pending->description()));
-    } else {
+    } else if (!source) {
         m_commandPanel->stopAllLoops();  // 断开了：循环发送停掉，重新连上不会自己接着发
         m_stateLabel->setText(tr("● 未连接"));
         m_brand->setToolTip(tr("点击连接设备"));
     }
 
-    // 样式表里按 connected / connecting 属性给 VELIX 和状态文字换颜色，改完属性要刷新样式
-    m_brand->setProperty("connected", open);
-    m_brand->setProperty("connecting", pending != nullptr);
-    m_stateLabel->setProperty("connected", source != nullptr);
-    statusBar()->setProperty("connected", source != nullptr);  // 连上了整条状态栏变绿(像 VS Code 那样)
-    Theme::repolish(m_brand);
-    Theme::repolishTree(statusBar());
-    updateBrandGlow();  // 字色变了，外面的光晕也跟着换颜色
+    updateConnectionIndicators();
 
     m_statsLabel->clear();
 
@@ -258,10 +250,33 @@ void MainWindow::editCustomProtocols()
     m_console->appendInfo(tr("自定义协议已更新"));
 }
 
-// VELIX 外面那圈光晕的颜色：
-//   没连、鼠标不在上面 -> 不发光；移上去 -> 强调蓝(告诉用户能点)
-//   正在连接 -> 橙色；连上 -> 绿色(不用移鼠标也看得见)
-//   连上 / 连接中鼠标移上去 -> 红色(点一下会断开 / 取消)
+// 设备应答变化只更新指示灯和状态栏，不触发连接重置、停止发送或工作台重载。
+void MainWindow::updateConnectionIndicators()
+{
+    const auto *source = activeSource();
+    const auto *modbus = qobject_cast<const ModbusSource *>(source);
+    const bool waiting = modbus && modbus->deviceState() == ModbusSource::DeviceState::Waiting;
+    const bool offline = modbus && modbus->deviceState() == ModbusSource::DeviceState::Unresponsive;
+    const bool ready = source && !waiting && !offline;
+    if (source) {
+        updateReceiveStatus();
+        m_brand->setToolTip(tr("已连接 %1，单击断开").arg(source->description()));
+        if (modbus)
+            m_brand->setToolTip(m_brand->toolTip() + QLatin1Char('\n') + m_stateLabel->toolTip());
+    }
+    m_brand->setProperty("connected", ready);
+    m_brand->setProperty("connecting", waiting || (!source && connectingSource()));
+    m_brand->setProperty("unresponsive", offline);
+    m_stateLabel->setProperty("connected", ready);
+    m_stateLabel->setProperty("waiting", waiting);
+    m_stateLabel->setProperty("unresponsive", offline);
+    statusBar()->setProperty("connected", ready);
+    Theme::repolish(m_brand);
+    Theme::repolishTree(statusBar());
+    updateBrandGlow();
+}
+
+// VELIX 光晕跟随连接和设备状态，悬停时提示可执行的操作。
 void MainWindow::updateBrandGlow()
 {
     if (!m_brand || !m_brandGlow)
@@ -271,7 +286,9 @@ void MainWindow::updateBrandGlow()
     const bool connecting = m_brand->property("connecting").toBool();
 
     QString key;
-    if (connected)
+    if (m_brand->property("unresponsive").toBool())
+        key = QStringLiteral("danger");
+    else if (connected)
         key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("success");
     else if (connecting)
         key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("warning");
@@ -344,6 +361,26 @@ void MainWindow::updateReceiveStatus()
     const DataSource *source = activeSource();
     if (!source)
         return; // 未连接/正在连接由 updateConnectionState 处理
+    if (const auto *modbus = qobject_cast<const ModbusSource *>(source)) {
+        QString state;
+        switch (modbus->deviceState()) {
+        case ModbusSource::DeviceState::Waiting:
+            state = tr("已连接，等待应答");
+            break;
+        case ModbusSource::DeviceState::Online:
+            state = tr("通信正常");
+            break;
+        case ModbusSource::DeviceState::Unresponsive:
+            state = tr("设备无响应");
+            break;
+        case ModbusSource::DeviceState::Disconnected:
+            return;
+        }
+        m_stateLabel->setText(tr("● %1 · 站 %2 · %3").arg(state).arg(modbus->station()).arg(source->description()));
+        m_stateLabel->setToolTip(tr("站 %1 · %2。连续三次请求超时后仍会轮询，收到应答后自动恢复。异常应答也表示设备在线，读写结果请查看日志。")
+                                     .arg(modbus->station()).arg(state));
+        return;
+    }
     const QString state = !m_lastReceive.isValid() ? tr("等待数据")
         : m_lastReceive.elapsed() >= 2000 ? tr("暂无新数据") : tr("正在接收");
     m_stateLabel->setText(tr("● 已连接 %1 · %2").arg(source->description(), state));

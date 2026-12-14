@@ -133,9 +133,18 @@ void ModbusSource::attach(DataSource *transport)
         m_hasPending = false;
         if (m_open) {
             m_open = false;
+            setDeviceState(DeviceState::Disconnected);
             emit closed();
         }
     });
+}
+
+void ModbusSource::setDeviceState(DeviceState state)
+{
+    if (m_deviceState == state)
+        return;
+    m_deviceState = state;
+    emit deviceStateChanged();
 }
 
 void ModbusSource::onOpened()
@@ -146,6 +155,8 @@ void ModbusSource::onOpened()
     m_writes.clear();
     m_hasPending = false;
     m_buffer.clear();
+    m_timeouts = 0;
+    setDeviceState(DeviceState::Waiting);
     emit opened();
     // 通道名、单位、采样间隔：跟设备自己发 #CH / #DT 一样
     QStringList names;
@@ -265,8 +276,10 @@ void ModbusSource::onBytes(const QByteArray &data)
                                               : Modbus::parseRtu(m_buffer, m_pending.slave, m_pending.function);
         if (response.result == Modbus::Parse::Incomplete)
             return;
+        // TCP 事务号匹配后还要核对单元号，避免把其他站的应答当作当前设备在线。
+        const bool wrongUnit = m_config.mode == ModbusConfig::Mode::Tcp && quint8(m_buffer.at(6)) != m_pending.slave;
         m_buffer.remove(0, response.consumed);
-        if (response.result == Modbus::Parse::Bad)
+        if (wrongUnit || response.result == Modbus::Parse::Bad)
             continue;
         finish(&response);
         return;
@@ -281,6 +294,16 @@ void ModbusSource::finish(const Modbus::Response *response)
     m_hasPending = false;
     const Request request = m_pending;
     m_buffer.clear();
+
+    // 只统计当前站的真实请求。异常应答也表明设备在线，广播的模拟成功不算。
+    if (request.slave == m_config.slave && !(request.block < 0 && request.slave == 0)) {
+        if (response) {
+            m_timeouts = 0;
+            setDeviceState(DeviceState::Online);
+        } else if (m_timeouts < 3 && ++m_timeouts == 3) {
+            setDeviceState(DeviceState::Unresponsive);
+        }
+    }
 
     if (request.block >= 0) {
         const Modbus::Block &block = m_blocks.at(request.block);

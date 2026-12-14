@@ -350,6 +350,11 @@ void MainWindow::connectSources()
         // Modbus 写的结果(MODBUS OK 40101 5 / MODBUS FAIL …)交给自动化：流程「等待」、规则都能等到，
         // 跟设备发来的一行文字一样用。命令行里已经有上面那条中文提示，这一行不再显示
         if (auto *modbus = qobject_cast<ModbusSource *>(source)) {
+            connect(modbus, &ModbusSource::deviceStateChanged, this, [this, modbus] {
+                // 打开和关闭由 opened / closed 统一刷新。
+                if (modbus == activeSource() && modbus->deviceState() != ModbusSource::DeviceState::Waiting)
+                    updateConnectionIndicators();
+            });
             connect(modbus, &ModbusSource::writeResult, m_runner, &Automation::FlowRunner::feedLine);
             connect(modbus, &ModbusSource::writeResult, m_ruleEngine, &Automation::RuleEngine::feedLine);
         }

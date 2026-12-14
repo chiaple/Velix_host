@@ -46,6 +46,11 @@ class ModbusSource : public DataSource
     Q_OBJECT
 
 public:
+    enum class DeviceState { Disconnected, Waiting, Online, Unresponsive };
+    Q_ENUM(DeviceState)
+    DeviceState deviceState() const { return m_deviceState; }
+    int station() const { return m_config.slave; }
+
     explicit ModbusSource(QObject *parent = nullptr);
     ~ModbusSource() override;
 
@@ -62,6 +67,7 @@ public:
     void openWithTransport(const ModbusConfig &config, DataSource *transport);
 
 signals:
+    void deviceStateChanged();
     // 命令的结果，固定格式的一行，交给自动化(跟设备发来的文字行一样，流程「等待」、规则都能用)：
     //   MODBUS OK 40101 5            写成了(目标是命令里写的名字或地址，后面是值)
     //   MODBUS READ 30001 12.5 13    读到了(读几个就几个值)
@@ -88,6 +94,10 @@ private:
     void finish(const Modbus::Response *response);  // nullptr = 超时
     void reportBlock(int block, const QString &error);
     bool queueWrite(const QString &line, QString *error);
+
+    void setDeviceState(DeviceState state);
+    DeviceState m_deviceState = DeviceState::Disconnected;
+    int m_timeouts = 0;
 
     ModbusConfig m_config;
     QList<Modbus::Block> m_blocks;

@@ -1,4 +1,9 @@
 {
+ "已连接，等待应答": "Connected, awaiting response",
+ "通信正常": "Communication OK",
+ "设备无响应": "Device not responding",
+ "● %1 · 站 %2 · %3": "● %1 · Unit %2 · %3",
+ "站 %1 · %2。连续三次请求超时后仍会轮询，收到应答后自动恢复。异常应答也表示设备在线，读写结果请查看日志。": "Unit %1 · %2. Polling continues after three consecutive timeouts. A reply restores online status. Exception replies also indicate an online device. See the log for read/write results.",
  "寻址方式必须为 0（零基）或 1（一基）": "Addressing mode must be 0 (zero-based) or 1 (one-based)",
  "请先断开连接再切换寻址方式": "Disconnect before changing the addressing mode",
  "地址超出范围(%1 ~ %2)": "Address out of range (%1 – %2)",

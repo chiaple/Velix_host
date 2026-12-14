@@ -209,6 +209,14 @@ QStatusBar QLabel {
     padding: 2px 8px;
 }
 
+QLabel#connectionState[waiting="true"] {
+    color: @warning;
+}
+
+QLabel#connectionState[unresponsive="true"] {
+    color: @danger;
+}
+
 QLabel#connectionState[connected="true"] {
     color: @success;
 }

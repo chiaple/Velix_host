@@ -125,6 +125,8 @@ class TestModbus : public QObject
 
 private slots:
     void buildsFrames();
+    void deviceState();
+    void tcpDeviceState();
     void parsesCommands();
     void addressBase();
     void writeCommandForPoint();
@@ -137,6 +139,70 @@ private slots:
     void sourcePollsAndEmitsFrames();
     void sourceWritesAndReportsErrors();
 };
+
+void TestModbus::deviceState()
+{
+    using State = ModbusSource::DeviceState;
+    FakeDevice device;
+    device.silent = true;
+    ModbusSource source;
+    QCOMPARE(source.deviceState(), State::Disconnected);
+    int requestsAtTimeout = 0;
+    connect(&source, &ModbusSource::deviceStateChanged, this, [&] {
+        if (source.deviceState() == State::Unresponsive)
+            requestsAtTimeout = device.requests.size();
+    });
+    source.openWithTransport(config(), &device);
+    QCOMPARE(source.deviceState(), State::Waiting);
+    QTRY_COMPARE_WITH_TIMEOUT(source.deviceState(), State::Unresponsive, 2000);
+    QCOMPARE(requestsAtTimeout, 3);
+    QVERIFY(source.isOpen());
+
+    // 广播不等待应答，其他站的超时或成功也不能改变本站状态。
+    QSignalSpy results(&source, &ModbusSource::writeResult);
+    source.write("W @0 40001 1\n");
+    QTRY_VERIFY_WITH_TIMEOUT(!results.isEmpty(), 2000);
+    QCOMPARE(source.deviceState(), State::Unresponsive);
+    device.silent = false;
+    device.exception = 2;
+    QTRY_COMPARE_WITH_TIMEOUT(source.deviceState(), State::Online, 2000);
+    device.exception = 0;
+    device.silent = true;
+    QTRY_COMPARE_WITH_TIMEOUT(source.deviceState(), State::Unresponsive, 2000);
+    device.silent = false;
+    QTRY_COMPARE_WITH_TIMEOUT(source.deviceState(), State::Online, 2000);
+    source.close();
+    QCOMPARE(source.deviceState(), State::Disconnected);
+    source.openWithTransport(config(), &device);
+    QCOMPARE(source.deviceState(), State::Waiting);
+    QTRY_COMPARE_WITH_TIMEOUT(source.deviceState(), State::Online, 2000);
+}
+
+void TestModbus::tcpDeviceState()
+{
+    using State = ModbusSource::DeviceState;
+    FakeDevice device;
+    device.silent = true;
+    ModbusSource source;
+    auto cfg = config();
+    cfg.mode = ModbusConfig::Mode::Tcp;
+    cfg.points.resize(1);
+    cfg.intervalMs = 5000;
+    cfg.timeoutMs = 500;
+    source.openWithTransport(cfg, &device);
+    QCOMPARE(source.deviceState(), State::Waiting);
+    const auto data = QByteArray::fromHex("03020001");
+    emit device.bytesReceived(tcpFrame(1, 2, data));
+    QCOMPARE(source.deviceState(), State::Waiting);
+    emit device.bytesReceived(tcpFrame(1, 1, data));
+    QCOMPARE(source.deviceState(), State::Online);
+    source.write("R @2 40001\n");
+    source.write("R @2 40001\n");
+    source.write("R @2 40001\n");
+    QSignalSpy results(&source, &ModbusSource::writeResult);
+    QTRY_COMPARE_WITH_TIMEOUT(results.size(), 3, 3000);
+    QCOMPARE(source.deviceState(), State::Online);
+}
 
 void TestModbus::buildsFrames()
 {
