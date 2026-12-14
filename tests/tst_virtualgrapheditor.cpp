@@ -1,5 +1,6 @@
 #include <QAction>
 #include <QCheckBox>
+#include <QHBoxLayout>
 #include <QTest>
 #include <QImage>
 #include <QWheelEvent>
@@ -1030,6 +1031,8 @@ void TestVirtualGraphEditor::channelTemplates()
     panel.setChannelProfiles(&profiles);
     auto *button = panel.findChild<QToolButton *>("channelTemplateButton");
     QVERIFY(button && button->menu());
+    QCOMPARE(panel.templateButton(), button);
+    QCOMPARE(button->property("empty").toBool(), true);
     auto *menu = button->menu();
     QMetaObject::invokeMethod(menu, "aboutToShow");
     QVERIFY(menu->actions().size() >= 2);
@@ -1044,7 +1047,9 @@ void TestVirtualGraphEditor::channelTemplates()
     enterName("Board A");
     menu->actions().first()->trigger();
     QCOMPARE(profiles.current(), QString("Board A"));
+    QCOMPARE(button->property("empty").toBool(), false);
     QVERIFY(button->text().contains("Board A"));
+    QVERIFY(button->toolTip().contains("Board A"));
     const auto snapshot = profiles.all().value("Board A");
     QCOMPARE(snapshot.names.value(0), QString("电流"));
     QCOMPARE(snapshot.units.value(1), QString("rpm"));
@@ -1090,6 +1095,21 @@ void TestVirtualGraphEditor::channelTemplates()
     QCOMPARE(restored.profile("Board A")->names.value(0), QString("电流"));
     QVERIFY(restored.switchTo("Board B", &store).known);
     QCOMPARE(store.channel(0).name, QString("电压"));
+
+    const QString longName = QStringLiteral("Velix-非常非常长的电机控制器通道模板名称-2026");
+    auto all = profiles.all();
+    all.insert(longName, ChannelProfiles::snapshot(store));
+    profiles.setAll(all, longName, &store);
+    QWidget host;
+    auto *row = new QHBoxLayout(&host);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(button);
+    host.resize(110, 28);
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+    panel.updateTemplateButton();
+    QVERIFY(button->text() != longName);
+    QVERIFY(button->toolTip().contains(longName));
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

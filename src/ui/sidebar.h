@@ -2,6 +2,7 @@
 
 #include <QFrame>
 #include <QList>
+#include <QPointer>
 #include <QWidget>
 
 class QAbstractButton;
@@ -42,6 +43,9 @@ signals:
     void currentTabChanged(int index);
     void channelCountChanged(int count);
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     void updateHeader();
 
@@ -49,6 +53,9 @@ private:
     QHBoxLayout *m_leftCornerSlot = nullptr;
     QLabel *m_titleLabel = nullptr;
     QStackedWidget *m_stack = nullptr;
+    QPointer<ChannelPanel> m_channels;
+    QWidget *m_channelBar = nullptr;
+    QWidget *m_aiBar = nullptr;
 
     bool m_collapsed = false;
     bool m_hasAgent = false;

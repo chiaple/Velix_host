@@ -466,7 +466,8 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     m_templateButton->setObjectName("channelTemplateButton");
     m_templateButton->setPopupMode(QToolButton::InstantPopup);
     m_templateButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    m_templateButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_templateButton->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    m_templateButton->setCursor(Qt::PointingHandCursor);
     m_templateButton->hide();
     auto *templates = new QMenu(m_templateButton);
     m_templateButton->setMenu(templates);
@@ -492,6 +493,11 @@ QList<int> ChannelPanel::selectedChannels() const
     return m_selectedChannels ? m_selectedChannels() : QList<int>();
 }
 
+QToolButton *ChannelPanel::templateButton() const
+{
+    return m_templateButton;
+}
+
 void ChannelPanel::setChannelProfiles(ChannelProfiles *profiles)
 {
     if (m_profiles)
@@ -501,7 +507,8 @@ void ChannelPanel::setChannelProfiles(ChannelProfiles *profiles)
         connect(profiles, &ChannelProfiles::selectionChanged, this, &ChannelPanel::updateTemplateButton);
         connect(profiles, &QObject::destroyed, this, [this] {
             m_profiles = nullptr;
-            m_templateButton->hide();
+            if (m_templateButton)
+                m_templateButton->hide();
         });
     }
     updateTemplateButton();
@@ -509,12 +516,29 @@ void ChannelPanel::setChannelProfiles(ChannelProfiles *profiles)
 
 void ChannelPanel::updateTemplateButton()
 {
+    if (!m_templateButton)
+        return;
     m_templateButton->setVisible(m_profiles != nullptr);
     if (!m_profiles)
         return;
     const QString id = m_profiles->current();
-    m_templateButton->setText(id.isEmpty() ? tr("通道模板") : tr("通道模板 · %1").arg(id.left(20)));
-    m_templateButton->setToolTip(id.isEmpty() ? tr("选择或保存通道名称和单位") : id);
+    const QString full = id.isEmpty() ? tr("通道模板") : id;
+    QString shown = full;
+    // 放到侧边栏标题行右侧时按剩余宽度截断，避免长模板名挤掉「通道 (N)」或撑宽侧边栏
+    if (QWidget *host = m_templateButton->parentWidget();
+        host && host != this && host->isVisible() && host->width() > 0) {
+        const int textMax = qMax(36, host->width() - 32);
+        shown = m_templateButton->fontMetrics().elidedText(full, Qt::ElideRight, textMax);
+    }
+    const QString display = QString(shown).replace(QLatin1Char('&'), QStringLiteral("&&"));
+    if (m_templateButton->text() != display)
+        m_templateButton->setText(display);
+    const bool empty = id.isEmpty();
+    if (!m_templateButton->property("empty").isValid() || m_templateButton->property("empty").toBool() != empty) {
+        m_templateButton->setProperty("empty", empty);
+        Theme::repolish(m_templateButton);
+    }
+    m_templateButton->setToolTip(empty ? tr("选择或保存通道名称和单位") : tr("通道模板 · %1").arg(id));
 }
 
 void ChannelPanel::populateTemplates(QMenu *menu, ChannelStore *store)

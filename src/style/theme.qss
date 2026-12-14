@@ -985,6 +985,23 @@ QLabel#sidebarTitle {
     font-size: 13px;
     font-weight: 600;
 }
+QToolButton#channelTemplateButton {
+    background: @buttonBg;
+    border: 1px solid @buttonBorder;
+    border-radius: 5px;
+    color: @text;
+    font-size: 12px;
+    padding: 3px 20px 3px 8px;
+}
+QToolButton#channelTemplateButton[empty="true"] {
+    color: @mutedText;
+}
+QToolButton#channelTemplateButton:hover,
+QToolButton#channelTemplateButton:open {
+    background: @buttonHoverBg;
+    border-color: @buttonHoverBorder;
+    color: @text;
+}
 
 QFrame#activityBar {
     background: @surfaceBg;

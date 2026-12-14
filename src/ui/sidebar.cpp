@@ -1,5 +1,6 @@
 #include "ui/sidebar.h"
 
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -57,25 +58,35 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     m_leftCornerSlot->setSpacing(2);
 
     m_titleLabel->setObjectName(QStringLiteral("sidebarTitle"));
+    m_titleLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
     // 不放收起按钮：再点一次右侧活动栏里当前标签的图标就收起(MainWindow 里处理)
     headerLayout->addLayout(m_leftCornerSlot);
-    headerLayout->addWidget(m_titleLabel, 1);
+    headerLayout->addWidget(m_titleLabel);
 
     m_stack->addWidget(channels);
     m_stack->addWidget(commands);
     m_stack->addWidget(flows);
     m_stack->addWidget(files);
+    if (channels && channels->templateButton()) {
+        m_channels = channels;
+        m_channelBar = new QWidget(m_header);
+        m_channelBar->setObjectName(QStringLiteral("channelHeaderSlot"));
+        m_channelBar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        auto *channelRow = new QHBoxLayout(m_channelBar);
+        channelRow->setContentsMargins(0, 0, 0, 0);
+        channelRow->setSpacing(0);
+        channelRow->addStretch(1);
+        channelRow->addWidget(channels->templateButton());
+        headerLayout->addWidget(m_channelBar, 1);
+        m_channelBar->installEventFilter(this);
+    }
     if (agent) {
         m_stack->addWidget(agent);
         // 复用侧栏标题行，保留左侧的展开工作台按钮。
-        auto *bar = agent->conversationBar();
-        headerLayout->addWidget(bar, 1);
-        bar->hide();
-        connect(m_stack, &QStackedWidget::currentChanged, this, [this, bar](int index) {
-            bar->setVisible(index == AiTab);
-            m_titleLabel->setVisible(index != AiTab);
-        });
+        m_aiBar = agent->conversationBar();
+        headerLayout->addWidget(m_aiBar, 1);
+        m_aiBar->hide();
     }
 
     connect(channels, &ChannelPanel::countChanged, this, [this](int count) {
@@ -98,6 +109,15 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
 
     setMinimumWidth(kExpandedMinWidth);
     updateHeader();
+}
+
+bool SideBar::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_channelBar && m_channels
+        && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        m_channels->updateTemplateButton();
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void SideBar::setCollapsed(bool collapsed)
@@ -132,7 +152,14 @@ void SideBar::setCurrentTab(int tab)
 
 void SideBar::updateHeader()
 {
-    switch (m_stack->currentIndex()) {
+    const int index = m_stack->currentIndex();
+    if (m_channelBar)
+        m_channelBar->setVisible(index == ChannelsTab);
+    if (m_aiBar)
+        m_aiBar->setVisible(index == AiTab);
+    m_titleLabel->setVisible(index != AiTab);
+
+    switch (index) {
     case ChannelsTab:
         m_titleLabel->setText(m_channelCount > 0 ? tr("通道 (%1)").arg(m_channelCount) : tr("通道"));
         break;
@@ -152,6 +179,8 @@ void SideBar::updateHeader()
         m_titleLabel->setText(tr("面板"));
         break;
     }
+    if (index == ChannelsTab && m_channels)
+        m_channels->updateTemplateButton();
 }
 
 // ============================================================================

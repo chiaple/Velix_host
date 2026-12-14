@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QWidget>
 
 #include <functional>
@@ -26,6 +27,8 @@ public:
     QList<int> selectedChannels() const;
     // 通道方案(设备发 #ID 代号)：右键菜单里能看当前代号、手动换代号、删掉不要的
     void setChannelProfiles(ChannelProfiles *profiles);
+    QToolButton *templateButton() const;
+    void updateTemplateButton();
     // 共用的时间窗口：设了 Δt 时列表里多一行只读的「帧间隔」
     void setTimeWindow(TimeWindow *window);
 
@@ -48,8 +51,7 @@ private:
     std::function<bool(int)> m_canWriteValue;
     std::function<QList<int>()> m_selectedChannels;
     ChannelProfiles *m_profiles = nullptr;
-    QToolButton *m_templateButton = nullptr;
-    void updateTemplateButton();
+    QPointer<QToolButton> m_templateButton;
     void populateTemplates(QMenu *menu, ChannelStore *store);
     ChannelListModel *m_model = nullptr;
     QTimer *m_refreshTimer = nullptr;
