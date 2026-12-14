@@ -13,6 +13,7 @@
 class FileStore;
 class RemoteFs;
 class QComboBox;
+class QDialog;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
@@ -88,6 +89,8 @@ private:
     void buildPicker();
     void buildControls();
     void fillSubtitleMenu(QMenu *menu);
+    void editSubtitleTiming();
+    void resetSubtitleTiming();
     void chooseSubtitleEntry();
     void cancelSubtitleRead();
     void loadRemoteSubtitle(const QString &remote);
@@ -140,6 +143,8 @@ private:
     QLabel *m_subtitle = nullptr;
     QToolButton *m_subtitleButton = nullptr;
     VideoSubtitles m_externalSubtitles;
+    QPointer<QDialog> m_timingDialog;
+    qint64 m_subtitleOffsetMs = 0; // 正值延后显示，不改变播放位置或原字幕文件
     QPointer<RemoteFs> m_subtitleRead;
     int m_subtitleTrack = -1; // -1 关闭，-2 外挂，非负为内嵌轨道编号
     QLabel *m_toast = nullptr;

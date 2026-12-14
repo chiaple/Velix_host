@@ -2,6 +2,9 @@
 #include <QStringConverter>
 #include <QMenu>
 #include <QFileDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QMimeData>
 #include <QDropEvent>
@@ -148,6 +151,32 @@ void TestVideoTile::switchesSubtitles()
     QVERIFY(actions.size() >= 6);
     QVERIFY(actions.at(2)->text().contains("SDH"));
     QVERIFY(actions.at(3)->isChecked());
+    auto *timing = subs->findChild<QAction *>("videoSubtitleTiming");
+    QVERIFY(timing);
+    timing->trigger();
+    auto *dialogTiming = tile.findChild<QDialog *>("videoTimingDialog");
+    QVERIFY(dialogTiming && !dialogTiming->isModal());
+    auto *offset = dialogTiming->findChild<QDoubleSpinBox *>("subtitleOffsetSeconds");
+    QVERIFY(offset);
+    const auto position = player->position();
+    offset->setValue(0.5);
+    QCOMPARE(label->text(), QStringLiteral("第一行"));
+    QCOMPARE(player->position(), position);
+    offset->setValue(-2.5);
+    QVERIFY(!label->isVisible());
+    auto *buttons = dialogTiming->findChild<QDialogButtonBox *>();
+    QVERIFY(buttons);
+    for (auto *button : buttons->buttons())
+        if (buttons->buttonRole(button) == QDialogButtonBox::ResetRole)
+            button->click();
+    QCOMPARE(offset->value(), 0.0);
+    QCOMPARE(label->text(), QStringLiteral("第二行"));
+    QVERIFY(label->styleSheet().contains("background: transparent"));
+    player->setPosition(1500);
+    offset->setValue(-0.6);
+    QCOMPARE(label->text(), QStringLiteral("第二行"));
+    offset->setValue(0);
+    dialogTiming->close();
     actions.at(0)->trigger();
     QVERIFY(!label->isVisible());
     player->setPosition(200);
@@ -162,6 +191,13 @@ void TestVideoTile::switchesSubtitles()
     actions.at(3)->trigger();
     QCOMPARE(player->activeSubtitleTrack(), -1);
     QTRY_COMPARE(label->text(), QStringLiteral("第一行"));
+    // 更换外挂文件后不能继承上一个字幕的偏移。
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    timing->trigger();
+    auto *newOffset = tile.findChild<QDoubleSpinBox *>("subtitleOffsetSeconds");
+    QVERIFY(newOffset);
+    newOffset->setValue(3.0);
+    QVERIFY(!label->isVisible());
     // 将字幕拖入播放区，不应把字幕当成新视频。
     QMimeData mime;
     mime.setUrls({QUrl::fromLocalFile(embedded.fileName())});

@@ -20,6 +20,7 @@
 #include <QLocale>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGraphicsOpacityEffect>
@@ -60,6 +61,54 @@
 #endif
 
 namespace {
+
+// 只在字形边缘描线，双语字幕之间和文字四周都能看到画面。
+class SubtitleLabel final : public QLabel
+{
+public:
+    using QLabel::QLabel;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        // 同一句会随画面刷新很多次，只在文字、布局或屏幕缩放变化时重新描边。
+        const auto dpr = devicePixelRatioF();
+        if (m_text != text() || m_area != contentsRect() || m_font != font()
+            || m_image.size() != size() * dpr || m_image.devicePixelRatio() != dpr) {
+            m_text = text();
+            m_area = contentsRect();
+            m_font = font();
+            m_image = QPixmap(size() * dpr);
+            m_image.setDevicePixelRatio(dpr);
+            m_image.fill(Qt::transparent);
+            renderCaption();
+        }
+        QPainter(this).drawPixmap(0, 0, m_image);
+    }
+
+private:
+    QString m_text;
+    QFont m_font;
+    QRect m_area;
+    QPixmap m_image;
+
+    void renderCaption()
+    {
+        QPainter painter(&m_image);
+        painter.setFont(m_font);
+        painter.setRenderHint(QPainter::TextAntialiasing);
+        const int flags = Qt::AlignCenter | Qt::TextWordWrap;
+        const auto area = QRectF(contentsRect());
+        const qreal edge = qBound(1.0, font().pixelSize() / 20.0, 2.0);
+        painter.setPen(QColor(0, 0, 0, 220));
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy)
+                if (dx || dy)
+                    painter.drawText(area.translated(edge * dx, edge * dy), flags, text());
+        painter.setPen(Qt::white);
+        painter.drawText(area, flags, text());
+    }
+};
 
 constexpr int kPositionLimit = 50;
 constexpr qint64 kFrameStepMs = 33;  // 约 1/30 秒
@@ -670,13 +719,13 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     m_state->guiConvert = [this](const QVideoFrame &frame) { convertFrameOnGuiThread(frame); };
 #endif
 
-    m_subtitle = new QLabel(m_surface);
+    m_subtitle = new SubtitleLabel(m_surface);
     m_subtitle->setObjectName("videoSubtitle");
     m_subtitle->setTextFormat(Qt::PlainText);
     m_subtitle->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_subtitle->setAlignment(Qt::AlignCenter);
     m_subtitle->setWordWrap(true);
-    m_subtitle->setStyleSheet(QStringLiteral("color: white; background: rgba(0,0,0,170); padding: 3px 8px; border-radius: 4px;"));
+    m_subtitle->setStyleSheet(QStringLiteral("background: transparent; border: none; padding: 3px 8px;"));
     m_subtitle->hide();
 
     m_toast = new QLabel(m_surface);
@@ -1316,6 +1365,7 @@ void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &l
 {
     m_restoreFileId.clear();
     savePosition();  // 换之前记下旧视频的位置
+    resetSubtitleTiming();
     m_externalSubtitles = {};
     selectSubtitle(-1);
     m_source = url;
@@ -2001,6 +2051,13 @@ void VideoTile::fillSubtitleMenu(QMenu *menu)
     if (!m_externalSubtitles.fileName().isEmpty())
         addTrack(m_externalSubtitles.fileName().replace("&", "&&"), -2);
     menu->addSeparator();
+    if (m_subtitleTrack == -2) {
+        const QString offset = (m_subtitleOffsetMs > 0 ? QStringLiteral("+") : QString())
+                               + QString::number(m_subtitleOffsetMs / 1000.0, 'f', 3);
+        menu->addAction(tr("字幕时间 · %1 秒…").arg(offset), this, &VideoTile::editSubtitleTiming)
+            ->setObjectName("videoSubtitleTiming");
+        menu->addSeparator();
+    }
     if (m_files)
         menu->addAction(tr("从文件区选择…"), this, &VideoTile::chooseSubtitleEntry);
     menu->addAction(tr("从本机选择…"), this, [this] {
@@ -2017,6 +2074,65 @@ void VideoTile::fillSubtitleMenu(QMenu *menu)
         });
         dialog->open();
     });
+}
+
+void VideoTile::editSubtitleTiming()
+{
+    if (m_subtitleTrack != -2)
+        return;
+    if (m_timingDialog && m_timingDialog->isVisible()) {
+        m_timingDialog->raise();
+        m_timingDialog->activateWindow();
+        return;
+    }
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName("videoTimingDialog");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("外挂字幕时间"));
+    auto *layout = new QVBoxLayout(dialog);
+    layout->addWidget(new QLabel(tr("负数提前，正数延后。调整时可直接预览。"), dialog));
+    auto *row = new QHBoxLayout;
+    auto *earlier = new QPushButton(tr("提前 0.1 秒"), dialog);
+    auto *later = new QPushButton(tr("延后 0.1 秒"), dialog);
+    auto *seconds = new QDoubleSpinBox(dialog);
+    seconds->setObjectName("subtitleOffsetSeconds");
+    seconds->setDecimals(3);
+    seconds->setRange(-3600, 3600);
+    seconds->setSingleStep(0.1);
+    seconds->setSuffix(tr(" 秒"));
+    seconds->setValue(m_subtitleOffsetMs / 1000.0);
+    for (auto *button : {earlier, later}) {
+        button->setAutoRepeat(true);
+        button->setAutoDefault(false);
+    }
+    connect(earlier, &QPushButton::clicked, seconds, &QDoubleSpinBox::stepDown);
+    connect(later, &QPushButton::clicked, seconds, &QDoubleSpinBox::stepUp);
+    row->addWidget(earlier);
+    row->addWidget(seconds, 1);
+    row->addWidget(later);
+    layout->addLayout(row);
+    auto *buttons = new QDialogButtonBox(dialog);
+    auto *reset = buttons->addButton(tr("重置"), QDialogButtonBox::ResetRole);
+    auto *done = buttons->addButton(tr("完成"), QDialogButtonBox::AcceptRole);
+    done->setDefault(true);
+    connect(reset, &QPushButton::clicked, seconds, [seconds] { seconds->setValue(0); });
+    connect(done, &QPushButton::clicked, dialog, &QDialog::accept);
+    layout->addWidget(buttons);
+    connect(seconds, &QDoubleSpinBox::valueChanged, dialog, [this](double value) {
+        m_subtitleOffsetMs = qRound64(value * 1000);
+        updateSubtitle();
+    });
+    m_timingDialog = dialog;
+    dialog->show(); // 调节期间仍可暂停、拖动进度条和回放
+    seconds->setFocus();
+    seconds->selectAll();
+}
+
+void VideoTile::resetSubtitleTiming()
+{
+    if (m_timingDialog)
+        m_timingDialog->close();
+    m_subtitleOffsetMs = 0;
 }
 
 void VideoTile::chooseSubtitleEntry()
@@ -2135,6 +2251,7 @@ void VideoTile::loadRemoteSubtitle(const QString &remote)
             showToast(m_externalSubtitles.errorString(), true);
             return;
         }
+        resetSubtitleTiming();
         selectSubtitle(-2);
     });
     fs->readRange(ref.path, 0, VideoSubtitles::maxBytes + 1, 0);
@@ -2151,12 +2268,15 @@ void VideoTile::loadSubtitle(const QString &path)
         showToast(m_externalSubtitles.errorString(), true);
         return;
     }
+    resetSubtitleTiming();
     selectSubtitle(-2);
 }
 
 void VideoTile::selectSubtitle(int track)
 {
     cancelSubtitleRead();
+    if (track != -2 && m_timingDialog)
+        m_timingDialog->close();
     m_subtitleTrack = track;
 #ifdef VELIX_HAS_MULTIMEDIA
     m_player->setActiveSubtitleTrack(track < 0 ? -1 : track);
@@ -2171,7 +2291,7 @@ void VideoTile::updateSubtitle()
     QString text;
 #ifdef VELIX_HAS_MULTIMEDIA
     if (m_subtitleTrack == -2)
-        text = m_externalSubtitles.textAt(m_player->position());
+        text = m_externalSubtitles.textAt(m_player->position() - m_subtitleOffsetMs);
     else if (m_subtitleTrack >= 0)
         text = m_sink->subtitleText();
 #endif
