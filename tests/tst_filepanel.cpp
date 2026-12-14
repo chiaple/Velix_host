@@ -6,6 +6,8 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QFileDialog>
+#include <QTreeWidget>
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
@@ -48,6 +50,7 @@ private slots:
         QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
         QSettings().remove("files/folderViews");
     }
+    void managesMissingFiles();
     void remembersViewPerFolder();
     void browsesFoldersBreadcrumbAndSearch();
     void importsLocalFolder();
@@ -784,6 +787,89 @@ void TestFilePanel::areaMenuAccessibleWithFullList()
     QVERIFY(more->isVisible());
     QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("newAreaFolder")));
     QCOMPARE(more->menu()->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly).size(), 1);
+}
+
+void TestFilePanel::managesMissingFiles()
+{
+    const bool nativeDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([nativeDisabled] {
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled);
+    });
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    FileStore store;
+    FileEntry file;
+    file.tags = QStringList{"tag"};
+    file.favorite = true;
+    for (const auto &name : {"a.bin", "b.bin", "c.bin", "d.bin"}) {
+        file.name = name;
+        file.path = dir.filePath(QStringLiteral("old/") + name);
+        file.id = name;
+        store.add(file);
+    }
+    file.id = "cloud";
+    file.remote = "c1:/cloud.bin";
+    store.add(file);
+    file.id = "linked";
+    file.remote.clear();
+    file.folder = "Mirror";
+    store.setFolderLocalPath(file.folder, dir.filePath("offline"));
+    store.add(file);
+    FilePanel panel(&store);
+    panel.show();
+    QVERIFY(!panel.findChild<QPushButton *>("findMissingFiles"));
+    auto *more = panel.findChild<QToolButton *>("folderMoreButton");
+    QVERIFY(more && more->menu());
+    emit more->menu()->aboutToShow();
+    auto *action = more->menu()->findChild<QAction *>("showMissingFiles");
+    QVERIFY(action);
+    action->trigger();
+    auto *tree = panel.findChild<QTreeWidget *>("missingFileList");
+    auto *find = panel.findChild<QPushButton *>("findMissingFiles");
+    auto *remove = panel.findChild<QPushButton *>("removeMissingFiles");
+    QVERIFY(tree && find && remove);
+    QCOMPARE(tree->topLevelItemCount(), 4);
+    QVERIFY(!remove->isEnabled());
+    for (int i = 0; i < 3; ++i) {
+        QFile target(dir.filePath(tree->topLevelItem(i)->text(0)));
+        QVERIFY(target.open(QIODevice::WriteOnly));
+        if (i < 2)
+            tree->topLevelItem(i)->setSelected(true);
+    }
+    QTimer::singleShot(0, &panel, [&] {
+        auto *picker = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        QVERIFY(picker);
+        picker->setDirectory(dir.path());
+        QTimer::singleShot(3000, picker, &QDialog::reject);
+        QMetaObject::invokeMethod(picker, "accept");
+    });
+    find->click();
+    QTRY_COMPARE(tree->topLevelItemCount(), 2);
+    for (const auto &id : {"a.bin", "b.bin"}) {
+        QVERIFY(store.indexOf(id) >= 0);
+        const auto &entry = store.at(store.indexOf(id));
+        QCOMPARE(entry.path, dir.filePath(id));
+        QVERIFY(entry.favorite);
+        QCOMPARE(entry.tags, QStringList{"tag"});
+    }
+    tree->selectAll();
+    // 用户确认前 d.bin 已在原位置恢复，必须跳过它。
+    QVERIFY(QDir(dir.path()).mkdir("old"));
+    QFile restored(dir.filePath("old/d.bin"));
+    QVERIFY(restored.open(QIODevice::WriteOnly));
+    restored.close();
+    QTimer::singleShot(0, &panel, [] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(box);
+        box->button(QMessageBox::Yes)->click();
+    });
+    remove->click();
+    QCOMPARE(store.indexOf("c.bin"), -1);
+    QVERIFY(store.indexOf("d.bin") >= 0);
+    QVERIFY(QFileInfo::exists(restored.fileName()));
+    QVERIFY(QFileInfo::exists(dir.filePath("c.bin")));
+    QCOMPARE(tree->topLevelItemCount(), 0);
 }
 
 void TestFilePanel::remembersViewPerFolder()

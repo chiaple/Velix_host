@@ -38,6 +38,7 @@
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -100,8 +101,6 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     , m_favorites(new QToolButton(this))
     , m_grid(new QToolButton(this))
     , m_list(new QToolButton(this))
-    , m_missingRow(new QWidget(this))
-    , m_missingText(new QLabel(m_missingRow))
     , m_hint(new QLabel(this))
     , m_items(new QListWidget(this))
     , m_status(new QLabel(this))
@@ -294,19 +293,6 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     selectLayout->addWidget(done);
     m_selectBar->hide();
 
-    // 缺失文件重新定位行
-    m_missingText->setProperty("role", "hintError");
-    m_missingText->setWordWrap(false);
-    m_missingText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto *findButton = new QPushButton(tr("在文件夹中查找…"), m_missingRow);
-    findButton->setObjectName(QStringLiteral("findMissingFiles"));
-    findButton->setToolTip(tr("选择一个文件夹(例如存放固件的文件夹)，按文件名一次性重新关联所有缺失的文件，包括子文件夹"));
-    connect(findButton, &QPushButton::clicked, this, &FilePanel::findInFolder);
-    auto *missingLayout = new QHBoxLayout(m_missingRow);
-    missingLayout->setContentsMargins(0, 0, 0, 0);
-    missingLayout->addWidget(m_missingText, 1);
-    missingLayout->addWidget(findButton);
-
     m_hint->setProperty("role", "hint");
     m_hint->setAlignment(Qt::AlignCenter);
     m_hint->setWordWrap(true);
@@ -349,7 +335,6 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     layout->addLayout(navRow);
     layout->addLayout(topRow);
     layout->addWidget(m_selectBar);
-    layout->addWidget(m_missingRow);
     layout->addWidget(m_hint, 1);
     layout->addWidget(m_items, 1);
     layout->addWidget(m_status);
@@ -923,10 +908,6 @@ void FilePanel::refresh()
     const bool empty = m_store->count() == 0 && allFolders.isEmpty();
     m_hint->setVisible(empty && HelpText::shown());
     m_items->setVisible(!empty || !HelpText::shown());
-    const int missing = m_store->missingCount();
-    m_missingText->setText(tr("%1 个文件在本机不存在").arg(missing));
-    m_missingRow->setVisible(missing > 0);
-
     if (m_selecting && m_store->count() == 0)
         setSelecting(false);
     updateFolderBar();
@@ -958,7 +939,7 @@ void FilePanel::activate(QListWidgetItem *item)
     } else if (!entry.remote.isEmpty()) {
         showMessage(tr("在线文件需先保存到本机才能打开：单击云图标，或右键选择「保存到本机」"), true);
     } else {
-        showMessage(tr("文件「%1」不存在，可使用「在文件夹中查找…」找回").arg(item->text()), true);
+        showMessage(tr("文件「%1」不存在，可在文件区「…」→「查看失效文件」中找回").arg(item->text()), true);
     }
 }
 
@@ -1250,6 +1231,8 @@ void FilePanel::fillAreaMenu(QMenu *menu, bool includeFolderActions)
             connect(sync, &QAction::triggered, this, [this, targetFolder] { refreshRemoteFolder(targetFolder, true); });
         }
     }
+    menu->addSeparator();
+    menu->addAction(tr("查看失效文件…"), this, &FilePanel::showMissingFiles)->setObjectName("showMissingFiles");
     menu->addSeparator();
     fillSortMenu(menu->addMenu(tr("排序方式")));
     QAction *grid = menu->addAction(tr("方格视图"));
@@ -2859,35 +2842,135 @@ void FilePanel::remove(const QString &id)
         QFile::remove(cache);
 }
 
-void FilePanel::findInFolder()
+void FilePanel::showMissingFiles()
 {
-    const QString folder = QFileDialog::getExistingDirectory(this, tr("选择查找目录"), QDir::homePath());
-    if (folder.isEmpty())
-        return;
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const FileStore::Relink result = m_store->findMissingIn(folder);
-    QApplication::restoreOverrideCursor();
-
-    for (const auto &[index, path] : result.found) {
-        FileEntry entry = m_store->at(index);
-        entry.path = path;
-        m_store->update(index, entry);
-    }
-    QStringList parts;
-    parts.append(tr("找回了 %1 个文件。").arg(result.found.size()));
-    auto names = [this](const QList<int> &indexes) {
-        QStringList lines;
-        for (int index : indexes)
-            lines.append(tr("「%1」 %2").arg(m_store->at(index).name, m_store->at(index).fileName()));
-        return lines.join('\n');
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("查看失效文件"));
+    dialog->resize(680, 400);
+    auto *layout = new QVBoxLayout(dialog);
+    auto *status = new QLabel(dialog);
+    status->setWordWrap(true);
+    layout->addWidget(status);
+    auto *list = new QTreeWidget(dialog);
+    list->setObjectName("missingFileList");
+    list->setRootIsDecorated(false);
+    list->setUniformRowHeights(true);
+    list->setHeaderLabels({tr("文件名"), tr("所在文件夹"), tr("原路径")});
+    list->setColumnWidth(0, 180);
+    list->setColumnWidth(1, 140);
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    list->setTextElideMode(Qt::ElideMiddle);
+    layout->addWidget(list);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    auto *all = buttons->addButton(tr("全选"), QDialogButtonBox::ActionRole);
+    auto *find = buttons->addButton(tr("在文件夹中查找…"), QDialogButtonBox::ActionRole);
+    find->setObjectName("findMissingFiles");
+    auto *remove = buttons->addButton(tr("移除所选记录…"), QDialogButtonBox::ActionRole);
+    remove->setObjectName("removeMissingFiles");
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+    connect(all, &QPushButton::clicked, list, &QTreeWidget::selectAll);
+    const auto updateButtons = [=] {
+        const bool selected = !list->selectedItems().isEmpty();
+        find->setEnabled(selected);
+        remove->setEnabled(selected);
+        all->setEnabled(list->topLevelItemCount() > 0);
     };
-    if (!result.ambiguous.isEmpty())
-        parts.append(tr("这些有好几个同名的文件，分不出该用哪个，点「修改…」自己选：\n%1").arg(names(result.ambiguous)));
-    if (!result.notFound.isEmpty())
-        parts.append(tr("这些在这个文件夹里没找到，可以换个文件夹再找，或者点「修改…」自己选：\n%1").arg(names(result.notFound)));
-    if (result.stopped)
-        parts.append(tr("文件夹里的文件太多，翻到一部分就停了，可以选小一点的文件夹再找一次"));
-    QMessageBox::information(this, tr("在文件夹中查找"), parts.join(QStringLiteral("\n\n")));
+    connect(list, &QTreeWidget::itemSelectionChanged, dialog, updateButtons);
+
+    // 只管理普通本地引用。关联目录由同步维护，在线文件没有缓存也仍然有效。
+    const auto missing = [this](const FileEntry &entry) {
+        return entry.remote.isEmpty() && !m_store->isSourceFolder(entry.folder) && !QFileInfo(entry.path).isFile();
+    };
+    const auto refresh = [=] {
+        list->clear();
+        for (int i = 0; i < m_store->count(); ++i) {
+            const auto &entry = m_store->at(i);
+            if (!missing(entry))
+                continue;
+            auto *row = new QTreeWidgetItem(list, {entry.name.isEmpty() ? entry.fileName() : entry.name,
+                                                  entry.folder.isEmpty() ? tr("文件区") : entry.folder,
+                                                  QDir::toNativeSeparators(entry.path)});
+            row->setData(0, Qt::UserRole, entry.id);
+            row->setData(2, Qt::UserRole, entry.path);
+            for (int col = 0; col < 3; ++col)
+                row->setToolTip(col, row->text(col));
+        }
+        status->setText(list->topLevelItemCount() == 0 ? tr("没有失效文件")
+                        : tr("共 %1 个失效文件。选中后可查找新位置或移除记录。").arg(list->topLevelItemCount()));
+        updateButtons();
+    };
+    const auto selection = [list] {
+        QList<FileEntry> entries;
+        for (auto *row : list->selectedItems()) {
+            FileEntry entry;
+            entry.id = row->data(0, Qt::UserRole).toString();
+            entry.path = row->data(2, Qt::UserRole).toString();
+            entries.append(entry);
+        }
+        return entries;
+    };
+    // 选择目录、查找和确认期间，原文件可能已经恢复，文件区也可能已切换。
+    const auto stillMissing = [this, missing](const FileEntry &old) {
+        const int index = m_store->indexOf(old.id);
+        return index >= 0 && m_store->at(index).path == old.path && missing(m_store->at(index)) ? index : -1;
+    };
+    connect(remove, &QPushButton::clicked, dialog, [=] {
+        const auto entries = selection();
+        if (QMessageBox::question(dialog, tr("移除失效记录"),
+                tr("从文件区移除选中的 %1 条记录？不会删除磁盘文件。记录的标签将丢失，引用这些记录的流程可能失效。")
+                    .arg(entries.size()), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+        QStringList ids;
+        for (const auto &entry : entries)
+            if (stillMissing(entry) >= 0)
+                ids.append(entry.id);
+        m_store->removeFiles(ids);
+        refresh();
+    });
+    connect(find, &QPushButton::clicked, dialog, [=] {
+        const auto entries = selection();
+        const auto folder = QFileDialog::getExistingDirectory(dialog, tr("选择查找目录"), QDir::homePath());
+        if (folder.isEmpty())
+            return;
+        list->setEnabled(false);
+        buttons->setEnabled(false);
+        status->setText(tr("正在查找…"));
+        auto *watcher = new QFutureWatcher<FileStore::Relink>(dialog);
+        connect(watcher, &QFutureWatcherBase::finished, dialog, [=] {
+            const auto result = watcher->result();
+            watcher->deleteLater();
+            list->setEnabled(true);
+            buttons->setEnabled(true);
+            int count = 0;
+            if (!result.stopped) {
+                const QSignalBlocker blocker(m_store);
+                for (const auto &[row, path] : result.found) {
+                    const int index = stillMissing(entries.at(row));
+                    if (index < 0 || !QFileInfo(path).isFile())
+                        continue;
+                    FileEntry entry = m_store->at(index);
+                    entry.path = path;
+                    m_store->update(index, entry);
+                    ++count;
+                }
+            }
+            if (count)
+                m_store->notifyListingChanged();
+            refresh();
+            status->setText(result.stopped ? tr("查找范围过大，未更改关联。请选择更小的文件夹。")
+                            : tr("已重新关联 %1 个文件，%2 个同名文件无法确定位置。未找回的文件仍在列表中。")
+                                  .arg(count).arg(result.ambiguous.size()));
+        });
+        watcher->setFuture(QtConcurrent::run([entries, folder] {
+            FileStore snapshot;
+            snapshot.addMany(entries);
+            return snapshot.findMissingIn(folder);
+        }));
+    });
+    refresh();
+    dialog->open();
 }
 
 QStringList FilePanel::selectedFileIds() const

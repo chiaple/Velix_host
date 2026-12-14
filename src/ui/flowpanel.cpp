@@ -724,7 +724,7 @@ void FlowPanel::updateFlowFileProblem(QFrame *card, const QString &flowId)
     problem->setFullText(problems.size() == 1
                              ? tr("⚠ %1").arg(problems.first())
                              : tr("⚠ %1(还有 %2 处)").arg(problems.first()).arg(problems.size() - 1));
-    problem->setToolTip(problems.join('\n') + tr("\n\n请在「文件」标签中添加文件，或点击「在文件夹中查找…」重新关联"));
+    problem->setToolTip(problems.join('\n') + tr("\n\n请在「文件」标签中添加文件，或在「…」→「查看失效文件」中重新关联"));
     problem->show();
 }
 

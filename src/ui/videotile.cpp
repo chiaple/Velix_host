@@ -1275,7 +1275,7 @@ bool VideoTile::playFileEntry(const QString &id, bool autoplay)
             url = QUrl(LocalMediaServer::instance()->urlForRemote(entry.remote));  // 没下载的在线文件：在线播放
         if (url.isEmpty()) {
             if (autoplay)
-                showToast(tr("文件「%1」不存在，可在文件区中使用「在文件夹中查找…」找回").arg(label), true);
+                showToast(tr("文件「%1」不存在，可在文件区「…」→「查看失效文件」中找回").arg(label), true);
             return false;
         }
         m_lastFileId = entry.id;

@@ -81,6 +81,20 @@ void drawIcon(QPainter *painter, const QString &name, const QString &color, int 
     painter->drawPixmap(QPointF(center.x() - size / 2.0, center.y() - size / 2.0), pixmap);
 }
 
+void drawMissing(QPainter *painter, const QPointF &center, int size)
+{
+    painter->save();
+    painter->setOpacity(1);
+    painter->translate(center);
+    painter->scale(size / 20.0, size / 20.0);
+    painter->setPen(QPen(Theme::color(QStringLiteral("danger")), 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPolygon(QPolygonF{{0, -9}, {9, 7}, {-9, 7}});
+    painter->drawLine(QPointF(0, -3), QPointF(0, 1));
+    painter->drawPoint(QPointF(0, 4));
+    painter->restore();
+}
+
 void drawBadge(QPainter *painter, const QString &icon, const QString &color, const QPointF &center, int size)
 {
     painter->save();
@@ -292,8 +306,11 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
                 const QRectF iconArea = showGridTags ? thumbRect.adjusted(0, 0, 0, -(chipHeight + 8)) : thumbRect;
                 const bool showExt = !extension.isEmpty() && iconArea.height() >= 44;
                 const int iconSize = iconArea.height() < 44 ? 22 : (showGridTags ? 24 : 28);
-                drawIcon(painter, QStringLiteral("file"), QStringLiteral("mutedText"), iconSize,
-                         iconArea.center() - QPointF(0, showExt ? 7 : 0));
+                const auto center = iconArea.center() - QPointF(0, showExt ? 7 : 0);
+                if (missing)
+                    drawMissing(painter, center, iconSize);
+                else
+                    drawIcon(painter, QStringLiteral("file"), QStringLiteral("mutedText"), iconSize, center);
                 if (showExt) {
                     painter->setFont(metaFont);
                     painter->setPen(Theme::color(QStringLiteral("mutedText")));
@@ -351,6 +368,8 @@ void FileBrowserDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         const QRectF thumbRect(card.left() + 6, card.top() + 4, thumbWidth, card.height() - 8);
         if (!image.isNull()) {
             drawCover(painter, thumbRect, image, 4);
+        } else if (missing) {
+            drawMissing(painter, thumbRect.center(), 18);
         } else {
             drawIcon(painter, folder ? QStringLiteral("folder") : QStringLiteral("file"),
                      folder ? QStringLiteral("accent") : QStringLiteral("mutedText"), 18, thumbRect.center());

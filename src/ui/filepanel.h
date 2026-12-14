@@ -171,7 +171,7 @@ private:
     };
     FolderSaveState folderSaveState(const QString &folder) const;
     void releaseLocalCopy(const QString &id);
-    void findInFolder();
+    void showMissingFiles();
 
     void setSelecting(bool on);
     QStringList visibleFileIds() const;
@@ -273,8 +273,6 @@ private:
     QPushButton *m_checksumSelected = nullptr;
     QPushButton *m_deleteSelected = nullptr;
 
-    QWidget *m_missingRow = nullptr;
-    QLabel *m_missingText = nullptr;
     QLabel *m_hint = nullptr;
     QListWidget *m_items = nullptr;
     QHash<QString, QListWidgetItem *> m_fileItems;

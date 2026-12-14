@@ -445,7 +445,7 @@ void FileBrowserTile::activate(QListWidgetItem *item)
     } else if (!entry.remote.isEmpty()) {
         showMessage(tr("在线文件需先保存到本机才能打开：单击右侧的云图标，或右键选择「保存到本机」"), true);
     } else {
-        showMessage(tr("文件「%1」不存在，可在侧边栏「文件」中使用「在文件夹中查找…」找回").arg(item->text()), true);
+        showMessage(tr("文件「%1」不存在，可在文件区「…」→「查看失效文件」中找回").arg(item->text()), true);
     }
 }
 
