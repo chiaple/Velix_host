@@ -135,7 +135,7 @@ private:
     bool renameSourceFolder(const QString &folder);
     bool removeSourceFolder(const QString &folder);
     void renameSourceFile(const QString &id);
-    void deleteFiles(const QStringList &ids);
+    void deleteFiles(const QStringList &ids, const QStringList &folders = {});
     void uploadLooseFile(const QString &id);
 
     bool hasDropUrls(const QMimeData *mime) const;
@@ -174,7 +174,11 @@ private:
     void showMissingFiles();
 
     void setSelecting(bool on);
-    QStringList visibleFileIds() const;
+    QStringList selectedFolders() const;
+    void checksumSelected();
+    void prepareChecksumFolders(QStringList folders, std::function<void()> done);
+    void removeAreaItems(const QStringList &folders, const QStringList &ids);
+    void removeSourceItems(QList<QPair<QString, QString>> folders, const QStringList &ids);
     void refreshSelection();
     void moveSelected();
     void deleteSelected();

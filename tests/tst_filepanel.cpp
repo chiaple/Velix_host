@@ -50,6 +50,7 @@ private slots:
         QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
         QSettings().remove("files/folderViews");
     }
+    void mixedFolderSelection();
     void managesMissingFiles();
     void remembersViewPerFolder();
     void browsesFoldersBreadcrumbAndSearch();
@@ -787,6 +788,100 @@ void TestFilePanel::areaMenuAccessibleWithFullList()
     QVERIFY(more->isVisible());
     QVERIFY(more->menu()->findChild<QAction *>(QStringLiteral("newAreaFolder")));
     QCOMPARE(more->menu()->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly).size(), 1);
+}
+
+void TestFilePanel::mixedFolderSelection()
+{
+    FileStore store;
+    store.addFolder("A");
+    store.addFolder("A2");
+    store.addFolder("Target");
+    FileEntry file;
+    file.id = file.name = "nested";
+    file.folder = "A/sub";
+    file.tags = QStringList{"tag"};
+    store.add(file);
+    file.id = file.name = "single";
+    file.folder.clear();
+    store.add(file);
+    FilePanel panel(&store);
+    panel.resize(420, 480);
+    panel.show();
+    auto *list = panel.findChild<QListWidget *>("fileBrowserList");
+    auto *all = panel.findChild<QPushButton *>("selectAllFiles");
+    auto *move = panel.findChild<QPushButton *>("moveSelectedFiles");
+    auto *del = panel.findChild<QPushButton *>("deleteSelectedFiles");
+    auto *checksum = panel.findChild<QPushButton *>("checksumSelectedFiles");
+    QVERIFY(list && all && move && del && checksum);
+    QVERIFY(itemByFolder(list, "A") && itemById(list, "single"));
+    itemByFolder(list, "A")->setSelected(true);
+    itemById(list, "single")->setSelected(true);
+    QCOMPARE(del->text(), QStringLiteral("删除 2 个"));
+    QCOMPARE(all->text(), QStringLiteral("全选"));
+    all->click();
+    QCOMPARE(list->selectedItems().size(), 4);
+    all->click();
+    QCOMPARE(list->selectedItems().size(), 0);
+    itemByFolder(list, "A")->setSelected(true);
+    itemById(list, "single")->setSelected(true);
+    panel.openFolder({});
+    QCOMPARE(list->selectedItems().size(), 2);
+    QSignalSpy requested(&panel, &FilePanel::checksumFilesRequested);
+    checksum->click();
+    QCOMPARE(requested.count(), 1);
+    auto files = requested.first().first().toStringList();
+    files.sort();
+    QCOMPARE(files, (QStringList{"nested", "single"}));
+
+    QTimer::singleShot(0, &panel, [] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        QTimer::singleShot(2000, menu, &QMenu::close);
+        QAction *target = nullptr;
+        for (auto *action : menu->actions()) {
+            const QString path = action->data().toString();
+            QVERIFY(path != "A" && path != "A/sub");
+            if (path == "Target")
+                target = action;
+        }
+        QVERIFY(target);
+        menu->setActiveAction(target);
+        QTest::keyClick(menu, Qt::Key_Return);
+    });
+    move->click();
+    QCOMPARE(store.at(0).folder, QStringLiteral("Target/A/sub"));
+    QCOMPARE(store.at(0).tags, QStringList{"tag"});
+    QCOMPARE(store.at(1).folder, QStringLiteral("Target"));
+    panel.openFolder("Target");
+    all->click();
+    QCOMPARE(list->selectedItems().size(), 2);
+    QTimer::singleShot(0, &panel, [] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(box);
+        for (auto *button : box->buttons())
+            if (box->buttonRole(button) == QMessageBox::AcceptRole) {
+                button->click();
+                return;
+            }
+        box->reject();
+    });
+    del->click();
+    QCOMPARE(store.count(), 0);
+    QVERIFY(!store.folders().contains("Target/A"));
+    QVERIFY(!store.folders().contains("Target/A/sub"));
+    QVERIFY(store.folders().contains("Target"));
+    QVERIFY(store.folders().contains("A2"));
+
+    // 只剩空文件夹仍可进入多选。
+    panel.openFolder({});
+    auto *more = panel.findChild<QToolButton *>("folderMoreButton");
+    emit more->menu()->aboutToShow();
+    auto *select = more->menu()->findChild<QAction *>("selectFiles");
+    QVERIFY(select);
+    select->trigger();
+    all->click();
+    QCOMPARE(list->selectedItems().size(), 2);
+    QCOMPARE(del->text(), QStringLiteral("删除 2 个"));
 }
 
 void TestFilePanel::managesMissingFiles()

@@ -11,6 +11,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QTimer>
 
 namespace {
 
@@ -169,8 +170,19 @@ void FilePanel::renameSourceFile(const QString &id)
     });
 }
 
-void FilePanel::deleteFiles(const QStringList &ids)
+void FilePanel::deleteFiles(const QStringList &ids, const QStringList &folders)
 {
+    // 这里的目录只能是同一真实目录下的子目录。连接根目录在文件区中只断开。
+    QList<QPair<QString, QString>> sources;
+    for (const auto &folder : folders) {
+        if (!isSourceFolder(folder) || m_store->isSourceRoot(folder))
+            return;
+        const auto ref = m_store->isOnlineFolder(folder) ? m_store->onlineFolderRef(folder)
+                                                         : m_store->folderLocalPath(folder);
+        if (ref.isEmpty())
+            return;
+        sources.append(qMakePair(folder, ref));
+    }
     int online = 0;
     int linked = 0;
     int loose = 0;
@@ -192,11 +204,17 @@ void FilePanel::deleteFiles(const QStringList &ids)
             break;
         }
     }
-    const int total = online + linked + loose;
+    const int total = online + linked + loose + int(folders.size());
     if (total == 0)
         return;
     QStringList lines;
-    if (total == 1) {
+    if (!folders.isEmpty()) {
+        lines.append(tr("删除选中的 %1 个文件夹和 %2 个文件？包含所有子目录和文件。")
+                         .arg(folders.size()).arg(ids.size()));
+        lines.append(m_store->isOnlineFolder(folders.first())
+                         ? tr("将直接删除在线位置中的内容，此操作无法撤销。")
+                         : tr("电脑上的目录和文件将移到%1。").arg(trashName()));
+    } else if (total == 1) {
         lines.append(online ? tr("从在线位置删除「%1」？此操作无法撤销。").arg(single)
                      : linked ? tr("删除「%1」？电脑上的文件将移到%2。").arg(single, trashName())
                               : tr("从文件区移除「%1」？电脑上的文件不会删除。").arg(single));
@@ -209,7 +227,7 @@ void FilePanel::deleteFiles(const QStringList &ids)
         if (loose)
             lines.append(tr("%n 个导入的文件只从文件区移除，电脑上的文件不会删除。", nullptr, loose));
     }
-    const bool real = online + linked > 0;
+    const bool real = !folders.isEmpty() || online + linked > 0;
     QMessageBox box(QMessageBox::Question, real ? tr("删除文件") : tr("移除文件"), lines.join(QLatin1Char('\n')),
                     QMessageBox::Cancel, this);
     QPushButton *confirm = box.addButton(real ? tr("删除") : tr("移除"), QMessageBox::AcceptRole);
@@ -219,7 +237,41 @@ void FilePanel::deleteFiles(const QStringList &ids)
     box.exec();
     if (box.clickedButton() != confirm)
         return;
+    if (loose == total) {
+        m_store->removeFiles(ids);
+        return;
+    }
+    removeSourceItems(sources, ids);
+}
+
+void FilePanel::removeSourceItems(QList<QPair<QString, QString>> folders, const QStringList &ids)
+{
     QPointer<FilePanel> self = this;
+    if (!folders.isEmpty()) {
+        const auto current = folders.takeFirst();
+        const auto folder = current.first;
+        // 在线删除要等待回调。期间若连接或目录被替换，不要继续删除新位置。
+        const auto ref = m_store->isOnlineFolder(folder) ? m_store->onlineFolderRef(folder)
+                                                         : m_store->folderLocalPath(folder);
+        if (ref != current.second || !m_store->folders().contains(folder) || m_store->isSourceRoot(folder)) {
+            showMessage(tr("文件夹已变更，已停止删除"), true);
+            return;
+        }
+        cancelRemoteSyncs(folder);
+        m_areaOps->removeFolder(folder, [self, folder, folders, ids](const QString &error) {
+            if (!self)
+                return;
+            if (!error.isEmpty()) {
+                QMessageBox::warning(self, tr("未全部删除"), error);
+                return;
+            }
+            self->remapFolderViews(folder);
+            QTimer::singleShot(0, self, [self, folders, ids] { self->removeSourceItems(folders, ids); });
+        });
+        return;
+    }
+    if (ids.isEmpty())
+        return;
     m_areaOps->removeFiles(ids, [self](const QString &error) {
         if (self && !error.isEmpty())
             QMessageBox::warning(self, tr("未全部删除"), error);

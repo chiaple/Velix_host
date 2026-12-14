@@ -65,6 +65,16 @@
 
 namespace {
 
+// 文件夹按完整路径匹配，不能把 A2 当成 A 的子目录。
+bool inSelection(const QString &path, const QStringList &folders)
+{
+    for (const auto &folder : folders)
+        if (path == folder || path.startsWith(folder + QLatin1Char('/')))
+            return true;
+    return false;
+}
+
+
 constexpr int kDownloadStallMs = 30000;  // 保存到本机时多久没收到数据算断了
 constexpr int kDefaultThumb = 116;       // 侧边栏默认较窄，116px 可稳定排两列
 constexpr char kFolderViews[] = "files/folderViews";
@@ -259,27 +269,25 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_selectAll = new QPushButton(m_selectBar);
     m_selectAll->setObjectName(QStringLiteral("selectAllFiles"));
     connect(m_selectAll, &QPushButton::clicked, this, [this] {
-        const QStringList allVisible = visibleFileIds();
-        const QStringList selected = selectedFileIds();
-        const bool allSelected = !allVisible.isEmpty() && selected.size() == allVisible.size();
         const QSignalBlocker blocker(m_items);
-        for (int i = 0; i < m_items->count(); ++i) {
-            QListWidgetItem *item = m_items->item(i);
-            const bool isFile = !item->data(FileBrowserDelegate::kIdRole).toString().isEmpty();
-            item->setSelected(isFile && !allSelected);
-        }
+        if (m_items->selectedItems().size() == m_items->count())
+            m_items->clearSelection();
+        else
+            m_items->selectAll();
         refreshSelection();
     });
     m_moveSelected = new QPushButton(tr("移动到…"), m_selectBar);
-    m_moveSelected->setToolTip(tr("将选中的文件移动到文件夹"));
+    m_moveSelected->setObjectName("moveSelectedFiles");
+    m_moveSelected->setToolTip(tr("移动选中的文件和文件夹"));
     connect(m_moveSelected, &QPushButton::clicked, this, &FilePanel::moveSelected);
     m_checksumSelected = new QPushButton(tr("校验…"), m_selectBar);
-    m_checksumSelected->setToolTip(tr("在校验计算器中计算选中文件的校验值"));
-    connect(m_checksumSelected, &QPushButton::clicked, this, [this] { checksumFiles(selectedFileIds()); });
+    m_checksumSelected->setObjectName("checksumSelectedFiles");
+    m_checksumSelected->setToolTip(tr("校验选中的文件和文件夹内的所有文件（含子文件夹）"));
+    connect(m_checksumSelected, &QPushButton::clicked, this, &FilePanel::checksumSelected);
     m_deleteSelected = new QPushButton(m_selectBar);
     m_deleteSelected->setObjectName(QStringLiteral("deleteSelectedFiles"));
     m_deleteSelected->setProperty("role", "dangerButton");
-    m_deleteSelected->setToolTip(tr("从文件区移除选中的文件(电脑上的文件不会删)"));
+    m_deleteSelected->setToolTip(tr("删除选中的文件和文件夹，确认前会说明影响范围"));
     connect(m_deleteSelected, &QPushButton::clicked, this, &FilePanel::deleteSelected);
     auto *done = new QPushButton(tr("完成"), m_selectBar);
     done->setProperty("role", "primary");
@@ -713,6 +721,7 @@ void FilePanel::refresh()
 
     // 记下当前选中了哪些文件 / 文件夹，重建后尽量保持选中
     const QStringList prevSelectedIds = selectedFileIds();
+    const QStringList prevSelectedFolders = selectedFolders();
     const QString prevCurrentId = m_items->currentItem() ? m_items->currentItem()->data(FileBrowserDelegate::kIdRole).toString()
                                                          : QString();
 
@@ -781,6 +790,8 @@ void FilePanel::refresh()
                 if (!error.isEmpty())
                     tip += QLatin1Char('\n') + tr("在线文件夹读取失败：%1\n可在右键菜单中单击「刷新」重试").arg(error);
                 item->setToolTip(tip);
+                if (prevSelectedFolders.contains(folder))
+                    item->setSelected(true);
             }
         }
 
@@ -908,7 +919,7 @@ void FilePanel::refresh()
     const bool empty = m_store->count() == 0 && allFolders.isEmpty();
     m_hint->setVisible(empty && HelpText::shown());
     m_items->setVisible(!empty || !HelpText::shown());
-    if (m_selecting && m_store->count() == 0)
+    if (m_selecting && empty)
         setSelecting(false);
     updateFolderBar();
     refreshSelection();
@@ -1163,26 +1174,18 @@ void FilePanel::showContextMenu(const QPoint &pos)
     QMenu menu(this);
     if (item) {
         const QString id = item->data(FileBrowserDelegate::kIdRole).toString();
-        if (id.isEmpty()) {
-            const QString folder = item->data(FileBrowserDelegate::kFolderRole).toString();
-            fillFolderMenu(&menu, folder, true);
+        const int count = int(m_items->selectedItems().size());
+        if (count > 1 && item->isSelected()) {
+            menu.addAction(tr("移动到…"), this, &FilePanel::moveSelected);
+            menu.addAction(tr("校验…"), this, &FilePanel::checksumSelected);
+            menu.addAction(tr("删除 %1 个").arg(count), this, &FilePanel::deleteSelected);
+            menu.addSeparator();
+            menu.addAction(tr("退出多选"), this, [this] { setSelecting(false); });
             menu.exec(m_items->mapToGlobal(pos));
             return;
         }
-        const QStringList selected = selectedFileIds();
-        if (selected.size() > 1 && selected.contains(id)) {
-            connect(menu.addAction(tr("移动到…")), &QAction::triggered, this, &FilePanel::moveSelected);
-            connect(menu.addAction(tr("校验 %1 个文件…").arg(selected.size())), &QAction::triggered, this,
-                    [this, selected] { checksumFiles(selected); });
-            const bool real = std::any_of(selected.cbegin(), selected.cend(), [this](const QString &f) {
-                return m_areaOps->fileKind(f) != FileAreaOps::Kind::Loose;
-            });
-            connect(menu.addAction(real ? tr("删除 %1 个文件…").arg(selected.size())
-                                        : tr("从文件区移除 %1 个文件…").arg(selected.size())),
-                    &QAction::triggered, this, &FilePanel::deleteSelected);
-            menu.addSeparator();
-            QAction *done = menu.addAction(tr("退出多选"));
-            connect(done, &QAction::triggered, this, [this] { setSelecting(false); });
+        if (id.isEmpty()) {
+            fillFolderMenu(&menu, item->data(FileBrowserDelegate::kFolderRole).toString(), true);
             menu.exec(m_items->mapToGlobal(pos));
             return;
         }
@@ -1243,7 +1246,7 @@ void FilePanel::fillAreaMenu(QMenu *menu, bool includeFolderActions)
     list->setCheckable(true);
     list->setChecked(m_view == View::List);
     connect(list, &QAction::triggered, this, [this] { setView(View::List); });
-    if (m_store->count() > 0) {
+    if (m_items->count() > 0 || m_selecting) {
         menu->addSeparator();
         QAction *select = menu->addAction(m_selecting ? tr("退出多选") : tr("多选…"));
         select->setObjectName(QStringLiteral("selectFiles"));
@@ -1545,7 +1548,7 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             m_pressItem = nullptr;
             if (mouse->button() == Qt::LeftButton && !m_selecting && (mouse->modifiers() & Qt::ControlModifier)) {
                 QListWidgetItem *item = m_items->itemAt(mouse->position().toPoint());
-                if (item && !item->data(FileBrowserDelegate::kIdRole).toString().isEmpty()) {
+                if (item) {
                     item->setSelected(true);
                     setSelecting(true);
                 }
@@ -1618,7 +1621,7 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             openFolder(FileStore::folderParent(m_folder));
             return true;
         }
-        if (key->key() == Qt::Key_Escape && (m_selecting || !selectedFileIds().isEmpty())) {
+        if (key->key() == Qt::Key_Escape && (m_selecting || !m_items->selectedItems().isEmpty())) {
             setSelecting(false);
             return true;
         }
@@ -1969,14 +1972,18 @@ void FilePanel::removeFolder(const QString &folder)
 {
     if (removeSourceFolder(folder))
         return;
-    const QString prefix = folder + QLatin1Char('/');
-    QStringList fileIds;
+    removeAreaItems({folder}, {});
+}
+
+void FilePanel::removeAreaItems(const QStringList &folders, const QStringList &ids)
+{
+    QStringList fileIds = ids;
     QStringList caches;
     int saved = 0;
     int modified = 0;
     for (int i = 0; i < m_store->count(); ++i) {
         const FileEntry &entry = m_store->at(i);
-        if (entry.folder != folder && !entry.folder.startsWith(prefix))
+        if (!inSelection(entry.folder, folders))
             continue;
         fileIds.append(entry.id);
         if (!entry.remote.isEmpty()) {
@@ -1992,11 +1999,15 @@ void FilePanel::removeFolder(const QString &folder)
     }
     QStringList nested;
     for (const QString &f : m_store->folders())
-        if (f == folder || f.startsWith(prefix))
+        if (inSelection(f, folders))
             nested.append(f);
 
+    const auto folder = folders.first();
     QString text;
-    if (!fileIds.isEmpty()) {
+    if (folders.size() > 1 || !ids.isEmpty() || isSourceFolder(folder)) {
+        text = tr("从文件区移除选中的 %1 个文件夹和 %2 个文件？含子目录共 %3 个文件。关联和在线目录将断开，电脑和云端的原文件不受影响。")
+                   .arg(folders.size()).arg(ids.size()).arg(fileIds.size());
+    } else if (!fileIds.isEmpty()) {
         text = tr("删除文件夹「%1」？\n文件夹及其中 %n 个文件将从文件区移除，电脑上的原文件不受影响。", nullptr,
                   int(fileIds.size()))
                    .arg(FileStore::folderName(folder));
@@ -2019,7 +2030,8 @@ void FilePanel::removeFolder(const QString &folder)
     if (box.clickedButton() != confirm)
         return;
 
-    cancelRemoteSyncs(folder);
+    for (const auto &root : folders)
+        cancelRemoteSyncs(root);
     std::sort(nested.begin(), nested.end(), [](const QString &a, const QString &b) {
         return FileStore::folderDepth(a) > FileStore::folderDepth(b);
     });
@@ -2032,8 +2044,9 @@ void FilePanel::removeFolder(const QString &folder)
             m_lastRefresh.remove(f);
         }
     }
-    remapFolderViews(folder);
-    if (m_folder == folder || m_folder.startsWith(prefix))
+    for (const auto &root : folders)
+        remapFolderViews(root);
+    if (inSelection(m_folder, folders))
         m_folder = FileStore::folderParent(folder);
     m_store->notifyListingChanged();
     for (const QString &cache : std::as_const(caches)) {
@@ -2354,10 +2367,55 @@ void FilePanel::checksumFolder(const QString &folder)
         downloadForChecksum(ids, 0, [this, folder] { emit checksumFolderRequested(folder); });
     };
 
-    if (!m_store->isOnlineFolder(folder)) {
-        finish();
+    prepareChecksumFolders({folder}, finish);
+}
+
+void FilePanel::checksumSelected()
+{
+    const auto ids = selectedFileIds();
+    const auto roots = selectedFolders();
+    if (roots.isEmpty()) {
+        if (!ids.isEmpty())
+            checksumFiles(ids);
         return;
     }
+    QStringList online;
+    for (const auto &root : roots)
+        if (m_store->isOnlineFolder(root))
+            online.append(root);
+    for (const auto &folder : m_store->folders())
+        if (inSelection(folder, roots) && m_store->isSourceRoot(folder) && m_store->isOnlineFolder(folder)
+            && !online.contains(folder))
+            online.append(folder);
+    if (!online.isEmpty() && QMessageBox::question(this, tr("校验…"),
+            tr("校验会下载所选目录及其子目录中尚未缓存的在线文件，继续吗？"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+        return;
+    prepareChecksumFolders(online, [this, ids, roots] {
+        QStringList files = ids;
+        for (int i = 0; i < m_store->count(); ++i) {
+            const auto &entry = m_store->at(i);
+            if (inSelection(entry.folder, roots))
+                files.append(entry.id);
+        }
+        files.removeDuplicates();
+        if (files.isEmpty())
+            showMessage(tr("所选文件夹中没有可校验的文件"));
+        else
+            checksumFiles(files);
+    });
+}
+
+void FilePanel::prepareChecksumFolders(QStringList folders, std::function<void()> done)
+{
+    while (!folders.isEmpty() && !m_store->isOnlineFolder(folders.first()))
+        folders.removeFirst();
+    if (folders.isEmpty()) {
+        done();
+        return;
+    }
+    const auto folder = folders.takeFirst();
+    const auto finish = [this, folders, done] { prepareChecksumFolders(folders, done); };
 
     // 子文件夹本身不直接记在线位置，用 onlineFolderRef 拼出它对应的在线路径
     const RemoteRef ref = RemoteRef::parse(m_store->onlineFolderRef(folder));
@@ -2984,21 +3042,21 @@ QStringList FilePanel::selectedFileIds() const
     return ids;
 }
 
-QStringList FilePanel::visibleFileIds() const
+QStringList FilePanel::selectedFolders() const
 {
-    QStringList ids;
-    for (int i = 0; i < m_items->count(); ++i) {
-        const QString id = m_items->item(i)->data(FileBrowserDelegate::kIdRole).toString();
-        if (!id.isEmpty())
-            ids.append(id);
+    QStringList folders;
+    for (auto *item : m_items->selectedItems()) {
+        const auto path = item->data(FileBrowserDelegate::kFolderRole).toString();
+        if (!path.isEmpty())
+            folders.append(path);
     }
-    return ids;
+    return folders;
 }
 
 void FilePanel::setSelecting(bool on)
 {
     if (m_selecting == on) {
-        if (!on && !selectedFileIds().isEmpty()) {
+        if (!on && !m_items->selectedItems().isEmpty()) {
             m_items->clearSelection();
             refreshSelection();
         }
@@ -3013,27 +3071,32 @@ void FilePanel::setSelecting(bool on)
 
 void FilePanel::refreshSelection()
 {
-    const QStringList selected = selectedFileIds();
-    const QStringList visible = visibleFileIds();
-    const int count = int(selected.size());
+    const int count = int(m_items->selectedItems().size());
     const bool showBar = m_selecting || count > 1;
     m_normalBar->setVisible(!showBar);
     m_selectBar->setVisible(showBar);
 
-    const bool allVisibleSelected = !visible.isEmpty() && count == int(visible.size());
+    const bool allVisibleSelected = count > 0 && count == m_items->count();
     m_selectAll->setText(allVisibleSelected ? tr("全不选") : tr("全选"));
-    m_selectAll->setEnabled(!visible.isEmpty());
+    m_selectAll->setEnabled(m_items->count() > 0);
+    m_checksumSelected->setEnabled(count > 0);
     m_moveSelected->setEnabled(count > 0);
     m_deleteSelected->setEnabled(count > 0);
-    const bool allStore = count > 0 && count == m_store->count();
-    m_deleteSelected->setText(allStore ? tr("全部删除") : count > 0 ? tr("删除 %1 个").arg(count) : tr("删除"));
+    m_deleteSelected->setText(count > 0 ? tr("删除 %1 个").arg(count) : tr("删除"));
 }
 
 void FilePanel::moveSelected()
 {
     const QStringList ids = selectedFileIds();
-    if (ids.isEmpty())
+    const QStringList roots = selectedFolders();
+    if (ids.isEmpty() && roots.isEmpty())
         return;
+    for (const auto &root : roots) {
+        if (isSourceFolder(root) && !m_store->isSourceRoot(root)) {
+            QMessageBox::information(this, tr("移动到"), tr("关联或在线目录中的子文件夹不能在文件区中移动。"));
+            return;
+        }
+    }
     // 只有导入的零散文件能挪，且只能挪进普通文件夹(关联 / 在线文件夹里是真实文件)
     if (std::any_of(ids.cbegin(), ids.cend(), [this](const QString &id) { return m_areaOps->fileKind(id) != FileAreaOps::Kind::Loose; })) {
         QMessageBox::information(this, tr("移动到"), tr("关联文件夹、在线文件夹中的文件是真实文件，不能在文件区中移动。"
@@ -3043,7 +3106,7 @@ void FilePanel::moveSelected()
     QMenu menu(this);
     QStringList folders = m_store->folders();
     folders.removeAll(QString());
-    folders.erase(std::remove_if(folders.begin(), folders.end(), [this](const QString &f) { return m_store->isSourceFolder(f); }),
+    folders.erase(std::remove_if(folders.begin(), folders.end(), [this, &roots](const QString &f) { return m_store->isSourceFolder(f) || inSelection(f, roots); }),
                   folders.end());
     for (const QString &folder : std::as_const(folders)) {
         const QString shown = QString(FileStore::folderDepth(folder) * 2, QLatin1Char(' ')) + FileStore::folderName(folder);
@@ -3069,29 +3132,46 @@ void FilePanel::moveSelected()
             return;
         }
     }
-    for (const QString &id : ids)
-        m_store->moveToFolder(id, target);
+    // 先检查整批目标，避免出现同名冲突时只移走了一部分。
+    const auto existing = m_store->folders();
+    if (isSourceFolder(target) || (!target.isEmpty() && !existing.contains(target)))
+        return;
+    for (const auto &root : roots) {
+        const auto name = FileStore::folderName(root);
+        const auto dest = target.isEmpty() ? name : target + '/' + name;
+        if (!existing.contains(root) || (isSourceFolder(root) && !m_store->isSourceRoot(root)))
+            return;
+        if (dest != root && existing.contains(dest)) {
+            QMessageBox::warning(this, tr("未移动"), tr("那里已经有一个叫「%1」的文件夹了").arg(name));
+            return;
+        }
+    }
+    {
+        const QSignalBlocker blocker(m_store);
+        for (const auto &root : roots) {
+            if (FileStore::folderParent(root) == target)
+                continue;
+            const auto name = FileStore::folderName(root);
+            cancelRemoteSyncs(root);
+            if (m_store->moveFolder(root, target))
+                followFolderRename(root, target.isEmpty() ? name : target + '/' + name);
+        }
+        for (const auto &id : ids)
+            m_store->moveToFolder(id, target);
+    }
+    setSelecting(false);
+    m_store->notifyListingChanged();
 }
 
 void FilePanel::deleteSelected()
 {
-    const QStringList ids = selectedFileIds();
-    if (ids.isEmpty())
+    const auto ids = selectedFileIds();
+    const auto roots = selectedFolders();
+    if (roots.isEmpty() && ids.isEmpty())
         return;
-    if (std::any_of(ids.cbegin(), ids.cend(), [this](const QString &id) { return m_areaOps->fileKind(id) != FileAreaOps::Kind::Loose; })) {
-        deleteFiles(ids);  // 有关联 / 在线文件：删真实文件，单独确认
-        setSelecting(false);
-        return;
-    }
-    const bool all = int(ids.size()) == m_store->count();
-    const QString question =
-        all ? tr("从文件区移除全部 %1 个文件，文件夹也一起清掉？电脑上的文件不会删").arg(m_store->count())
-            : tr("从文件区移除选中的 %1 个文件？电脑上的文件不会删").arg(ids.size());
-    if (QMessageBox::question(this, all ? tr("全部删除") : tr("移除文件"), question) != QMessageBox::Yes)
-        return;
-    if (all)
-        m_store->clear();
+    if (roots.isEmpty() || isSourceFolder(FileStore::folderParent(roots.first())))
+        deleteFiles(ids, roots);
     else
-        m_store->removeFiles(ids);
+        removeAreaItems(roots, ids);
     setSelecting(false);
 }
