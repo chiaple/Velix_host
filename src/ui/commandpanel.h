@@ -11,6 +11,7 @@
 
 #include "comm/modbus.h"
 
+class ElidedLabel;
 class QFrame;
 class QLabel;
 class QPushButton;
@@ -36,6 +37,7 @@ public:
 
     // 停掉所有循环发送(断开连接时主窗口调用)
     void stopAllLoops();
+    void rebaseModbusCommands(int from, int to);
     CommandLoop *loop() const { return m_loop; }
     // Modbus 指令的表单里列哪些测点(主窗口接到 Modbus 连接的读取列表)
     void setModbusPoints(std::function<QList<Modbus::Point>()> points, std::function<int()> base = {})
@@ -98,6 +100,8 @@ private:
     QFrame *m_dropLine;    // 拖动时表示"放在这里"的一条蓝线
 
     QList<Entry> m_entries;
+    QHash<QString, ElidedLabel *> m_modbusLabels;
+    bool m_rebaseOnly = false;
     QHash<QString, QPushButton *> m_loopButtons;  // 指令编号 → 它那一行的「循环」按钮
     QSet<QString> m_collapsed;                    // 折叠起来的组(只在这次运行里记着)
 

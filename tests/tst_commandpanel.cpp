@@ -31,6 +31,7 @@ private slots:
     void loopButtonFollowsState();
     void narrowPanelKeepsButtonsVisible();
     void modbusCommandParts();
+    void rebaseKeepsRows();
     void modbusFormatInDialog();
 };
 
@@ -207,6 +208,40 @@ void TestCommandPanel::narrowPanelKeepsButtonsVisible()
 }
 
 // Modbus 表单：命令拆成表单的几项、再拼回去；手写的复杂命令拆不了
+void TestCommandPanel::rebaseKeepsRows()
+{
+    CommandStore store;
+    Command cmd;
+    cmd.format = Command::Format::Modbus;
+    cmd.content = "W 6403 1";
+    const auto id = store.add(cmd);
+    cmd.content = "R 6402 1";
+    store.add(cmd);
+    const auto other = addCommand(store, "unchanged");
+    CommandPanel panel(&store);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *handle = handleOf(panel, id);
+    auto *otherHandle = handleOf(panel, other);
+    QVERIFY(handle && otherHandle);
+    QSignalSpy changed(&store, &CommandStore::changed);
+    panel.rebaseModbusCommands(0, 1);
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(store.at(0).content, QString("W 6404 1"));
+    QCOMPARE(store.at(1).content, QString("R 6403 1"));
+    QCOMPARE(handleOf(panel, id), handle);
+    QCOMPARE(handleOf(panel, other), otherHandle);
+    for (auto *label : handle->parentWidget()->findChildren<QLabel *>()) {
+        if (label->property("role") == "commandContent") {
+            QCOMPARE(label->toolTip(), store.at(0).content);
+            panel.rebaseModbusCommands(1, 0);
+            QCOMPARE(label->toolTip(), QString("W 6403 1"));
+            return;
+        }
+    }
+    QFAIL("Missing command content");
+}
+
 void TestCommandPanel::modbusCommandParts()
 {
     ModbusCommandEditor::Parts parts;

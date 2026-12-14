@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -41,7 +42,7 @@ struct CommandRequest
 bool parseCommand(const QString &line, const QList<Point> &points, CommandRequest *out, QString *error,
                   int addressBase = 0);
 // 切换地址基准时只转换指令目标，保留站号、值、占位符和显式地址。
-QString rebaseCommand(const QString &line, const QList<Point> &points, int from, int to);
+QString rebaseCommand(const QString &line, const QSet<QString> &pointNames, int from, int to);
 // 读的应答数据 -> 值(已乘倍率、加偏移；hex 的按 0x1234 写)
 QStringList decodeRead(const CommandRequest &request, const QByteArray &data);
 // 值的写法：整数原样，小数最多 10 位有效数字

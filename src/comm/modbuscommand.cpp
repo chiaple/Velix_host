@@ -3,7 +3,6 @@
 #include <QCoreApplication>
 #include <QRegularExpression>
 
-#include <algorithm>
 #include <cmath>
 
 namespace Modbus {
@@ -91,16 +90,13 @@ static bool isModscanAddress(const QString &target)
            && !target.startsWith(QLatin1String("0x"), Qt::CaseInsensitive);
 }
 
-QString rebaseCommand(const QString &line, const QList<Point> &points, int from, int to)
+QString rebaseCommand(const QString &line, const QSet<QString> &pointNames, int from, int to)
 {
     static const QRegularExpression head(QStringLiteral(R"(^\s*[RW]\d{0,2}\s+(?:@\S+\s+)?(\+?[0-9]+)(?=\s|$))"),
                                          QRegularExpression::CaseInsensitiveOption);
     const auto match = head.match(line);
     const auto target = match.captured(1);
-    auto named = [&points](const QString &name) {
-        return std::any_of(points.cbegin(), points.cend(), [&](const Point &p) { return p.name.trimmed() == name; });
-    };
-    if (!match.hasMatch() || from == to || isModscanAddress(target) || named(target))
+    if (!match.hasMatch() || from == to || isModscanAddress(target) || pointNames.contains(target))
         return line;
     bool ok = false;
     const int value = target.toInt(&ok);
@@ -108,7 +104,7 @@ QString rebaseCommand(const QString &line, const QList<Point> &points, int from,
         return line;
     QString replacement = QString::number(value - from + to);
     // + 强制十进制，避免 9999 加一后被当成 10000 这类带区号的地址。
-    if (isModscanAddress(replacement) || named(replacement))
+    if (isModscanAddress(replacement) || pointNames.contains(replacement))
         replacement.prepend('+');
     return QString(line).replace(match.capturedStart(1), match.capturedLength(1), replacement);
 }

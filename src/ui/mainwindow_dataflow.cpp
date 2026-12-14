@@ -15,7 +15,6 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSplitter>
-#include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolButton>
@@ -801,27 +800,8 @@ void MainWindow::connectSending()
     const auto base = [modbusPanel] { return modbusPanel ? modbusPanel->addressBase() : 0; };
     m_commandPanel->setModbusPoints(modbusPoints, base);
     StepDialog::setModbusPoints(modbusPoints, base);
-    if (modbusPanel) {
-        connect(modbusPanel, &ModbusPanel::addressBaseChanged, this, [this, modbusPanel](int from, int to) {
-            bool changed = false;
-            {
-                const QSignalBlocker blocker(m_commands);
-                for (int i = 0; i < m_commands->count(); ++i) {
-                    Command cmd = m_commands->at(i);
-                    if (cmd.format != Command::Format::Modbus)
-                        continue;
-                    const auto converted = Modbus::rebaseCommand(cmd.content, modbusPanel->points(), from, to);
-                    if (cmd.content == converted)
-                        continue;
-                    cmd.content = converted;
-                    m_commands->update(i, cmd);
-                    changed = true;
-                }
-            }
-            if (changed)
-                emit m_commands->changed();
-        });
-    }
+    if (modbusPanel)
+        connect(modbusPanel, &ModbusPanel::addressBaseChanged, m_commandPanel, &CommandPanel::rebaseModbusCommands);
     // 循环发送不走 sendManual：流程运行时每次都弹窗确认没法用。没连接就把循环全停掉
     connect(m_commandPanel, &CommandPanel::loopSendRequested, this, [this](const QByteArray &data, const QString &shown) {
         if (!activeSource()) {

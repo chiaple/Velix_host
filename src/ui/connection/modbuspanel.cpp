@@ -214,8 +214,8 @@ ModbusPanel::ModbusPanel(QWidget *parent)
     m_base->addItem(tr("一基寻址（1-based）"));
     m_base->setToolTip(tr("零基寻址从 0 开始，与 Modbus 报文地址一致。\n一基寻址从 1 开始，与 ModScan 的编号习惯一致。\n仅影响普通十进制读写地址。测点名、完整区号地址、0x 协议地址和 RAW 不变。"));
     connect(m_base, &QComboBox::currentIndexChanged, this, [this](int base) {
+        // 寻址方式不影响 brief()，无需刷新所有连接面板和工作台。
         emit addressBaseChanged(1 - base, base);
-        emit summaryChanged();
     });
     auto *third = new QHBoxLayout;
     third->addWidget(new QLabel(tr("寻址方式"), this));

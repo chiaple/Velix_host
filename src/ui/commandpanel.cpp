@@ -27,6 +27,7 @@
 
 #include "data/commandloop.h"
 #include "data/commandstore.h"
+#include <QSignalBlocker>
 #include "comm/modbuscommand.h"
 #include "data/hexvalue.h"
 #include "ui/elidedlabel.h"
@@ -107,8 +108,47 @@ CommandPanel::CommandPanel(CommandStore *store, QWidget *parent)
     rebuild();
 }
 
+void CommandPanel::rebaseModbusCommands(int from, int to)
+{
+    if (from == to || m_modbusLabels.isEmpty())
+        return;
+
+    QSet<QString> pointNames;
+    if (m_modbusPoints) {
+        const auto points = m_modbusPoints();
+        for (const auto &point : points)
+            pointNames.insert(point.name.trimmed());
+    }
+    bool changed = false;
+    {
+        const QSignalBlocker blocker(m_store);
+        for (int i = 0; i < m_store->count(); ++i) {
+            const Command &current = m_store->at(i);
+            if (current.format != Command::Format::Modbus)
+                continue;
+            const auto content = Modbus::rebaseCommand(current.content, pointNames, from, to);
+            if (current.content == content)
+                continue;
+            Command cmd = current;
+            cmd.content = content;
+            m_store->update(i, cmd);
+            if (auto *label = m_modbusLabels.value(cmd.id))
+                label->setFullText(content);
+            changed = true;
+        }
+    }
+    if (changed) {
+        // 本面板已就地更新，只通知其他指令使用者，保留行控件和滚动位置。
+        m_rebaseOnly = true;
+        emit m_store->changed();
+        m_rebaseOnly = false;
+    }
+}
+
 void CommandPanel::rebuild()
 {
+    if (std::exchange(m_rebaseOnly, false))
+        return;
     if (m_dragging)
         finishDrag(false);  // 拖到一半指令变了(比如导入配置)：取消这次拖动
     if (std::exchange(m_reorderOnly, false) && reorderRows())
@@ -125,6 +165,7 @@ void CommandPanel::rebuild()
         delete item;
     }
     m_entries.clear();
+    m_modbusLabels.clear();
     m_loopButtons.clear();
 
     // 有分组时按组分段，每段前面一个组标题；一个组都没有(全是未分组)就跟以前一样不显示标题
@@ -276,6 +317,8 @@ QWidget *CommandPanel::createRow(int index)
     // 内容也是窄了末尾变「…」，后面紧跟标签
     auto *content = new ElidedLabel(command.content, row);
     content->setProperty("role", "commandContent");
+    if (modbus)
+        m_modbusLabels.insert(id, content);
     content->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     // 「循环」：按下去每隔 intervalMs 发一次，再按一下停。checkable：按钮能保持按下的状态，跟开关一样
