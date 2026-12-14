@@ -1251,7 +1251,8 @@ QHeaderView::section {
 
 /* 通道列表：表头文字跟下面的数据上下对齐。格子的字离边 9px(QTableView::item 的 6px + 格子自己留的 3px 焦点框边)，
  * 表头左右也留 9px */
-QTableView#channelTable QHeaderView::section {
+QTableView#channelTable QHeaderView::section,
+QTableView#channelTemplateTable QHeaderView::section {
     padding: 6px 9px;
 }
 

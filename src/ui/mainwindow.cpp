@@ -1088,6 +1088,9 @@ void MainWindow::setupCentralArea()
         if (const auto *current = profiles->profile(profiles->current())) {
             m_savedAliases = current->names;
             m_savedUnits = current->units;
+        } else if (profiles->current().isEmpty()) {
+            m_savedAliases.clear();
+            m_savedUnits.clear();
         }
     });
     channelPanel->setTimeWindow(m_workspace->timeWindow());  // 设了 Δt 时列表里多一行「帧间隔」

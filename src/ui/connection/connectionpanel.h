@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QCheckBox>
+#include <QHBoxLayout>
+#include <QLineEdit>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -43,6 +46,51 @@ public:
     virtual QString channelLayout() const { return {}; }
     // 设备每一路的地址(Modbus：寄存器 45404 这种)，侧边栏、参数表单独一列显示，跟名字分开。没有就返回空
     virtual QStringList channelAddresses() const { return {}; }
+
+    // 只在连接成功时发送一行，换行由这里统一追加。
+    QByteArray startupQuery() const
+    {
+        if (!m_staticQuery || !m_staticQuery->isChecked())
+            return {};
+        const QString command = m_queryCommand->text().trimmed();
+        if (command.isEmpty() || command.contains('\r') || command.contains('\n') || command.contains(QChar::Null))
+            return {};
+        return command.toUtf8() + "\r\n";
+    }
+
+protected:
+    QHBoxLayout *staticQueryRow()
+    {
+        auto *row = new QHBoxLayout;
+        m_staticQuery = new QCheckBox(tr("连接后自动查询设备信息"), this);
+        m_staticQuery->setObjectName("queryStaticOnConnect");
+        m_staticQuery->setToolTip(tr("连接成功后发送一次查询指令。需要下位机支持。\n"
+                                     "默认指令 ?INFO 可获取设备代号、通道名称和单位、采样间隔及静态参数。"));
+        m_queryCommand = new QLineEdit(QStringLiteral("?INFO"), this);
+        m_queryCommand->setObjectName("staticQueryCommand");
+        m_queryCommand->setPlaceholderText(tr("查询指令"));
+        m_queryCommand->setToolTip(tr("输入下位机支持的查询指令，默认使用 ?INFO。发送时自动追加 CRLF。"));
+        m_queryCommand->setEnabled(false);
+        connect(m_staticQuery, &QCheckBox::toggled, m_queryCommand, &QWidget::setEnabled);
+        row->addWidget(m_staticQuery);
+        row->addWidget(m_queryCommand, 1);
+        return row;
+    }
+
+    void setQueryConnected(bool connected)
+    {
+        m_staticQuery->setEnabled(!connected);
+        m_queryCommand->setEnabled(!connected && m_staticQuery->isChecked());
+    }
+
+    void loadQuerySettings(const QJsonObject &settings, bool sameEndpoint)
+    {
+        m_queryCommand->setText(settings.value("staticQueryCommand").toString(QStringLiteral("?INFO")));
+        m_staticQuery->setChecked(sameEndpoint && settings.value("queryStaticOnConnect").toBool());
+    }
+
+    QCheckBox *m_staticQuery = nullptr;
+    QLineEdit *m_queryCommand = nullptr;
 
 signals:
     void message(const QString &text);  // 要在命令行里提示一句(比如参数没改成功)

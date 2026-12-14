@@ -64,6 +64,9 @@ public:
     // 静态通道：按名字更新(没有就在最后建一个)，返回新建了哪几个的名字
     QStringList setStaticValues(const QList<ChannelMeta> &names, const QList<float> &values);
     int staticChannelCount() const;
+    void beginStaticSession(const QString &endpoint);
+    void endStaticSession();
+    void identifyStaticDevice(const QString &id);
     // 存进布局 / 重连前记下：[{"name", "unit", "value", "slot"}]；恢复时按 slot 放回原位(值标成「上次的」)。
     // 要在 function 恢复之前调，通道编号才都对得上
     QJsonArray staticChannelsJson() const;
@@ -111,12 +114,8 @@ public:
     void appendFrames(const QList<QList<float>> &frames);
     void appendFlatFrames(const float *data, int frameCount, int channels);
     void applyMeta(const QList<ChannelMeta> &meta);
-    // 设备上次用 #CH 发的通道名、单位(按第几路)。存进布局，重开软件、连上时错过了那一行，
-    // 新建的设备通道先用它(还是以设备再发的 #CH 为准，用户改的名字优先)。CSV、自定义协议的通道名不算
-    void rememberDeviceMeta(const QList<ChannelMeta> &meta) { m_rememberedMeta = meta; }
-    const QList<ChannelMeta> &rememberedDeviceMeta() const { return m_rememberedMeta; }
-    // 读布局时：记下来，已经有的、还是默认名字(CH0、CH1……)的设备通道也套上
-    void setRememberedDeviceMeta(const QList<ChannelMeta> &meta);
+    // 新连接不沿用上次的设备名称和单位。模板、静态通道和计算通道独立保留。
+    void clearDeviceMeta();
     void clear();  // 清空数据，保留通道
     void reset();  // 连通道一起删掉，从零开始(换了一种数据源时用)。用户改的名字留着
 
@@ -139,7 +138,9 @@ public:
     QString alias(int index) const { return m_aliases.value(index); }
     // 全部用户改的名字(编号 → 名字)，存布局、读布局用
     QHash<int, QString> aliases() const { return m_aliases; }
-    void setAliases(const QHash<int, QString> &aliases);
+    void setAliases(const QHash<int, QString> &aliases, int templateCount = 0);
+    // 独立模板内的空白字段保持空白，模板外的通道仍使用设备值。
+    bool usesTemplate(int index) const;
 
     // 用户给通道改单位。单位空 = 不用自己的单位了，恢复设备/协议给的单位。
     // 和名字一样按通道编号记着，设备重新发 #CH / 换数据源都不会盖掉
@@ -160,13 +161,21 @@ signals:
     void virtualChannelInserted(int index);
 
 private:
+    void clearStaticChannels();
+    void removeOverridesAt(int index);
     void ensureChannels(int count);
     void refreshName(int index);  // 按"用户改的 → 设备给的"重新定显示的名字
     void refreshUnit(int index);  // 按"用户改的 → 设备/协议给的"重新定显示的单位
     void invalidateNameIndex() { m_nameIndexValid = false; }
 
+    QString m_staticEndpoint;
+    QString m_staticDeviceId;
+    bool m_awaitingDeviceId = false;
+    // 重连后 #VAL 可能先于 #ID，暂存本次各项的最新值，确认换板时重新应用。
+    QList<ChannelMeta> m_pendingStaticNames;
+    QList<float> m_pendingStaticValues;
+    int m_templateCount = 0;
     QHash<int, QString> m_aliases;
-    QList<ChannelMeta> m_rememberedMeta;  // 见 rememberDeviceMeta  // QHash：键 → 值的表，跟 Python 的 dict 一样
     QHash<int, QString> m_units;    // 用户改的单位，键是通道编号
     std::vector<Channel> m_channels;
     std::vector<int> m_actualIndices;

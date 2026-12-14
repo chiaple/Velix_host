@@ -19,6 +19,7 @@
 #include "comm/streamdecoder.h"
 #include "comm/textlineparser.h"
 #include "data/channelstore.h"
+#include "data/channelprofiles.h"
 #include "data/commandstore.h"
 #include "data/frameratemeter.h"
 #include "data/gridplacement.h"
@@ -86,6 +87,8 @@ private slots:
     void storeKeepsUserUnits();
     void virtualChannelComputes();
     void staticChannels();
+    void staticDeviceLifecycle();
+    void staticModeSwitch();
     void lateIdleTimerKeepsPartialFrame();
     void damagedDescriptorLinesRejected();
     void framesBeforeDescriptorComeFirst();
@@ -905,6 +908,97 @@ void TestStreamDecoder::staticChannels()
     for (int i = 0; i < ChannelStore::kMaxStaticChannels + 10; ++i)
         many.setStaticValues({{QStringLiteral("v%1").arg(i), QString()}}, {float(i)});
     QCOMPARE(many.staticChannelCount(), ChannelStore::kMaxStaticChannels);
+}
+
+void TestStreamDecoder::staticModeSwitch()
+{
+    ChannelStore store(100);
+    StreamDecoder decoder;
+    ChannelProfiles profiles;
+    profiles.setAll({{"有感", {{}, {}, "Velix-老板子", 2}}, {"无感", {{}, {}, "Velix-老板子-无感", 3}}}, {}, &store);
+    connect(&decoder, &StreamDecoder::deviceIdReceived, &store, [&](const QString &id) {
+        store.identifyStaticDevice(id);
+        profiles.receiveDeviceId(id, &store);
+    });
+    connect(&decoder, &StreamDecoder::staticValuesReceived, &store, &ChannelStore::setStaticValues);
+    store.beginStaticSession("serial");
+    profiles.beginConnection(&store);
+    decoder.feed("#ID Velix-老板子\r\n#CH Ia[A],Ib[A]\r\n#DT 800us\r\n"
+                 "#VAL 状态=2,极对数=7,Rs[Ω]=0.0700,Ls[µH]=200.0\r\n");
+    QCOMPARE(profiles.current(), QString("有感"));
+    QCOMPARE(store.staticChannelCount(), 4);
+    QSignalSpy removed(&store, &ChannelStore::virtualChannelRemoved);
+    decoder.feed("#ID Velix-老板子-无感\r\n#CH Ia[A],Ib[A],角度[rad]\r\n#DT 800us\r\n#VAL 状态=3\r\n");
+    QCOMPARE(profiles.current(), QString("无感"));
+    QCOMPARE(store.staticChannelCount(), 4);
+    QCOMPARE(store.latestValue(0), 3.0f);
+    QCOMPARE(store.latestValue(1), 7.0f);
+    QCOMPARE(store.latestValue(2), 0.07f);
+    decoder.feed("#ID Velix-老板子\r\n#VAL 状态=0\r\n");
+    QCOMPARE(profiles.current(), QString("有感"));
+    QCOMPARE(store.latestValue(0), 0.0f);
+    QCOMPARE(store.latestValue(3), 200.0f);
+    QCOMPARE(removed.size(), 0);
+}
+
+void TestStreamDecoder::staticDeviceLifecycle()
+{
+    ChannelStore store(100);
+    StreamDecoder decoder;
+    decoder.setMode(StreamDecoder::Mode::JustFloatOnly);
+    connect(&decoder, &StreamDecoder::deviceIdReceived, &store, &ChannelStore::identifyStaticDevice);
+    connect(&decoder, &StreamDecoder::staticValuesReceived, &store, &ChannelStore::setStaticValues);
+    store.beginStaticSession("port1");
+    store.setAlias(0, "波形");
+    decoder.feed("#ID boardA\n#VAL 速度[rpm]=20,故障=0\n");
+    QCOMPARE(store.staticChannelCount(), 2);
+    QCOMPARE(store.channel(0).name, QString("速度"));
+    store.appendFrames({{1}});
+    QCOMPARE(store.channel(2).name, QString("波形"));
+    store.addVirtualChannel("计算", "V", Qt::red);
+    store.endStaticSession();
+    QVERIFY(store.channel(0).stale);
+    QCOMPARE(store.latestValue(0), 20.0f);
+    store.beginStaticSession("port1");
+    decoder.feed("#ID boardA\n#VAL 速度=30\n#ID boardA\n");
+    QVERIFY(!store.channel(0).stale);
+    QVERIFY(store.channel(1).stale);
+    QCOMPARE(store.channel(0).unit, QString("rpm"));
+    QCOMPARE(store.latestValue(0), 30.0f);
+    const auto saved = store.staticChannelsJson();
+    store.endStaticSession();
+    store.beginStaticSession("port1");
+    decoder.feed("#VAL 速度=40,温度=25\n#VAL 速度=41\n#ID boardB\n");
+    QCOMPARE(store.staticChannelCount(), 2);
+    QCOMPARE(store.actualChannelIndex(0), 0);
+    QCOMPARE(store.alias(0), QString("波形"));
+    QCOMPARE(store.latestValue(0), 1.0f);
+    QCOMPARE(store.channel(1).name, QString("计算"));
+    QCOMPARE(store.channel(2).name, QString("速度"));
+    QVERIFY(store.channel(2).unit.isEmpty());
+    QCOMPARE(store.latestValue(2), 41.0f);
+    QCOMPARE(store.channel(3).name, QString("温度"));
+    decoder.feed("#ID boardC\n");
+    QCOMPARE(store.staticChannelCount(), 2);  // 同一条连接切模式
+    store.endStaticSession();
+    store.beginStaticSession("port1");
+    decoder.feed("#ID boardD\n");  // 重新连接后确认换板
+    QCOMPARE(store.staticChannelCount(), 0);
+    QCOMPARE(store.count(), 2);
+
+    ChannelStore restored(100);
+    restored.restoreStaticChannels(saved);
+    restored.beginStaticSession("port1");
+    restored.identifyStaticDevice("boardA");
+    QCOMPARE(restored.staticChannelCount(), 2);
+    restored.endStaticSession();
+    restored.beginStaticSession("port2");
+    QCOMPARE(restored.staticChannelCount(), 0);
+    restored.setStaticValues({{"模式", ""}}, {1});
+    restored.endStaticSession();
+    restored.beginStaticSession("port2");
+    QCOMPARE(restored.staticChannelCount(), 1);
+    QVERIFY(restored.channel(0).stale);
 }
 
 void TestStreamDecoder::virtualChannelComputes()

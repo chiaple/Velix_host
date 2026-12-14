@@ -1,5 +1,5 @@
 #include "ui/channelprofilesdialog.h"
-#include "ui/channellistmodel.h"
+#include <QSpinBox>
 
 #include <QDialogButtonBox>
 #include <QFile>
@@ -11,6 +11,7 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
@@ -20,12 +21,164 @@
 #include "data/channelstore.h"
 #include "ui/helptext.h"
 
+namespace {
+
+enum Column { Number, Name, Unit, ColumnCount };
+
+void setupTable(QTableWidget *table)
+{
+    table->setObjectName("channelTemplateTable");
+    table->setHorizontalHeaderLabels({QObject::tr("通道序号"), QObject::tr("通道名称"), QObject::tr("单位")});
+    table->verticalHeader()->hide();
+    table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    table->horizontalHeader()->setSectionResizeMode(Name, QHeaderView::Stretch);
+    table->setColumnWidth(Number, 100);
+    table->setColumnWidth(Unit, 115);
+}
+
+void clearTable(QTableWidget *table)
+{
+    for (int row = 0; row < table->rowCount(); ++row) {
+        table->item(row, Name)->setText({});
+        table->item(row, Unit)->setText({});
+    }
+}
+
+QSpinBox *addCountField(QHBoxLayout *layout, QWidget *parent)
+{
+    auto *count = new QSpinBox(parent);
+    count->setObjectName("templateChannelCount");
+    count->setRange(1, ChannelStore::kMaxChannels);
+    count->setKeyboardTracking(false);
+    count->setToolTip(QObject::tr("离线时按此数量预览，连接后显示设备实际通道数"));
+    layout->addWidget(new QLabel(QObject::tr("通道数量"), parent));
+    layout->addWidget(count);
+    return count;
+}
+
+// 调小后再调大，保存前仍能恢复刚才输入的名称和单位。
+void resizeRows(QTableWidget *table, int count, const ChannelStore *store, const ChannelProfiles::Profile &profile)
+{
+    while (table->rowCount() < count) {
+        const int row = table->rowCount();
+        table->insertRow(row);
+        auto *number = new QTableWidgetItem(ChannelStore::defaultAddress(row));
+        number->setFlags(Qt::ItemIsEnabled);
+        const int key = profile.channelCount ? row : ChannelProfiles::slotForRow(*store, row);
+        table->setItem(row, Number, number);
+        table->setItem(row, Name, new QTableWidgetItem(profile.names.value(key)));
+        table->setItem(row, Unit, new QTableWidgetItem(profile.units.value(key)));
+    }
+    for (int row = 0; row < table->rowCount(); ++row)
+        table->setRowHidden(row, row >= count);
+}
+
+void readTable(QTableWidget *table, ChannelProfiles::Profile &profile)
+{
+    for (int row = 0; row < profile.channelCount; ++row) {
+        const QString name = table->item(row, Name)->text().trimmed();
+        const QString unit = table->item(row, Unit)->text().trimmed();
+        if (!name.isEmpty())
+            profile.names.insert(row, name);
+        if (!unit.isEmpty())
+            profile.units.insert(row, unit);
+    }
+}
+
+bool editNewTemplate(QWidget *parent, ChannelStore *store, const QMap<QString, ChannelProfiles::Profile> &profiles,
+                     const ChannelProfiles &source, QString &name, ChannelProfiles::Profile &profile)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QObject::tr("新建通道模板"));
+    dialog.resize(660, 460);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *title = new QHBoxLayout;
+    auto *edit = new QLineEdit(&dialog);
+    edit->setObjectName("templateName");
+    title->addWidget(new QLabel(QObject::tr("模板名称"), &dialog));
+    title->addWidget(edit, 1);
+    auto *count = addCountField(title, &dialog);
+    layout->addLayout(title);
+    // 新模板不抢占已有绑定。设备代号仅在未绑定时自动带入。
+    const auto deviceId = source.deviceId();
+    bool available = !deviceId.isEmpty() && !profiles.contains(deviceId);
+    for (const auto &existing : profiles)
+        if (existing.deviceId == deviceId)
+            available = false;
+    if (available) {
+        profile.deviceId = deviceId;
+        auto *label = new QLabel(&dialog);
+        label->setTextFormat(Qt::PlainText);
+        label->setText(QObject::tr("匹配设备 #ID  %1").arg(deviceId));
+        layout->addWidget(label);
+    }
+    auto *hint = new QLabel(QObject::tr("双击修改名称和单位。保存后，设备更新名称不会改动模板。"), &dialog);
+    hint->setProperty("role", "hint");
+    layout->addWidget(hint);
+    auto *table = new QTableWidget(0, ColumnCount, &dialog);
+    setupTable(table);
+    layout->addWidget(table, 1);
+    const auto current = source.displayedChannels(*store);
+    count->setValue(current.channelCount ? current.channelCount : 8);
+    resizeRows(table, count->value(), store, current);
+    QObject::connect(count, &QSpinBox::valueChanged, &dialog, [&](int rows) {
+        resizeRows(table, rows, store, current);
+    });
+
+    auto *actions = new QHBoxLayout;
+    auto *clear = new QPushButton(QObject::tr("清空"), &dialog);
+    clear->setAutoDefault(false);
+    clear->setObjectName("clearTemplateFields");
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    auto *save = buttons->button(QDialogButtonBox::Save);
+    save->setText(QObject::tr("保存"));
+    save->setProperty("role", "primary");
+    save->setDefault(true);
+    save->setEnabled(false);
+    buttons->button(QDialogButtonBox::Cancel)->setText(QObject::tr("取消"));
+    actions->addWidget(clear);
+    actions->addStretch();
+    actions->addWidget(buttons);
+    layout->addLayout(actions);
+    QObject::connect(clear, &QPushButton::clicked, &dialog, [table] { clearTable(table); });
+    const auto normalHint = hint->text();
+    QObject::connect(edit, &QLineEdit::textChanged, &dialog, [&](const QString &value) {
+        const bool duplicate = profiles.contains(value.trimmed());
+        save->setEnabled(!value.trimmed().isEmpty() && !duplicate);
+        hint->setText(duplicate ? QObject::tr("模板名称已存在，请换一个名称。") : normalHint);
+    });
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    edit->setFocus();
+    if (dialog.exec() != QDialog::Accepted || !save->isEnabled())
+        return false;
+    name = edit->text().trimmed();
+    profile.channelCount = count->value();
+    readTable(table, profile);
+    return true;
+}
+
+} // namespace
+
+void ChannelProfilesDialog::createTemplate(ChannelProfiles *profiles, ChannelStore *store, QWidget *parent)
+{
+    QString name;
+    ChannelProfiles::Profile profile;
+    if (!editNewTemplate(parent, store, profiles->all(), *profiles, name, profile))
+        return;
+    profiles->capture(*store);
+    auto all = profiles->all();
+    all.insert(name, profile);
+    profiles->setAll(all, name, store);
+    profiles->selectTemplate(name, store);
+}
+
 ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelStore *store, QWidget *parent)
     : QDialog(parent)
     , m_profiles(profiles)
     , m_store(store)
     , m_list(new QListWidget(this))
-    , m_table(new QTableWidget(0, 4, this))
+    , m_table(new QTableWidget(0, ColumnCount, this))
     , m_hint(new QLabel(this))
 {
     setWindowTitle(tr("通道模板"));
@@ -33,7 +186,16 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
     m_edited = m_profiles->all();
     m_current = m_profiles->current();
 
-    auto *note = new QLabel(tr("按通道序号保存名称和单位，留空沿用设备默认值。可在侧栏手动切换，也可用设备发送的 #ID 匹配同名模板。"), this);
+    // 只为正在使用的旧模板补齐当前可见值，其他模板不能混入这台设备的数据。
+    auto active = m_edited.find(m_current);
+    if (active != m_edited.end() && !active->independent && !m_profiles->csvPreview()
+        && m_store->actualChannelCount() > 0) {
+        const auto id = active->deviceId;
+        *active = ChannelProfiles::snapshot(*m_store, active->displayCount(*m_store));
+        active->deviceId = id;
+    }
+
+    auto *note = new QLabel(tr("模板按通道序号保存名称和单位。自动模式按设备 #ID 匹配模板。"), this);
     note->setProperty("role", "note");
     note->setWordWrap(true);
     HelpText::attach(note);
@@ -45,7 +207,7 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
     auto *remove = new QPushButton(tr("删除"), this);
     remove->setProperty("role", "danger");
     auto *use = new QPushButton(tr("设为当前模板"), this);
-    use->setToolTip(tr("保存后应用所选模板，设备发送其他 #ID 时将自动切换"));
+    use->setToolTip(tr("保存后应用所选模板，保持选中直到切回自动"));
     auto *copy = new QPushButton(tr("复制"), this);
     auto *importButton = new QPushButton(tr("导入…"), this);
     auto *exportButton = new QPushButton(tr("导出…"), this);
@@ -70,30 +232,35 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
     left->addLayout(listButtons);
     left->addWidget(use);
 
-    m_table->setHorizontalHeaderLabels({tr("通道序号"), tr("设备默认名称"), tr("自定义名称"), tr("单位")});
-    m_table->verticalHeader()->hide();
-    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    auto *more = new QPushButton(tr("＋ 添加通道"), this);
+    setupTable(m_table);
     auto *fromCurrent = new QPushButton(tr("从当前通道导入"), this);
+    fromCurrent->setObjectName("importCurrentChannels");
     fromCurrent->setToolTip(tr("将当前通道的名称和单位填入所选模板"));
     auto *clear = new QPushButton(tr("清空"), this);
+    clear->setObjectName("clearTemplateFields");
     m_hint->setProperty("role", "hint");
     m_hint->setWordWrap(true);
+    m_deviceIdEdit = new QLineEdit(this);
+    m_deviceIdEdit->setObjectName(QStringLiteral("templateDeviceId"));
+    m_deviceIdEdit->setPlaceholderText(tr("留空时默认按模板名称匹配，建议填写简短英文代号"));
+    auto *idRow = new QHBoxLayout;
+    idRow->addWidget(new QLabel(tr("匹配 #ID"), this));
+    idRow->addWidget(m_deviceIdEdit, 1);
     auto *tableButtons = new QHBoxLayout;
-    tableButtons->addWidget(more);
+    m_count = addCountField(idRow, this);
     tableButtons->addWidget(fromCurrent);
     tableButtons->addWidget(clear);
     tableButtons->addStretch(1);
     auto *right = new QVBoxLayout;
     right->addWidget(m_hint);
+    right->addLayout(idRow);
     right->addWidget(m_table, 1);
     right->addLayout(tableButtons);
 
-    connect(this, &ChannelProfilesDialog::selectionUpdated, this, [this, more, fromCurrent, clear] {
-        more->setEnabled(!selectedId().isEmpty());
-        clear->setEnabled(more->isEnabled());
-        fromCurrent->setEnabled(more->isEnabled() && m_store->count() > 0);
+    connect(this, &ChannelProfilesDialog::selectionUpdated, this, [this, fromCurrent, clear] {
+        m_count->setEnabled(!selectedId().isEmpty());
+        clear->setEnabled(m_count->isEnabled());
+        fromCurrent->setEnabled(m_count->isEnabled() && (m_store->actualChannelCount() > 0 || m_profiles->previewCount(*m_store) > 0));
     });
     auto *body = new QHBoxLayout;
     body->addLayout(left);
@@ -112,20 +279,16 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
 
     connect(m_list, &QListWidget::currentRowChanged, this, [this] {
         storeTable();
-        m_extraRows = 0;
         loadTable();
     });
     connect(add, &QPushButton::clicked, this, [this] {
-        const QString id = QInputDialog::getText(this, tr("新建通道模板"), tr("模板名称")).trimmed();
-        if (id.isEmpty())
-            return;
-        if (m_edited.contains(id)) {
-            QMessageBox::information(this, tr("新建通道模板"), tr("模板「%1」已存在").arg(id));
-            return;
-        }
         storeTable();
-        m_edited.insert(id, {});
-        refreshList(id);
+        QString name;
+        ChannelProfiles::Profile profile;
+        if (editNewTemplate(this, m_store, m_edited, *m_profiles, name, profile)) {
+            m_edited.insert(name, profile);
+            refreshList(name);
+        }
     });
     auto insertTemplate = [this](QString name, const ChannelProfiles::Profile &profile) {
         while (m_edited.contains(name)) {
@@ -143,8 +306,11 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
         storeTable();
         const auto name = QInputDialog::getText(this, tr("复制通道模板"), tr("模板名称"),
                                                 QLineEdit::Normal, tr("%1 副本").arg(id)).trimmed();
-        if (!name.isEmpty())
-            insertTemplate(name, m_edited.value(id));
+        if (!name.isEmpty()) {
+            ChannelProfiles::Profile copyProfile = m_edited.value(id);
+            copyProfile.deviceId.clear();
+            insertTemplate(name, copyProfile);
+        }
     });
     connect(importButton, &QPushButton::clicked, this, [this, insertTemplate] {
         const auto path = QFileDialog::getOpenFileName(this, tr("导入通道模板"), {}, tr("通道模板 (*.json)"));
@@ -207,34 +373,23 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
             return;
         storeTable();
         m_current = id;
+        m_manualSelection = true;
         refreshList(id);
     });
-    connect(more, &QPushButton::clicked, this, [this] {
-        storeTable();
-        m_extraRows = 0;
-        m_extraRows = qMax(1, m_table->rowCount() + 1 - rowCount());
-        loadTable();
+    connect(m_count, &QSpinBox::valueChanged, this, [this](int rows) {
+        resizeRows(m_table, rows, m_store, m_edited.value(selectedId()));
     });
     connect(fromCurrent, &QPushButton::clicked, this, [this] {
         if (selectedId().isEmpty())
             return;
         storeTable();
-        const auto snapshot = ChannelProfiles::snapshot(*m_store);
         auto &profile = m_edited[selectedId()];
-        for (int row = 0; row < m_store->count(); ++row) {
-            profile.names.remove(row);
-            profile.units.remove(row);
-        }
-        profile.names.insert(snapshot.names);
-        profile.units.insert(snapshot.units);
+        const auto deviceId = profile.deviceId;
+        profile = m_profiles->displayedChannels(*m_store);
+        profile.deviceId = deviceId;
         loadTable();
     });
-    connect(clear, &QPushButton::clicked, this, [this] {
-        for (int row = 0; row < m_table->rowCount(); ++row) {
-            m_table->item(row, 2)->setText(QString());
-            m_table->item(row, 3)->setText(QString());
-        }
-    });
+    connect(clear, &QPushButton::clicked, this, [this] { clearTable(m_table); });
 
     refreshList(m_current);
 }
@@ -247,7 +402,6 @@ QString ChannelProfilesDialog::selectedId() const
 
 void ChannelProfilesDialog::refreshList(const QString &select)
 {
-    m_extraRows = 0;
     const QSignalBlocker blocker(m_list);
     m_list->clear();
     for (auto it = m_edited.cbegin(); it != m_edited.cend(); ++it) {
@@ -261,19 +415,6 @@ void ChannelProfilesDialog::refreshList(const QString &select)
     loadTable();
 }
 
-int ChannelProfilesDialog::rowCount() const
-{
-    int rows = qMax(8, m_store->count());
-    const auto it = m_edited.constFind(selectedId());
-    if (it != m_edited.constEnd()) {
-        for (auto n = it->names.cbegin(); n != it->names.cend(); ++n)
-            rows = qMax(rows, n.key() + 1);
-        for (auto u = it->units.cbegin(); u != it->units.cend(); ++u)
-            rows = qMax(rows, u.key() + 1);
-    }
-    return rows + m_extraRows;
-}
-
 void ChannelProfilesDialog::loadTable()
 {
     const QString id = selectedId();
@@ -281,30 +422,19 @@ void ChannelProfilesDialog::loadTable()
     emit selectionUpdated();
     m_table->setRowCount(0);
     m_table->setEnabled(!id.isEmpty());
+    m_deviceIdEdit->setEnabled(!id.isEmpty());
     if (id.isEmpty()) {
+        m_deviceIdEdit->clear();
         m_hint->setText(m_edited.isEmpty() ? tr("暂无模板，可新建或导入通道模板。") : QString());
         return;
     }
     m_hint->setText(id == m_current ? tr("当前模板「%1」，保存后生效。").arg(id)
                                     : tr("正在编辑「%1」。设为当前模板后保存即可应用。").arg(id));
     const ChannelProfiles::Profile profile = m_edited.value(id);
-    const int rows = rowCount();
-    m_table->setRowCount(rows);
-    for (int row = 0; row < rows; ++row) {
-        const bool exists = row < m_store->count();
-        const ChannelStore::Channel *channel = exists ? &m_store->channel(row) : nullptr;
-        // 静态通道跟通道列表一样写 S0、S1……
-        auto *number = new QTableWidgetItem(channel && channel->staticChannel
-                                                ? QStringLiteral("S%1").arg(ChannelListModel::staticNumber(m_store, row))
-                                                : QStringLiteral("CH%1").arg(row));
-        number->setFlags(Qt::ItemIsEnabled);
-        auto *device = new QTableWidgetItem(channel ? channel->deviceName : QString());
-        device->setFlags(Qt::ItemIsEnabled);
-        m_table->setItem(row, 0, number);
-        m_table->setItem(row, 1, device);
-        m_table->setItem(row, 2, new QTableWidgetItem(profile.names.value(row)));
-        m_table->setItem(row, 3, new QTableWidgetItem(profile.units.value(row)));
-    }
+    m_deviceIdEdit->setText(profile.deviceId);
+    const QSignalBlocker blocker(m_count);
+    m_count->setValue(profile.displayCount(*m_store));
+    resizeRows(m_table, m_count->value(), m_store, profile);
 }
 
 void ChannelProfilesDialog::storeTable()
@@ -312,13 +442,15 @@ void ChannelProfilesDialog::storeTable()
     if (m_shownId.isEmpty() || !m_edited.contains(m_shownId))
         return;
     ChannelProfiles::Profile profile;
-    for (int row = 0; row < m_table->rowCount(); ++row) {
-        const QString name = m_table->item(row, 2) ? m_table->item(row, 2)->text().trimmed() : QString();
-        const QString unit = m_table->item(row, 3) ? m_table->item(row, 3)->text().trimmed() : QString();
-        if (!name.isEmpty())
-            profile.names.insert(row, name);
-        if (!unit.isEmpty())
-            profile.units.insert(row, unit);
+    profile.deviceId = m_deviceIdEdit ? m_deviceIdEdit->text().trimmed() : QString();
+    profile.channelCount = m_count->value();
+    readTable(m_table, profile);
+    // 仅浏览旧模板不修改其留空时沿用设备值的行为。
+    const auto &previous = m_edited.constFind(m_shownId).value();
+    if (!previous.independent && profile.channelCount == previous.displayCount(*m_store)
+        && profile.names == previous.names && profile.units == previous.units) {
+        m_edited[m_shownId].deviceId = profile.deviceId;
+        return;
     }
     m_edited[m_shownId] = profile;
 }
@@ -326,6 +458,25 @@ void ChannelProfilesDialog::storeTable()
 void ChannelProfilesDialog::accept()
 {
     storeTable();
+    const bool removedCurrent = m_current.isEmpty() && !m_profiles->current().isEmpty();
+    QMap<QString, QString> bindings;
+    for (auto it = m_edited.cbegin(); it != m_edited.cend(); ++it) {
+        const QString id = it->deviceId;
+        if (id.isEmpty())
+            continue;
+        if (bindings.contains(id)) {
+            QMessageBox::warning(this, tr("设备代号重复"),
+                tr("模板「%1」和「%2」都绑定了设备「%3」。请修改其中一个模板的匹配 #ID。")
+                    .arg(bindings.value(id), it.key(), id));
+            return;
+        }
+        bindings.insert(id, it.key());
+    }
     m_profiles->setAll(m_edited, m_current, m_store);
+    if (m_manualSelection && !m_current.isEmpty())
+        m_profiles->selectTemplate(m_current, m_store);
+    else if (removedCurrent || (m_profiles->autoFollow() && !m_profiles->deviceId().isEmpty()
+                                && m_profiles->resolveTemplateName(m_profiles->deviceId()) != m_current))
+        m_profiles->selectAutomatic(m_store);
     QDialog::accept();
 }

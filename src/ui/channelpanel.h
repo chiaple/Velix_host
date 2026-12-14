@@ -50,6 +50,7 @@ public:
 private:
     std::function<bool(int)> m_canWriteValue;
     std::function<QList<int>()> m_selectedChannels;
+    ChannelStore *m_store = nullptr;
     ChannelProfiles *m_profiles = nullptr;
     QPointer<QToolButton> m_templateButton;
     void populateTemplates(QMenu *menu, ChannelStore *store);

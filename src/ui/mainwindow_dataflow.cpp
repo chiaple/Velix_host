@@ -10,6 +10,8 @@
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
 #include <QComboBox>
+#include <QCryptographicHash>
+#include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMessageBox>
@@ -175,6 +177,20 @@ void MainWindow::connectChannels()
 }
 
 // 工具栏，以及每种连接方式的数据源：连上、断开、收到数据、出错
+// 未收到 #ID 时按连接端点区分。忽略波特率、刷新周期等设置，布局只保存摘要。
+static QString staticEndpoint(const ConnectionPanel &panel)
+{
+    const auto settings = panel.saveSettings();
+    QJsonObject endpoint{{"source", panel.key()}};
+    for (const auto *key : {"port", "host", "tcpPort", "slave", "localPort", "remoteHost", "remotePort",
+                            "subscribe", "plugin", "interface", "serialNumber", "device", "url", "path", "mode"}) {
+        if (settings.contains(key))
+            endpoint.insert(key, settings.value(key));
+    }
+    const auto bytes = QJsonDocument(endpoint).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
 void MainWindow::connectSources()
 {
     // 工具栏
@@ -230,7 +246,7 @@ void MainWindow::connectSources()
         });
 
         // 连接状态
-        connect(source, &DataSource::opened, this, [this, source] {
+        connect(source, &DataSource::opened, this, [this, source, panel] {
             m_emptyChannelsChecked = false;  // 新连接：重新数设备发几路
             m_hasPendingChannelInfo = false;  // 上次连接没核对完的 #CH 不要了
             m_framesSinceOpen = 0;
@@ -239,14 +255,9 @@ void MainWindow::connectSources()
             const bool csvFile = qobject_cast<CsvSource *>(source);
             m_csvDataLoaded = false;
             // 同一种连接方式，但事先定好的通道变了(Modbus 改了寄存器表)：也当成换了数据源
-            QString layout;
-            QStringList addresses;
-            for (ConnectionPanel *panel : std::as_const(m_panels)) {
-                if (panel->source() == source) {
-                    layout = panel->channelLayout();
-                    addresses = panel->channelAddresses();
-                }
-            }
+            const auto endpoint = staticEndpoint(*panel);
+            const auto layout = panel->channelLayout();
+            const auto addresses = panel->channelAddresses();
             const bool layoutChanged = layout != m_lastLayout;
             m_lastLayout = layout;
             if (source != m_lastOpened || csvFile || qobject_cast<ReplaySource *>(source) || layoutChanged) {
@@ -256,12 +267,13 @@ void MainWindow::connectSources()
                 // (正在看 CSV 时不记：那时没有静态通道，留着打开 CSV 之前的)
                 if (!m_csvNamesSaved)
                     m_staticChannelsBeforeCsv = m_store->staticChannelsJson();
+                if (csvFile && !m_csvNamesSaved)
+                    m_workspace->channelProfiles()->capture(*m_store);
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 m_functions->clear();  // 通道已经随 reset 没了，只清记录
                 if (csvFile) {
                     // CSV 用文件自己的通道名：先把用户改的名字 / 单位收起来(连着打开两个 CSV 时只收第一次的)
                     if (!m_csvNamesSaved) {
-                        m_workspace->channelProfiles()->capture(*m_store);
                         m_workspace->channelProfiles()->setCsvPreview(true);
                         m_savedAliases = m_store->aliases();
                         m_savedUnits = m_store->units();
@@ -275,8 +287,10 @@ void MainWindow::connectSources()
                         m_store->setAliases(m_savedAliases);
                         m_store->setUnits(m_savedUnits);
                         m_csvNamesSaved = false;
+                        m_store->restoreStaticChannels(m_staticChannelsBeforeCsv);
                         // function 的位置是按 CSV 的通道算的：不带过来，排在设备通道后面
                         m_functions->setDefinitions(FunctionDefinition::withoutChannelSlots(functionDefinitions));
+                        m_workspace->channelProfiles()->restoreCurrent(m_store);
                     } else {
                         m_store->restoreStaticChannels(m_staticChannelsBeforeCsv);  // 先于 function：通道编号才对得上
                         m_functions->setDefinitions(functionDefinitions);
@@ -293,7 +307,10 @@ void MainWindow::connectSources()
                                                 metadata.value(QStringLiteral("virtualChannels")).toArray());
             }
             m_lastOpened = source;
+            if (!csvFile)
+                m_store->beginStaticSession(endpoint);
             m_store->setAddresses(addresses);  // Modbus 的寄存器地址：侧边栏、参数表单独一列(别的连接方式是空的，那一列藏起来)
+            m_workspace->channelProfiles()->beginConnection(m_store);
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
             if (!csvFile) applyCustomChannels();
             if (auto *replay = qobject_cast<ReplaySource *>(source)) {
@@ -315,6 +332,10 @@ void MainWindow::connectSources()
             m_console->appendInfo(tr("已连接 %1").arg(source->description()));
             m_console->focusTerminal();  // 终端模式：连上就能直接打字
             updateConnectionState();
+            // 解码器已就绪，先查询一次，再启动连接流程。终端发送记录和字节统计走同一路径。
+            const auto query = panel->startupQuery();
+            if (!query.isEmpty() && source == activeSource())
+                sendBytes(query, QString::fromUtf8(query.trimmed()));
             // 连接后自动运行：只在真的连上下位机时(CSV 文件、录制回放发不出东西，不运行)
             // 定时规则只在真的连上下位机时走(CSV 文件、录制回放发不出东西)
             m_ruleEngine->setTimersActive(!csvFile && !qobject_cast<ReplaySource *>(source));
@@ -338,6 +359,8 @@ void MainWindow::connectSources()
                 m_console->appendAutomation(tr("设备断开，停止流程"));
                 m_runner->stop();
             }
+            m_store->endStaticSession();
+            m_workspace->channelProfiles()->endConnection();
             m_console->appendInfo(tr("已断开"));
             updateConnectionState();
             m_ruleEngine->setTimersActive(false);
@@ -396,6 +419,8 @@ void MainWindow::connectDecoder()
     // 解码器 -> 数据中心 / 命令行
     m_decoder->setPreferFlatFrames(true);
     auto checkEmptyChannels = [this](int frameCount, int lastWidth) {
+        // 侧栏跟随最新一帧的路数，保留旧采样不影响这里的计数。
+        m_workspace->channelProfiles()->noteFrameWidth(lastWidth);
         if (m_emptyChannelsChecked || qobject_cast<CsvSource *>(activeSource()))
             return;
         if (lastWidth > 0)
@@ -475,33 +500,36 @@ void MainWindow::connectDecoder()
     };
     connect(m_workspace, &Workspace::pageChanged, this, markRead);
     connect(m_workspace, &Workspace::collapsedChanged, this, markRead);
-    // 设备发了 #CH：先不套，等后面的波形帧来了核对路数(见下面 framesDecoded)。
+    // 设备发了 #CH：先不套，等后面的波形帧来了核对路数。
     // 串口丢了字节时 #CH 可能少了几个名字，直接套上会把名字安错位置
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
         m_pendingChannelInfo = channels;
         m_pendingChannelFrames = 0;
         m_hasPendingChannelInfo = true;
     });
-    connect(m_decoder, &StreamDecoder::framesDecoded, this, [this](const QList<QList<float>> &frames) {
-        if (!m_hasPendingChannelInfo || frames.isEmpty())
+    // 刚切模式时可能还夹着旧帧。普通帧和已锁定路数的 JustFloat 批次共用 20 帧核对窗口。
+    auto checkChannelInfo = [this](int width, int count) {
+        if (!m_hasPendingChannelInfo || count <= 0)
             return;
-        // 后面 20 帧里有路数对得上的就套上(刚切模式时可能还夹着几帧旧路数的)；都对不上就不要
-        constexpr int kCheckFrames = 20;
-        const qsizetype names = m_pendingChannelInfo.size();
-        for (const QList<float> &frame : frames) {
-            if (frame.size() == names) {
-                m_hasPendingChannelInfo = false;
-                applyChannelInfo(m_pendingChannelInfo);
-                return;
-            }
-            if (++m_pendingChannelFrames >= kCheckFrames)
-                break;
-        }
-        if (m_pendingChannelFrames >= kCheckFrames) {
+        const auto names = m_pendingChannelInfo.size();
+        if (width == names) {
+            m_hasPendingChannelInfo = false;
+            applyChannelInfo(m_pendingChannelInfo);
+        } else if ((m_pendingChannelFrames += count) >= 20) {
             m_hasPendingChannelInfo = false;
             m_console->appendInfo(tr("设备发的通道名有 %1 个，跟波形的 %2 路对不上，没有用(可能收坏了，设备再发一次就好)")
-                                      .arg(names).arg(frames.last().size()));
+                                      .arg(names).arg(width));
         }
+    };
+    connect(m_decoder, &StreamDecoder::framesDecoded, this, [this, checkChannelInfo](const QList<QList<float>> &frames) {
+        for (const auto &frame : frames) {
+            if (!m_hasPendingChannelInfo)
+                break;
+            checkChannelInfo(int(frame.size()), 1);
+        }
+    });
+    connect(m_decoder, &StreamDecoder::flatFramesDecoded, this, [checkChannelInfo](const float *, int count, int width) {
+        checkChannelInfo(width, count);
     });
     // 静态通道：设备发了 "#VAL 模式=2"(或者自定义协议的脚本返回了 static)。第一次出现的在命令行说一声
     connect(m_decoder, &StreamDecoder::staticValuesReceived, this,
@@ -510,18 +538,16 @@ void MainWindow::connectDecoder()
                 if (!created.isEmpty())
                     m_console->appendInfo(tr("新的静态通道：%1(变了才发，值一直保持)").arg(created.join(QStringLiteral("、"))));
             });
-    // 设备发了 "#ID 代号"：按代号换成用户存的通道名、单位(见 ChannelProfiles)。同一个代号重发不提示
     connect(m_decoder, &StreamDecoder::deviceIdReceived, this, [this](const QString &id) {
-        const ChannelProfiles::Result result = m_workspace->channelProfiles()->switchTo(id, m_store);
-        if (!result.changed)
-            return;
-        if (result.known)
-            m_console->appendInfo(tr("设备代号「%1」：套用了这个代号下存的 %2 个通道名").arg(id).arg(result.names));
-        else if (result.names > 0)
-            m_console->appendInfo(tr("设备代号「%1」：第一次收到，现在的 %2 个通道名记在这个代号下，之后改的名字也记在这里")
-                                      .arg(id).arg(result.names));
-        else
-            m_console->appendInfo(tr("设备代号「%1」：新代号，通道名以设备提供的为准；在通道列表中修改的名称将记录在此代号下").arg(id));
+        auto *profiles = m_workspace->channelProfiles();
+        const auto previous = profiles->current();
+        m_store->identifyStaticDevice(id);
+        profiles->receiveDeviceId(id, m_store);
+        if (previous != profiles->current()) {
+            m_console->appendInfo(profiles->current().isEmpty()
+                ? tr("设备代号「%1」未匹配模板，使用设备名称").arg(id)
+                : tr("设备代号「%1」已匹配模板「%2」").arg(id, profiles->current()));
+        }
     });
     // 设备发了 "#DT 100us"：设到所有波形图共用的横轴上。设备重发同样的值不再提示
     connect(m_decoder, &StreamDecoder::frameIntervalReceived, this, [this](double microseconds) {
@@ -546,7 +572,6 @@ void MainWindow::applyChannelInfo(const QList<ChannelMeta> &channels)
                && channels.at(i).unit == channel.deviceUnit;
     }
     m_store->applyMeta(channels);
-    m_store->rememberDeviceMeta(channels);  // 存进布局：重开软件、错过了这一行时先用上次的(见 ChannelStore)
     if (!same)
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
     // 设备说了自己有几路：多出来、一直是空的通道(上次的设备路数多，恢复 function 位置时补出来的)去掉

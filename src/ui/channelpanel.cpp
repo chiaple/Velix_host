@@ -9,7 +9,6 @@
 #include <QEvent>
 #include <functional>
 #include <memory>
-#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -110,6 +109,7 @@ private:
 ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWidget *parent)
     : QWidget(parent)
 {
+    m_store = store;
     auto *model = m_model = new ChannelListModel(store, this);
     model->setFunctions(functions);
 
@@ -245,16 +245,25 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         menu.addAction(tr("重命名…"), table, [table, index] {
             table->edit(index.siblingAtColumn(ChannelListModel::NameColumn));
         });
-        QAction *restoreName = menu.addAction(tr("恢复设备默认名称(%1)").arg(store->channel(row).deviceName),
-                                              store, [store, row] { store->setAlias(row, QString()); });
-        restoreName->setEnabled(!store->alias(row).isEmpty());
+        const bool manual = m_profiles && !m_profiles->autoFollow() && !store->channel(row).virtualChannel;
+        if (!manual) {
+            QAction *restoreName = menu.addAction(tr("恢复设备默认名称(%1)").arg(store->channel(row).deviceName),
+                                                  store, [store, row] {
+                store->setAlias(row, store->usesTemplate(row) ? store->channel(row).deviceName : QString());
+            });
+            restoreName->setEnabled(store->channel(row).name != store->channel(row).deviceName);
+        }
         menu.addSeparator();
         menu.addAction(tr("修改单位…"), table, [table, index] {
             table->edit(index.siblingAtColumn(ChannelListModel::UnitColumn));
         });
-        QAction *restoreUnit = menu.addAction(tr("恢复设备默认单位(%1)").arg(store->channel(row).deviceUnit),
-                                              store, [store, row] { store->setUnit(row, QString()); });
-        restoreUnit->setEnabled(!store->unitOverride(row).isEmpty());
+        if (!manual) {
+            QAction *restoreUnit = menu.addAction(tr("恢复设备默认单位(%1)").arg(store->channel(row).deviceUnit),
+                                                  store, [store, row] {
+                store->setUnit(row, store->usesTemplate(row) ? store->channel(row).deviceUnit : QString());
+            });
+            restoreUnit->setEnabled(store->channel(row).unit != store->channel(row).deviceUnit);
+        }
         // 设备现在发的路数后面、最近没有数据(数值那一列是「—」)的旧通道：一次去掉。
         // 只去掉最后一个有数据的设备通道后面的，中间的空通道留着(去掉会让设备发的第几路对不上)
         menu.addSeparator();
@@ -389,12 +398,12 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     auto *hint = new QLabel(tr("暂无通道\n连接设备并收到数据后将自动显示"), this);
     hint->setProperty("role", "hint");
     hint->setAlignment(Qt::AlignCenter);
-    auto updateHint = [this, store, hint, table] {
-        hint->setVisible(store->count() == 0 && HelpText::shown());  // 关了说明文字就空着
-        table->setVisible(store->count() > 0);
-        emit countChanged(store->count());
+    auto updateHint = [this, model, hint, table] {
+        hint->setVisible(model->rowCount() == 0 && HelpText::shown());
+        table->setVisible(model->rowCount() > 0);
+        emit countChanged(model->deviceCount());
     };
-    connect(store, &ChannelStore::channelsChanged, this, updateHint);
+    connect(model, &QAbstractItemModel::modelReset, this, updateHint);
     connect(HelpText::notifier(), &HelpText::Notifier::changed, this, updateHint);
     updateHint();
 
@@ -413,7 +422,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     auto *noMatches = new QLabel(tr("没有匹配的通道"), this);
     noMatches->setProperty("role", "hint");
     noMatches->setAlignment(Qt::AlignCenter);
-    auto filter = [store, model, table, search, noMatches] {
+    auto filter = [this, store, model, table, search, noMatches] {
         bool anyVisible = false;
         int header = -1;            // 当前这一组的小标题行
         bool headerNeeded = false;  // 这一组有没有露出来的通道
@@ -423,6 +432,14 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         };
         const QString query = search->text().trimmed();
         for (int row = 0; row < model->rowCount(); ++row) {
+            if (model->isPreviewOnly(row)) {
+                const bool shown = model->index(row, ChannelListModel::NameColumn).data().toString().contains(query, Qt::CaseInsensitive)
+                    || model->index(row, ChannelListModel::UnitColumn).data().toString().contains(query, Qt::CaseInsensitive)
+                    || ChannelStore::defaultAddress(row).contains(query, Qt::CaseInsensitive);
+                table->setRowHidden(row, !shown);
+                anyVisible = anyVisible || shown;
+                continue;
+            }
             if (model->isIntervalRow(row)) {
                 const bool shown = query.isEmpty() || tr("帧间隔").contains(query, Qt::CaseInsensitive)
                                    || QStringLiteral("Δt").contains(query, Qt::CaseInsensitive);
@@ -438,8 +455,9 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                 continue;
             }
             const auto &value = store->channel(channel);
-            const bool shown = (value.name.contains(query, Qt::CaseInsensitive) || value.unit.contains(query, Qt::CaseInsensitive)
-                    || value.deviceName.contains(query, Qt::CaseInsensitive));
+            const bool useDeviceName = value.virtualChannel || !m_profiles || m_profiles->autoFollow();
+            const bool shown = value.name.contains(query, Qt::CaseInsensitive) || value.unit.contains(query, Qt::CaseInsensitive)
+                || (useDeviceName && value.deviceName.contains(query, Qt::CaseInsensitive));
             table->setRowHidden(row, !shown);
             if (!shown)
                 table->selectionModel()->select(model->index(row, 0), QItemSelectionModel::Deselect | QItemSelectionModel::Rows);
@@ -447,7 +465,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
             anyVisible = anyVisible || shown;
         }
         closeGroup();
-        noMatches->setVisible(store->count() > 0 && !anyVisible);
+        noMatches->setVisible(model->rowCount() > 0 && !anyVisible);
     };
     connect(search, &QLineEdit::textChanged, this, filter);
     connect(model, &QAbstractItemModel::modelReset, this, filter);
@@ -503,10 +521,18 @@ void ChannelPanel::setChannelProfiles(ChannelProfiles *profiles)
     if (m_profiles)
         disconnect(m_profiles, nullptr, this, nullptr);
     m_profiles = profiles;
+    auto syncPreview = [this] {
+        m_model->setDisplayCounts(m_profiles ? m_profiles->previewCount(*m_store) : 0,
+                                  m_profiles ? m_profiles->receivedWidth() : -1);
+    };
+    syncPreview();
     if (profiles) {
         connect(profiles, &ChannelProfiles::selectionChanged, this, &ChannelPanel::updateTemplateButton);
+        connect(profiles, &ChannelProfiles::selectionChanged, this, syncPreview);
+        connect(profiles, &ChannelProfiles::connectionChanged, this, syncPreview);
         connect(profiles, &QObject::destroyed, this, [this] {
             m_profiles = nullptr;
+            m_model->setDisplayCounts(0, -1);
             if (m_templateButton)
                 m_templateButton->hide();
         });
@@ -522,7 +548,8 @@ void ChannelPanel::updateTemplateButton()
     if (!m_profiles)
         return;
     const QString id = m_profiles->current();
-    const QString full = id.isEmpty() ? tr("通道模板") : id;
+    const bool autoFollow = m_profiles->autoFollow();
+    const QString full = id.isEmpty() ? tr("自动") : (autoFollow ? tr("自动 · %1").arg(id) : id);
     QString shown = full;
     // 放到侧边栏标题行右侧时按剩余宽度截断，避免长模板名挤掉「通道 (N)」或撑宽侧边栏
     if (QWidget *host = m_templateButton->parentWidget();
@@ -538,34 +565,39 @@ void ChannelPanel::updateTemplateButton()
         m_templateButton->setProperty("empty", empty);
         Theme::repolish(m_templateButton);
     }
-    m_templateButton->setToolTip(empty ? tr("选择或保存通道名称和单位") : tr("通道模板 · %1").arg(id));
+    const ChannelProfiles::Profile *profile = empty ? nullptr : m_profiles->profile(id);
+    const QString modeText = autoFollow ? tr("自动匹配") : tr("手动锁定");
+    if (empty) {
+        m_templateButton->setToolTip(tr("按设备 #ID 自动匹配模板，未匹配时使用设备名称"));
+    } else if (profile && !profile->deviceId.isEmpty()) {
+        m_templateButton->setToolTip(tr("通道模板 · %1（#ID: %2）· %3").arg(id, profile->deviceId, modeText));
+    } else {
+        m_templateButton->setToolTip(tr("通道模板 · %1 · %2").arg(id, modeText));
+    }
 }
 
 void ChannelPanel::populateTemplates(QMenu *menu, ChannelStore *store)
 {
+    auto *automatic = menu->addAction(tr("自动"), this, [this, store] {
+        if (!m_profiles->autoFollow())
+            m_profiles->selectAutomatic(store);
+    });
+    automatic->setCheckable(true);
+    automatic->setChecked(m_profiles->autoFollow());
+    if (!m_profiles->ids().isEmpty())
+        menu->addSeparator();
     for (const auto &id : m_profiles->ids()) {
         auto *action = menu->addAction(QString(id).replace("&", "&&"), this, [this, store, id] {
-            m_profiles->switchTo(id, store);
+            m_profiles->selectTemplate(id, store);
         });
         action->setCheckable(true);
-        action->setChecked(id == m_profiles->current());
+        action->setChecked(!m_profiles->autoFollow() && id == m_profiles->current());
     }
-    if (!menu->isEmpty())
-        menu->addSeparator();
-    menu->addAction(tr("当前通道另存为模板…"), this, [this, store] {
-        const auto name = QInputDialog::getText(this, tr("另存为通道模板"), tr("模板名称")).trimmed();
-        if (name.isEmpty())
-            return;
-        if (m_profiles->profile(name)) {
-            QMessageBox::information(this, tr("通道模板"), tr("模板「%1」已存在").arg(name));
-            return;
-        }
-        m_profiles->capture(*store);
-        auto profiles = m_profiles->all();
-        profiles.insert(name, ChannelProfiles::snapshot(*store));
-        m_profiles->setAll(profiles, name, store);
+    menu->addSeparator();
+    menu->addAction(tr("新建模板…"), this, [this, store] {
+        ChannelProfilesDialog::createTemplate(m_profiles, store, this);
     });
-    menu->addAction(tr("管理通道模板…"), this, [this, store] {
+    menu->addAction(tr("管理模板…"), this, [this, store] {
         ChannelProfilesDialog dialog(m_profiles, store, this);
         dialog.exec();
     });

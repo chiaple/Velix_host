@@ -22,6 +22,9 @@ public:
 
     explicit ChannelListModel(ChannelStore *store, QObject *parent = nullptr);
     void setFunctions(FunctionManager *manager);
+    void setDisplayCounts(int preview, int received);
+    int deviceCount() const { return m_deviceCount; }
+    bool isPreviewOnly(int row) const;
 
     int rowCount(const QModelIndex &parent = {}) const override;
     int columnCount(const QModelIndex &parent = {}) const override;
@@ -52,6 +55,9 @@ public:
 private:
     void rebuild();  // 通道变了：重新排每一行是哪个通道
 
+    int m_receivedWidth = -1;
+    int m_previewCount = 0;
+    int m_deviceCount = 0;
     ChannelStore *m_store;
     FunctionManager *m_functions = nullptr;
     TimeWindow *m_window = nullptr;

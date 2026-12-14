@@ -25,6 +25,7 @@ private slots:
     void formatPicksUnit();
     void timestampChannel();
     void deviceIdProfiles();
+    void automaticChannelTemplates();
     void formatFollowsResolution();
     void range();
     void mismatch();
@@ -38,7 +39,7 @@ private slots:
     void playbackPauseAndResume();
     void timeWindowInterval();
     void timeWindowZoomBy();
-    void rememberedDeviceNames();
+    void deviceNamesPerConnection();
     void timeWindowSmoothScroll();
     void storeCapacityChange();
     void trimEmptyChannels();
@@ -519,40 +520,53 @@ void TestFrameTime::trimEmptyChannels()
     QCOMPARE(startup.actualChannelCount(), 14);
 }
 
-// 设备上次用 #CH 发的名字记下来(存进布局)：重开软件、连上时错过了那一行，新建的设备通道先用它；
-// 用户改的名字优先；设备再发 #CH 以设备的为准；读布局时已经有的默认名字通道也套上
-void TestFrameTime::rememberedDeviceNames()
+void TestFrameTime::deviceNamesPerConnection()
 {
     ChannelStore store(100);
-    store.setRememberedDeviceMeta({{QStringLiteral("Ia"), QStringLiteral("A")}, {QStringLiteral("Ib"), QStringLiteral("A")}});
-    store.setAlias(1, QStringLiteral("B相"));
-    store.appendFrames({{1.0f, 2.0f, 3.0f}});  // 设备没发 #CH 就开始发数据
-    QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
-    QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
-    QCOMPARE(store.channel(0).deviceName, QStringLiteral("Ia"));
-    QCOMPARE(store.channel(1).name, QStringLiteral("B相"));  // 用户改的优先
-    QCOMPARE(store.channel(1).unit, QStringLiteral("A"));
-    QCOMPARE(store.channel(2).name, QStringLiteral("CH2"));  // 没记过的还是默认名字
+    ChannelProfiles profiles;
+    profiles.setAll({{"1", {{{0, "1111"}}, {}, "board", 1}}}, {}, &store);
+    profiles.beginConnection(&store);
+    store.applyMeta({{"Ia", "A"}, {"转速", "rpm"}});
+    store.setStaticValues({{"模式", ""}}, {2});
+    store.addVirtualChannel("计算", "W", Qt::red);
+    store.appendFrames({{1, 2}});
+    profiles.selectTemplate("1", &store);
+    QCOMPARE(store.channel(0).name, QString("1111"));
+    QVERIFY(store.channel(1).unnamed());
+    profiles.selectAutomatic(&store);
+    QCOMPARE(store.channel(1).name, QString("转速"));
+    QCOMPARE(store.channel(1).unit, QString("rpm"));
 
-    // 设备发了新的 #CH：以设备的为准
-    store.applyMeta({{QStringLiteral("Iq"), QStringLiteral("A")}});
-    store.rememberDeviceMeta({{QStringLiteral("Iq"), QStringLiteral("A")}});
-    QCOMPARE(store.channel(0).name, QStringLiteral("Iq"));
-    QCOMPARE(store.rememberedDeviceMeta().size(), 1);
+    // 相同串口重连，ChannelStore 未 reset。手动模板保留，切回自动不能借用上次的 #CH。
+    profiles.selectTemplate("1", &store);
+    profiles.endConnection();
+    profiles.beginConnection(&store);
+    QCOMPARE(store.channel(0).name, QString("1111"));
+    profiles.selectAutomatic(&store);
+    QVERIFY(store.channel(0).unnamed());
+    QVERIFY(store.channel(1).unnamed());
+    QVERIFY(store.channel(1).unit.isEmpty());
+    QCOMPARE(store.findChannel("转速"), -1);
+    QCOMPARE(store.latestValue(1), 2.0f);
+    QCOMPARE(store.channel(2).name, QString("模式"));
+    QCOMPARE(store.channel(3).unit, QString("W"));
 
-    // 已经有通道(默认名字)时读布局：套上；设备给过名字的不动
-    ChannelStore existing(100);
-    existing.appendFrames({{1.0f, 2.0f}});
-    existing.applyMeta({{QString(), QString()}, {QStringLiteral("设备给的"), QString()}});
-    existing.setRememberedDeviceMeta({{QStringLiteral("Ia"), QStringLiteral("A")}, {QStringLiteral("Ib"), QString()}});
-    QCOMPARE(existing.channel(0).name, QStringLiteral("Ia"));
-    QCOMPARE(existing.channel(0).unit, QStringLiteral("A"));
-    QCOMPARE(existing.channel(1).name, QStringLiteral("设备给的"));
-
-    // 换了数据源(reset)：记的名字留着，下一个设备没发 #CH 时也先用它
+    profiles.receiveDeviceId("board", &store);
+    QCOMPARE(store.channel(0).name, QString("1111"));
+    store.applyMeta({{"U", "V"}, {"Iq", "A"}});
+    QCOMPARE(store.channel(1).name, QString("Iq"));
+    profiles.endConnection();
+    profiles.beginConnection(&store);
+    QVERIFY(profiles.current().isEmpty());
+    QVERIFY(store.channel(0).unnamed());
+    QVERIFY(store.channel(1).unit.isEmpty());
+    store.applyMeta({{"新名称", "V"}});
+    QCOMPARE(store.channel(0).name, QString("新名称"));
+    QVERIFY(store.channel(1).unnamed());
     store.reset();
-    store.appendFrames({{1.0f}});
-    QCOMPARE(store.channel(0).name, QStringLiteral("Iq"));
+    store.appendFrames({{1}});
+    QVERIFY(store.channel(0).unnamed());
+    QVERIFY(store.channel(0).unit.isEmpty());
 }
 
 // 自动化按名字找通道：显示的名字 → 地址 → 设备给的名字；改了名按地址照样找得到
@@ -617,6 +631,36 @@ void TestFrameTime::timestampChannel()
 }
 
 // 设备代号 #ID：解码器认出来；按代号记、换通道名和单位
+void TestFrameTime::automaticChannelTemplates()
+{
+    ChannelStore store(100);
+    store.applyMeta({{"Speed", "rpm"}});
+    ChannelProfiles profiles;
+    profiles.setAll({{"Drive", {{{0, "转速"}}, {}, "motor"}}, {"Other", {{{0, "电流"}}, {}, {}}}}, {}, &store);
+    profiles.receiveDeviceId("motor", &store);
+    QCOMPARE(store.channel(0).name, QString("转速"));
+    store.setAlias(0, "速度");
+    profiles.receiveDeviceId("motor", &store);
+    QCOMPARE(store.channel(0).name, QString("速度"));
+    profiles.receiveDeviceId("unknown", &store);
+    QCOMPARE(profiles.ids().size(), 2);
+    QCOMPARE(store.channel(0).name, QString("Speed"));
+    store.setAlias(0, "临时");
+    profiles.receiveDeviceId("unknown", &store);
+    QCOMPARE(store.alias(0), QString("临时"));
+    profiles.beginConnection(&store);
+    QVERIFY(store.alias(0).isEmpty());
+    profiles.selectTemplate("Other", &store);
+    profiles.beginConnection(&store);
+    profiles.receiveDeviceId("motor", &store);
+    QCOMPARE(store.channel(0).name, QString("电流"));
+    profiles.selectAutomatic(&store);
+    QCOMPARE(store.channel(0).name, QString("速度"));
+    profiles.beginConnection(&store);
+    QVERIFY(profiles.current().isEmpty());
+    QVERIFY(profiles.deviceId().isEmpty());
+}
+
 void TestFrameTime::deviceIdProfiles()
 {
     StreamDecoder decoder;
@@ -679,6 +723,23 @@ void TestFrameTime::deviceIdProfiles()
     QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
     QCOMPARE(store.channel(1).name, QStringLiteral("Ib"));
     QCOMPARE(store.channel(1).unit, QStringLiteral("A"));
+
+    // 为模板配置独立的 deviceId 后，可通过 deviceId 切换；followDevice 清空覆盖但保留模板
+    auto allProfiles = profiles.all();
+    allProfiles[QStringLiteral("电机板v2")].deviceId = QStringLiteral("motor-v2");
+    profiles.setAll(allProfiles, QStringLiteral("编码器板"), &store);
+    r = profiles.switchTo(QStringLiteral("motor-v2"), &store);
+    QVERIFY(r.changed && r.known);
+    QCOMPARE(profiles.current(), QStringLiteral("电机板v2"));
+    QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
+    QVERIFY(profiles.followDevice(&store));
+    QVERIFY(profiles.current().isEmpty());
+    QVERIFY(store.alias(0).isEmpty());
+    QCOMPARE(store.channel(0).name, QStringLiteral("CH0"));
+    QVERIFY(!profiles.followDevice(&store));
+    r = profiles.switchTo(QStringLiteral("motor-v2"), &store);
+    QVERIFY(r.changed && r.known);
+    QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
 
     // 存进布局再读回来：当前代号和两份名字都在
     profiles.capture(store);

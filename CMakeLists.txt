@@ -1462,6 +1462,9 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     add_test(NAME tst_filepanel COMMAND tst_filepanel)
 
 qt_add_executable(tst_serialassistant tests/tst_serialassistant.cpp
+    src/ui/connection/connectionpanel.h
+    src/ui/connection/networkpanels.cpp src/ui/connection/networkpanels.h
+    src/ui/connection/serialpanel.cpp src/ui/connection/serialpanel.h
     src/ui/serialassistanttile.cpp src/ui/serialassistanttile.h
     src/ui/consoletile.cpp src/ui/consoletile.h
     src/ui/sendmenus.cpp src/ui/sendmenus.h

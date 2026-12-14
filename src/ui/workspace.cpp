@@ -1184,7 +1184,6 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 //   ],
 //   "channelNames": {"0": "电流", "3": "转速"}   用户在通道列表里改的名字(按通道编号)，没改过的不写
 //   "channelUnits": {"0": "A", "3": "rpm"}       用户改的单位，没改过的不写
-//   "deviceChannels": [{"name": "Ia", "unit": "A"}, ...]   设备上次用 #CH 发的每一路名字、单位(没发过不写)
 //   "functions": [...]                           function 的名称、代码、输出(通道名、单位、颜色、位置)，见 FunctionManager::functions
 //                                                (版本 4 及以前还有 "virtualChannels"，读的时候转成 function)
 //   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
@@ -1242,16 +1241,6 @@ QJsonObject Workspace::saveLayout() const
             unitMap.insert(QString::number(it.key()), it.value());
         layout.insert("channelUnits", unitMap);
     }
-    // 设备上次用 #CH 发的通道名、单位：重开软件时先用着，设备再发时以设备的为准
-    QJsonArray deviceChannels;
-    for (const ChannelMeta &meta : m_store->rememberedDeviceMeta()) {
-        QJsonObject entry{{"name", meta.name}};
-        if (!meta.unit.isEmpty())
-            entry.insert("unit", meta.unit);
-        deviceChannels.append(entry);
-    }
-    if (!deviceChannels.isEmpty())
-        layout.insert("deviceChannels", deviceChannels);
     const QJsonArray staticChannels = m_store->staticChannelsJson();  // 静态通道：名字、位置、最后的值
     if (!staticChannels.isEmpty())
         layout.insert("staticChannels", staticChannels);
@@ -1288,18 +1277,14 @@ void Workspace::restoreLayout(const QJsonObject &layout)
             units.insert(index, it.value().toString());
     }
     m_store->setUnits(units);
-    // 设备上次用 #CH 发的通道名(老布局没有这一项)
-    QList<ChannelMeta> deviceChannels;
-    for (const QJsonValue &value : layout.value("deviceChannels").toArray())
-        deviceChannels.append({value.toObject().value("name").toString().trimmed(), value.toObject().value("unit").toString().trimmed()});
-    m_store->setRememberedDeviceMeta(deviceChannels);
-
+    // 忽略旧布局的 deviceChannels，设备名称和单位只在本次连接内有效。
     // function 定义要在恢复页面控件之前放好，控件里的通道下标才能对得上。
     // 老布局的虚拟通道一起转成 function，放回原来的位置
     // 静态通道先放回原位(值标成「上次的」)，再放 function：通道编号才都对得上。老布局没有这一项
     m_store->restoreStaticChannels(layout.value("staticChannels").toArray());
     if (m_functions)
         m_functions->setDefinitions(layout.value("functions").toArray(), layout.value("virtualChannels").toArray());
+    m_profiles->restoreCurrent(m_store);
 
     const QJsonArray pages = layout.value("pages").toArray();
     if (pages.isEmpty()) {

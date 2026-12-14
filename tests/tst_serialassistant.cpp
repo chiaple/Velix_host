@@ -2,6 +2,16 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include "comm/datasource.h"
+#include "comm/streamdecoder.h"
+#include "data/channelstore.h"
+#include "ui/connection/serialpanel.h"
+#include "ui/connection/networkpanels.h"
+#include "../examples/device/static_sync.h"
 #include <QClipboard>
 #include <QElapsedTimer>
 #include <QFontDatabase>
@@ -55,6 +65,109 @@ private:
     }
 
 private slots:
+    void staticQuerySettings()
+    {
+        SerialPanel serial;
+        QVERIFY(serial.startupQuery().isEmpty());
+        serial.loadSettings({{"port", "test-a"}, {"queryStaticOnConnect", true}});
+        QCOMPARE(serial.startupQuery(), QByteArray("?INFO\r\n"));
+        auto *command = serial.findChild<QLineEdit *>("staticQueryCommand");
+        QVERIFY(command && command->isEnabled());
+        command->setText("   ");
+        QVERIFY(serial.startupQuery().isEmpty());
+        command->setText("#GETVAL");
+        const auto custom = serial.saveSettings();
+        serial.loadSettings({{"port", "test-a"}, {"queryStaticOnConnect", true}});
+        const auto saved = serial.saveSettings();
+        serial.refreshPorts();
+        QCOMPARE(serial.startupQuery(), QByteArray("?INFO\r\n"));
+        serial.loadSettings({{"port", "test-a"}});
+        QVERIFY(serial.startupQuery().isEmpty());
+        serial.loadSettings(custom);
+        QCOMPARE(serial.startupQuery(), QByteArray("#GETVAL\r\n"));
+        serial.loadSettings(saved);
+        QCOMPARE(serial.startupQuery(), QByteArray("?INFO\r\n"));
+        auto *option = serial.findChild<QCheckBox *>("queryStaticOnConnect");
+        QVERIFY(option && option->isChecked());
+        serial.setConnected(true);
+        QVERIFY(!option->isEnabled());
+        QVERIFY(!command->isEnabled());
+        serial.setConnected(false);
+        for (auto *box : serial.findChildren<QComboBox *>())
+            if (box->currentText() == "test-a")
+                box->setEditText("test-b");
+        QVERIFY(serial.startupQuery().isEmpty());
+        QVERIFY(TcpServerPanel().startupQuery().isEmpty());
+        QVERIFY(UdpPanel().startupQuery().isEmpty());
+    }
+
+    void staticQueryRoundTrip()
+    {
+        QTcpServer board;
+        QVERIFY(board.listen(QHostAddress::LocalHost));
+        TcpClientPanel client;
+        client.loadSettings({{"host", "127.0.0.1"}, {"port", board.serverPort()}});
+        QVERIFY(client.startupQuery().isEmpty());
+        auto *option = client.findChild<QCheckBox *>("queryStaticOnConnect");
+        QVERIFY(option);
+        option->setChecked(true);
+        const auto settings = client.saveSettings();
+        client.findChild<QLineEdit *>()->setText("localhost");
+        QVERIFY(client.startupQuery().isEmpty());
+        client.loadSettings(settings);
+        auto *source = client.source();
+        ChannelStore store(100);
+        StreamDecoder decoder;
+        connect(source, &DataSource::opened, this, [&] {
+            decoder.reset();
+            store.beginStaticSession("loopback");
+            const auto query = client.startupQuery();
+            if (!query.isEmpty())
+                source->write(query);
+        });
+        connect(source, &DataSource::closed, &store, &ChannelStore::endStaticSession);
+        connect(source, &DataSource::bytesReceived, &decoder, [&](const QByteArray &data) { decoder.feed(data); });
+        connect(&decoder, &StreamDecoder::deviceIdReceived, &store, &ChannelStore::identifyStaticDevice);
+        connect(&decoder, &StreamDecoder::staticValuesReceived, &store, &ChannelStore::setStaticValues);
+        QSignalSpy ids(&decoder, &StreamDecoder::deviceIdReceived);
+        VelixStaticState state{2, 0, 1500};
+        char response[192];
+        QCOMPARE(velix_static_query("#GETVALX", 8, response, sizeof response, &state), size_t(0));
+        QCOMPARE(velix_static_query("#GETVAL", 7, response, 4, &state), size_t(0));
+        for (int attempt = 1; attempt <= 2; ++attempt) {
+            if (attempt == 2) {
+                client.findChild<QLineEdit *>("staticQueryCommand")->setText("#GETVAL");
+                client.loadSettings(client.saveSettings());
+            }
+            QString error;
+            QVERIFY2(client.open(&error), qPrintable(error));
+            QTRY_VERIFY(board.hasPendingConnections());
+            auto *peer = board.nextPendingConnection();
+            QTRY_VERIFY(peer->canReadLine());
+            const auto request = peer->readLine();
+            QCOMPARE(request, attempt == 1 ? QByteArray("?INFO\r\n") : QByteArray("#GETVAL\r\n"));
+            const auto n = velix_static_query(request.constData(), size_t(request.size()), response, sizeof response, &state);
+            QVERIFY(n > 0);
+            peer->write(response, qint64(n));
+            QTRY_COMPARE(ids.size(), attempt);
+            QTRY_COMPARE(store.staticChannelCount(), 3);
+            QTRY_VERIFY(!store.channel(2).stale);
+            QCOMPARE(store.channel(2).unit, QString("rpm"));
+            QCOMPARE(store.latestValue(2), float(state.target_rpm));
+            QCOMPARE(velix_static_changes(response, sizeof response, &state, &state), size_t(0));
+            const auto previous = state;
+            state.target_rpm += 100;
+            const auto delta = velix_static_changes(response, sizeof response, &previous, &state);
+            QCOMPARE(QByteArray(response, qsizetype(delta)).count("#VAL"), 1);
+            peer->write(response, qint64(delta));
+            QTRY_COMPARE(store.latestValue(2), float(state.target_rpm));
+            QCOMPARE(store.latestValue(0), 2.0f);
+            QCOMPARE(peer->bytesAvailable(), 0);
+            source->close();
+            QTRY_VERIFY(store.channel(2).stale);
+        }
+    }
+
     void receiveTextAndHex()
     {
         ConsolePanel console;

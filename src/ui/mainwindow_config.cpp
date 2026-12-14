@@ -394,6 +394,8 @@ QJsonObject MainWindow::layoutForSaving() const
     };
     layout.remove("channelNames");
     layout.remove("channelUnits");
+    if (!m_staticChannelsBeforeCsv.isEmpty())
+        layout.insert("staticChannels", m_staticChannelsBeforeCsv);
     if (!m_savedAliases.isEmpty())
         layout.insert("channelNames", toJson(m_savedAliases));
     if (!m_savedUnits.isEmpty())

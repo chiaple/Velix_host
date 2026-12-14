@@ -106,23 +106,75 @@ void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
     emit channelsChanged();
 }
 
-void ChannelStore::setRememberedDeviceMeta(const QList<ChannelMeta> &meta)
+void ChannelStore::clearDeviceMeta()
 {
-    m_rememberedMeta = meta;
     bool changed = false;
-    for (int n = 0; n < actualChannelCount() && n < meta.size(); ++n) {
-        const int index = actualChannelIndex(n);
+    for (const int index : m_actualIndices) {
         Channel &channel = m_channels[size_t(index)];
-        if (meta.at(n).name.isEmpty() || channel.deviceName != QStringLiteral("CH%1").arg(n))
-            continue;  // 已经有设备给的名字了
-        channel.deviceName = meta.at(n).name;
-        channel.deviceUnit = meta.at(n).unit;
+        if (channel.deviceName == channel.address && channel.deviceUnit.isEmpty())
+            continue;
+        channel.deviceName = channel.address;
+        channel.deviceUnit.clear();
         refreshName(index);
         refreshUnit(index);
         changed = true;
     }
     if (changed)
         emit channelsChanged();
+}
+
+void ChannelStore::endStaticSession()
+{
+    m_awaitingDeviceId = false;
+    m_pendingStaticNames.clear();
+    m_pendingStaticValues.clear();
+    bool changed = false;
+    for (auto &channel : m_channels) {
+        if (!channel.staticChannel || channel.stale)
+            continue;
+        channel.stale = true;
+        channel.updatedMs = channel.changedMs = 0;
+        changed = true;
+    }
+    if (changed)
+        emit channelsChanged();
+}
+
+void ChannelStore::clearStaticChannels()
+{
+    for (int i = count() - 1; i >= 0; --i) {
+        if (channel(i).staticChannel)
+            removeVirtualChannel(i);
+    }
+}
+
+void ChannelStore::beginStaticSession(const QString &endpoint)
+{
+    endStaticSession();
+    if (!m_staticEndpoint.isEmpty() && m_staticEndpoint != endpoint) {
+        clearStaticChannels();
+        m_staticDeviceId.clear();
+    }
+    m_staticEndpoint = endpoint;
+    m_awaitingDeviceId = !m_staticDeviceId.isEmpty() && staticChannelCount() > 0;
+}
+
+void ChannelStore::identifyStaticDevice(const QString &id)
+{
+    const QString key = id.trimmed();
+    if (key.isEmpty())
+        return;
+    // 只在重连后用第一个 #ID 判断是否换了设备。同一连接后续的 #ID 可以是波形模式切换，
+    // 此时下位机只发变化的 #VAL，必须保留未变化的静态值和已有绑定。
+    const bool changed = m_awaitingDeviceId && !m_staticDeviceId.isEmpty() && key != m_staticDeviceId;
+    m_staticDeviceId = key;
+    m_awaitingDeviceId = false;
+    if (changed) {
+        clearStaticChannels();
+        setStaticValues(m_pendingStaticNames, m_pendingStaticValues);
+    }
+    m_pendingStaticNames.clear();
+    m_pendingStaticValues.clear();
 }
 
 QStringList ChannelStore::setStaticValues(const QList<ChannelMeta> &names, const QList<float> &values)
@@ -133,6 +185,19 @@ QStringList ChannelStore::setStaticValues(const QList<ChannelMeta> &names, const
         const QString name = names.at(i).name.trimmed();
         if (name.isEmpty())
             continue;
+        if (m_awaitingDeviceId) {
+            int pos = 0;
+            while (pos < m_pendingStaticNames.size() && m_pendingStaticNames.at(pos).name != name)
+                ++pos;
+            if (pos < m_pendingStaticNames.size()) {
+                if (!names.at(i).unit.isEmpty())
+                    m_pendingStaticNames[pos].unit = names.at(i).unit;
+                m_pendingStaticValues[pos] = values.at(i);
+            } else if (pos < kMaxStaticChannels) {
+                m_pendingStaticNames.append({name, names.at(i).unit});
+                m_pendingStaticValues.append(values.at(i));
+            }
+        }
         int index = -1;
         for (int c = 0; c < count(); ++c) {
             if (m_channels[size_t(c)].staticChannel && m_channels[size_t(c)].deviceName == name) {
@@ -143,10 +208,19 @@ QStringList ChannelStore::setStaticValues(const QList<ChannelMeta> &names, const
         if (index < 0) {
             if (staticChannelCount() >= kMaxStaticChannels)
                 continue;  // 名字写错、一直变：最多这么多个，不刷出一大串
+            // 新静态通道占用末尾槽位，尚未收到的波形通道别名随之顺延。
+            auto reserveSlot = [this](QHash<int, QString> &map) {
+                const auto keys = map.keys();
+                QHash<int, QString> moved;
+                for (int key : keys)
+                    if (key >= count())
+                        moved.insert(key + 1, map.take(key));
+                map.insert(moved);
+            };
+            reserveSlot(m_aliases);
+            reserveSlot(m_units);
             index = addVirtualChannel(name, names.at(i).unit, QColor(kPalette[count() % kPaletteSize]));
             m_channels[size_t(index)].staticChannel = true;
-            refreshName(index);  // 用户在这个位置改过名(代号、布局里记着的)就用改的
-            refreshUnit(index);
             created << name;
             changed = true;
         }
@@ -186,6 +260,12 @@ QJsonArray ChannelStore::staticChannelsJson() const
         if (!channel.staticChannel)
             continue;
         QJsonObject json{{"name", channel.deviceName}, {"slot", i}};
+        if (list.isEmpty()) {
+            if (!m_staticEndpoint.isEmpty())
+                json.insert("endpoint", m_staticEndpoint);
+            if (!m_staticDeviceId.isEmpty())
+                json.insert("deviceId", m_staticDeviceId);
+        }
         if (!channel.deviceUnit.isEmpty())
             json.insert("unit", channel.deviceUnit);
         if (std::isfinite(channel.heldValue))
@@ -197,6 +277,11 @@ QJsonArray ChannelStore::staticChannelsJson() const
 
 void ChannelStore::restoreStaticChannels(const QJsonArray &channels)
 {
+    if (!channels.isEmpty() && !staticChannelCount()) {
+        const auto first = channels.first().toObject();
+        m_staticEndpoint = first.value("endpoint").toString();
+        m_staticDeviceId = first.value("deviceId").toString();
+    }
     // 按位置从小到大放回去：前面不够就补设备通道占位(跟 function 恢复位置一样)
     QList<QJsonObject> sorted;
     for (const QJsonValue &value : channels)
@@ -257,10 +342,27 @@ int ChannelStore::addVirtualChannel(const QString &name, const QString &unit, co
     return index;
 }
 
+void ChannelStore::removeOverridesAt(int index)
+{
+    // 用户改的名字 / 单位按编号记：删掉的这个不要了，后面的往前挪，不然会安到别的通道上
+    auto shift = [index](QHash<int, QString> &map) {
+        QHash<int, QString> moved;
+        for (auto it = map.cbegin(); it != map.cend(); ++it) {
+            if (it.key() != index)
+                moved.insert(it.key() > index ? it.key() - 1 : it.key(), it.value());
+        }
+        map = moved;
+    };
+    shift(m_aliases);
+    shift(m_units);
+}
+
 void ChannelStore::removeVirtualChannel(int index)
 {
     if (index < 0 || index >= count() || !m_channels[size_t(index)].virtualChannel)
         return;
+    if (channel(index).staticChannel)
+        removeOverridesAt(index);
     m_channels.erase(m_channels.begin() + index);
     for (int &actual : m_actualIndices) {
         if (actual > index)
@@ -340,8 +442,17 @@ void ChannelStore::setAlias(int index, const QString &alias)
     emit channelsChanged();
 }
 
-void ChannelStore::setAliases(const QHash<int, QString> &aliases)
+bool ChannelStore::usesTemplate(int index) const
 {
+    if (!m_templateCount || index < 0 || index >= count() || channel(index).virtualChannel)
+        return false;
+    const auto end = m_actualIndices.begin() + qMin(m_templateCount, actualChannelCount());
+    return std::find(m_actualIndices.begin(), end, index) != end;
+}
+
+void ChannelStore::setAliases(const QHash<int, QString> &aliases, int templateCount)
+{
+    m_templateCount = qBound(0, templateCount, kMaxChannels);
     m_aliases.clear();
     for (auto it = aliases.cbegin(); it != aliases.cend(); ++it) {
         if (it.key() >= 0 && !it.value().trimmed().isEmpty())
@@ -381,18 +492,23 @@ void ChannelStore::setUnits(const QHash<int, QString> &units)
 void ChannelStore::refreshName(int index)
 {
     Channel &channel = m_channels[size_t(index)];
-    channel.name = m_aliases.value(index, channel.deviceName);  // 没改过名就用设备给的
+    channel.name = m_aliases.value(index, usesTemplate(index) ? channel.address : channel.deviceName);
     invalidateNameIndex();
 }
 
 void ChannelStore::refreshUnit(int index)
 {
     Channel &channel = m_channels[size_t(index)];
-    channel.unit = m_units.value(index, channel.deviceUnit);  // 没改过就用设备/协议给的
+    channel.unit = m_units.value(index, usesTemplate(index) ? QString() : channel.deviceUnit);
 }
 
 void ChannelStore::reset()
 {
+    m_staticEndpoint.clear();
+    m_staticDeviceId.clear();
+    m_awaitingDeviceId = false;
+    m_pendingStaticNames.clear();
+    m_pendingStaticValues.clear();
     m_readErrors.clear();
     m_addresses.clear();  // 换了数据源：地址由新的连接方式重新给
     m_channels.clear();
@@ -420,8 +536,12 @@ void ChannelStore::setAddresses(const QStringList &addresses)
 {
     m_readErrors.clear();
     m_addresses = addresses;
-    for (int n = 0; n < actualChannelCount(); ++n)
-        m_channels[size_t(m_actualIndices[size_t(n)])].address = m_addresses.value(n, defaultAddress(n));
+    for (int n = 0; n < actualChannelCount(); ++n) {
+        const int slot = actualChannelIndex(n);
+        m_channels[size_t(slot)].address = m_addresses.value(n, defaultAddress(n));
+        if (n < m_templateCount)
+            refreshName(slot);
+    }
     invalidateNameIndex();
     emit channelsChanged();
 }
@@ -482,17 +602,7 @@ int ChannelStore::trimEmptyActualChannels(int keep, qsizetype recentFrames)
             continue;
         m_channels.erase(m_channels.begin() + index);
         m_actualIndices.erase(m_actualIndices.begin() + number);
-        // 用户改的名字 / 单位按编号记：删掉的这个不要了，后面的往前挪，不然会安到别的通道上
-        auto shift = [index](QHash<int, QString> &map) {
-            QHash<int, QString> moved;
-            for (auto it = map.cbegin(); it != map.cend(); ++it) {
-                if (it.key() != index)
-                    moved.insert(it.key() > index ? it.key() - 1 : it.key(), it.value());
-            }
-            map = moved;
-        };
-        shift(m_aliases);
-        shift(m_units);
+        removeOverridesAt(index);
         for (int &actual : m_actualIndices) {
             if (actual > index)
                 --actual;
@@ -515,14 +625,11 @@ void ChannelStore::ensureChannels(int wanted)
     const qsizetype backlog = bufferedFrames();
     while (actualChannelCount() < wanted) {
         Channel channel;
-        // 设备上次用 #CH 说过这一路叫什么(见 rememberDeviceMeta)：先用着，设备再发 #CH 时换成新的
-        const ChannelMeta remembered = m_rememberedMeta.value(actualChannelCount());
-        channel.deviceName = remembered.name.isEmpty() ? QStringLiteral("CH%1").arg(actualChannelCount()) : remembered.name;
-        channel.deviceUnit = remembered.unit;
-        channel.name = m_aliases.value(count(), channel.deviceName);
-        channel.unit = m_units.value(count(), channel.deviceUnit);
-        channel.color = QColor(kPalette[count() % kPaletteSize]);
         channel.address = m_addresses.value(actualChannelCount(), defaultAddress(actualChannelCount()));
+        channel.deviceName = channel.address;
+        channel.unit = m_units.value(count());
+        channel.color = QColor(kPalette[count() % kPaletteSize]);
+        channel.name = m_aliases.value(count(), channel.deviceName);
         channel.samples.setCapacity(m_capacity);
         for (qsizetype i = 0; i < backlog; ++i)
             channel.samples.push(kNaN);

@@ -68,6 +68,11 @@ private slots:
     void codeRoundTrip();
     void channelProfilesDialog();
     void channelTemplates();
+    void newChannelTemplateOffline();
+    void independentTemplateFields();
+    void manualTemplateHidesDeviceNames();
+    void legacyChannelTemplate();
+    void templateChannelCounts();
     void customProtocolStaticFrames();
     void waveformFrameDivisor();
     void addressColumnSeparateFromName();
@@ -449,13 +454,19 @@ void TestVirtualGraphEditor::channelRowsFollowStableSlots()
     QVERIFY(model.setData(model.index(3, ChannelListModel::NameColumn), "renamed V", Qt::EditRole));
     QCOMPARE(store.channel(0).name, QString("renamed V"));
     QCOMPARE(store.channel(1).name, QString("A"));
+    // 所有表头统一左对齐，数值列单元格不再右对齐
+    for (int col = 0; col < ChannelListModel::ColumnCount; ++col) {
+        QCOMPARE(model.headerData(col, Qt::Horizontal, Qt::TextAlignmentRole).toInt(),
+                 int(Qt::AlignLeft | Qt::AlignVCenter));
+    }
+    QVERIFY(!model.data(model.index(0, ChannelListModel::ValueColumn), Qt::TextAlignmentRole).isValid());
 
     // 静态通道单独一组，在 function 前面，通道那一列按出现先后编号 S0、S1
     store.setStaticValues({{QStringLiteral("模式"), QString()}, {QStringLiteral("故障码"), QString()}}, {1.0f, 2.0f});
     QCOMPARE(model.rowCount(), 7);  // 2 个设备通道 + 标题 + 2 个静态 + 标题 + 1 个 function
     QCOMPARE(model.separatorRows(), (QList<int>{2, 5}));
-    QCOMPARE(model.data(model.index(2, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("静态通道"));
-    QCOMPARE(model.data(model.index(5, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("function"));
+    QCOMPARE(model.data(model.index(2, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("静态通道 (2)"));
+    QCOMPARE(model.data(model.index(5, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("计算通道 (1)"));
     QCOMPARE(store.channel(model.channelIndexAt(3)).name, QStringLiteral("模式"));
     QCOMPARE(model.data(model.index(3, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("S0"));
     QCOMPARE(model.data(model.index(4, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("S1"));
@@ -473,6 +484,7 @@ void TestVirtualGraphEditor::channelRowsFollowStableSlots()
     QCOMPARE(model.data(model.index(3, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("帧间隔"));
     QCOMPARE(model.data(model.index(3, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("Δt"));
     QCOMPARE(model.data(model.index(3, ChannelListModel::ValueColumn), Qt::DisplayRole).toString(), QStringLiteral("800"));
+    QVERIFY(!model.data(model.index(3, ChannelListModel::ValueColumn), Qt::TextAlignmentRole).isValid());
     QCOMPARE(model.data(model.index(3, ChannelListModel::UnitColumn), Qt::DisplayRole).toString(), QStringLiteral("µs"));
     QVERIFY(!(model.flags(model.index(3, ChannelListModel::NameColumn)) & Qt::ItemIsEditable));
     QVERIFY(!model.setData(model.index(3, ChannelListModel::NameColumn), "x", Qt::EditRole));
@@ -992,25 +1004,37 @@ void TestVirtualGraphEditor::channelProfilesDialog()
     auto *list = dialog.findChild<QListWidget *>();
     auto *table = dialog.findChild<QTableWidget *>();
     QVERIFY(list && table);
+    QCOMPARE(table->horizontalHeader()->defaultAlignment(), Qt::AlignLeft | Qt::AlignVCenter);
     QCOMPARE(list->count(), 2);
     // 打开时选中现在用的(编码器板)：第 0 路填「角度」，单位 deg
     QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), QStringLiteral("编码器板"));
-    QVERIFY(table->rowCount() >= 8);
-    table->item(0, 2)->setText(QStringLiteral("角度"));
-    table->item(0, 3)->setText(QStringLiteral("deg"));
+    QCOMPARE(table->rowCount(), 2);
+    table->item(0, 1)->setText(QStringLiteral("角度"));
+    table->item(0, 2)->setText(QStringLiteral("deg"));
+    auto *deviceIdEdit = dialog.findChild<QLineEdit *>("templateDeviceId");
+    QVERIFY(deviceIdEdit);
+    QCOMPARE(deviceIdEdit->text(), QString());
+    deviceIdEdit->setText(QStringLiteral("enc-v1"));
     // 换到电机板：编码器板改的先记下；电机板那一行是 Ia
     list->setCurrentRow(0);
     QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), QStringLiteral("电机板v2"));
-    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Ia"));
-    table->item(1, 2)->setText(QStringLiteral("Ib"));
+    auto *count = dialog.findChild<QSpinBox *>("templateChannelCount");
+    QVERIFY(count);
+    QCOMPARE(count->value(), 1);
+    count->setValue(5);
+    QCOMPARE(table->item(0, 1)->text(), QStringLiteral("Ia"));
+    table->item(1, 1)->setText(QStringLiteral("Ib"));
     if (!qEnvironmentVariableIsEmpty("VELIX_PROFILES_SHOT")) {
         dialog.resize(760, 480);
         dialog.grab().save(qEnvironmentVariable("VELIX_PROFILES_SHOT"));
     }
     dialog.accept();
 
+    QCOMPARE(profiles.profile(QStringLiteral("电机板v2"))->channelCount, 5);
     QCOMPARE(profiles.profile(QStringLiteral("电机板v2"))->names.value(1), QStringLiteral("Ib"));
     QCOMPARE(profiles.profile(QStringLiteral("编码器板"))->names.value(0), QStringLiteral("角度"));
+    QCOMPARE(profiles.profile(QStringLiteral("编码器板"))->deviceId, QStringLiteral("enc-v1"));
+    QCOMPARE(profiles.resolveTemplateName(QStringLiteral("enc-v1")), QStringLiteral("编码器板"));
     // 现在用的是编码器板：通道上马上是「角度」
     QCOMPARE(profiles.current(), QStringLiteral("编码器板"));
     QCOMPARE(store.channel(0).name, QStringLiteral("角度"));
@@ -1018,6 +1042,258 @@ void TestVirtualGraphEditor::channelProfilesDialog()
     // 设备之后发电机板：换成刚编辑的
     profiles.switchTo(QStringLiteral("电机板v2"), &store);
     QCOMPARE(store.channel(1).name, QStringLiteral("Ib"));
+    // 发独立 #ID 也能切回「编码器板」
+    QVERIFY(profiles.switchTo(QStringLiteral("enc-v1"), &store).known);
+    QCOMPARE(profiles.current(), QStringLiteral("编码器板"));
+    QCOMPARE(store.channel(0).name, QStringLiteral("角度"));
+}
+
+void TestVirtualGraphEditor::templateChannelCounts()
+{
+    ChannelStore store(100);
+    store.appendFrames({{1, 2, 3}});
+    store.setStaticValues({{"模式", ""}}, {1});
+    store.addVirtualChannel("功率", "W", Qt::red);
+    store.setAlias(4, "有功功率");
+    ChannelProfiles profiles;
+    ChannelPanel panel(&store, nullptr);
+    panel.setChannelProfiles(&profiles);
+    auto *model = panel.findChild<ChannelListModel *>();
+    auto *search = panel.findChild<QLineEdit *>("channelSearch");
+    auto *table = panel.findChild<QTableView *>("channelTable");
+    QVERIFY(model && search && table);
+    QSignalSpy counts(&panel, &ChannelPanel::countChanged);
+    profiles.setAll({{"小", {{{0, "A"}}, {}, {}, 2}}, {"大", {{}, {}, {}, 16}}}, "小", &store);
+    QCOMPARE(counts.last().first().toInt(), 2);
+    QCOMPARE(model->separatorRows(), (QList<int>{2, 4}));
+    QCOMPARE(model->index(0, ChannelListModel::ValueColumn).data().toString(), QString("—"));
+    profiles.selectTemplate("大", &store);
+    QCOMPARE(counts.last().first().toInt(), 16);
+    QCOMPARE(store.count(), 5);
+    QCOMPARE(model->separatorRows(), (QList<int>{16, 18}));
+    QCOMPARE(model->index(15, ChannelListModel::AddressColumn).data().toString(), QString("CH15"));
+    QVERIFY(model->setData(model->index(15, 0), "电压", Qt::EditRole));
+    search->setText("电压");
+    QVERIFY(!table->isRowHidden(15));
+    QVERIFY(table->isRowHidden(0));
+    search->clear();
+    profiles.beginConnection(&store);
+    QCOMPARE(counts.last().first().toInt(), 3);
+    QCOMPARE(model->index(2, ChannelListModel::ValueColumn).data().toString(), QString("3"));
+    store.appendFrames({{1, 2}});
+    profiles.noteFrameWidth(2);
+    QCOMPARE(model->deviceCount(), 2);
+    QCOMPARE(store.actualChannelCount(), 3);
+    profiles.selectTemplate("小", &store);
+    store.appendFrames({{1, 2, 3}});
+    profiles.noteFrameWidth(3);
+    QCOMPARE(model->deviceCount(), 3);
+    profiles.endConnection();
+    QCOMPARE(model->deviceCount(), 2);
+    profiles.selectTemplate("大", &store);
+    QCOMPARE(model->index(15, 0).data().toString(), QString("电压"));
+    QCOMPARE(store.channel(3).name, QString("模式"));
+    QCOMPARE(store.channel(4).name, QString("有功功率"));
+    QCOMPARE(store.latestValue(2), 3.0f);
+    ChannelProfiles restored;
+    restored.fromJson(profiles.toJson());
+    QCOMPARE(restored.previewCount(store), 16);
+    QCOMPARE(restored.profile("小")->channelCount, 2);
+    auto json = ChannelProfiles::exportTemplate("大", *profiles.profile("大"));
+    QString name;
+    ChannelProfiles::Profile imported;
+    json.insert("channelCount", 65);
+    QVERIFY(!ChannelProfiles::importTemplate(json, &name, &imported));
+    QCOMPARE(imported.channelCount, 0);
+    QCOMPARE(json.value("names").toObject().value("15").toString(), QString("电压"));
+    json.remove("channelCount");
+    json.insert("names", QJsonObject{{"17", "电压"}});  // 旧格式按槽号，包含两个非设备槽
+    QVERIFY(ChannelProfiles::importTemplate(json, &name, &imported));
+    QCOMPARE(imported.displayCount(store), 16);
+}
+
+void TestVirtualGraphEditor::legacyChannelTemplate()
+{
+    ChannelStore store(100);
+    store.applyMeta({{"Ia", "A"}, {"Speed", "rpm"}});
+    ChannelProfiles profiles;
+    const QJsonObject legacy{{"current", "A"}, {"profiles", QJsonObject{
+        {"A", QJsonObject{{"channelCount", 2}, {"names", QJsonObject{{"0", "电流"}}}}},
+        {"B", QJsonObject{{"channelCount", 2}}}}}};
+    profiles.fromJson(legacy);
+    profiles.restoreCurrent(&store);
+    ChannelProfilesDialog dialog(&profiles, &store);
+    auto *table = dialog.findChild<QTableWidget *>();
+    auto *list = dialog.findChild<QListWidget *>();
+    QVERIFY(table && list);
+    QCOMPARE(table->item(0, 1)->text(), QString("电流"));
+    QCOMPARE(table->item(0, 2)->text(), QString("A"));
+    QCOMPARE(table->item(1, 1)->text(), QString("Speed"));
+    list->setCurrentRow(1);
+    QVERIFY(table->item(1, 1)->text().isEmpty());
+    dialog.accept();
+    QVERIFY(profiles.profile("A")->independent);
+    QVERIFY(!profiles.profile("B")->independent);
+    store.applyMeta({{"I", "mA"}, {"W", "Hz"}});
+    QCOMPARE(store.channel(1).name, QString("Speed"));
+    QCOMPARE(store.channel(0).unit, QString("A"));
+
+    profiles.fromJson(legacy);
+    profiles.setCsvPreview(true);
+    store.setAliases({});
+    store.setUnits({});
+    store.applyMeta({{"文件列", "V"}});
+    ChannelProfilesDialog csvDialog(&profiles, &store);
+    csvDialog.accept();
+    QVERIFY(!profiles.profile("A")->independent);
+    QVERIFY(profiles.profile("A")->units.isEmpty());
+    QVERIFY(!profiles.profile("A")->names.contains(1));
+}
+
+void TestVirtualGraphEditor::manualTemplateHidesDeviceNames()
+{
+    ChannelStore store(100);
+    ChannelProfiles profiles;
+    ChannelPanel panel(&store, nullptr);
+    panel.setChannelProfiles(&profiles);
+    auto *model = panel.findChild<ChannelListModel *>();
+    auto *search = panel.findChild<QLineEdit *>("channelSearch");
+    auto *table = panel.findChild<QTableView *>("channelTable");
+    QVERIFY(model && search && table);
+    profiles.setAll({{"12", {{{0, "a"}, {1, "c"}, {2, "b"}}, {}, "Velix-老板子", 3}}}, {}, &store);
+    profiles.beginConnection(&store);
+    profiles.receiveDeviceId("Velix-老板子", &store);
+    QList<ChannelMeta> channels;
+    for (int i = 0; i < 25; ++i)
+        channels.append({QString("输入%1").arg(i), "A"});
+    store.applyMeta(channels);
+    profiles.noteFrameWidth(25);
+    QCOMPARE(store.channel(3).name, QString("输入3"));
+    profiles.selectTemplate("12", &store);
+    QCOMPARE(model->deviceCount(), 25);
+    QCOMPARE(store.channel(0).name, QString("a"));
+    QCOMPARE(store.channel(1).name, QString("c"));
+    QCOMPARE(store.channel(2).name, QString("b"));
+    for (int row = 3; row < 25; ++row) {
+        QCOMPARE(model->index(row, ChannelListModel::NameColumn).data().toString(), QString("未命名"));
+        QCOMPARE(store.channel(row).address, ChannelStore::defaultAddress(row));
+        QVERIFY(store.channel(row).unit.isEmpty());
+    }
+    store.setStaticValues({{"极对数", ""}}, {7});
+    store.addVirtualChannel("功率", "W", Qt::red);
+    channels[3] = {"转速", "rpm"};
+    store.applyMeta(channels);
+    QVERIFY(store.channel(3).unnamed());
+    QCOMPARE(store.channel(3).deviceName, QString("转速"));
+    search->setText("转速");
+    QVERIFY(table->isRowHidden(3));
+    store.setAlias(0, "Ia");
+    profiles.selectAutomatic(&store); // 自动仍匹配同一模板
+    QVERIFY(!table->isRowHidden(3));
+    QCOMPARE(store.channel(0).name, QString("Ia"));
+    QCOMPARE(store.channel(3).name, QString("转速"));
+    QCOMPARE(store.channel(3).unit, QString("rpm"));
+    profiles.selectTemplate("12", &store);
+    profiles.receiveDeviceId("Velix-老板子-无感", &store);
+    QVERIFY(store.channel(3).unnamed());
+    QCOMPARE(store.channel(25).name, QString("极对数"));
+    QCOMPARE(store.channel(26).unit, QString("W"));
+    ChannelProfiles restored;
+    restored.fromJson(profiles.toJson());
+    ChannelStore reconnected(100);
+    restored.restoreCurrent(&reconnected);
+    reconnected.applyMeta(channels);
+    QVERIFY(reconnected.channel(24).unnamed());
+    profiles.selectAutomatic(&store); // 最新 ID 无匹配，立即恢复全部设备名称
+    QCOMPARE(store.channel(0).name, QString("输入0"));
+    QCOMPARE(store.channel(3).unit, QString("rpm"));
+    QCOMPARE(profiles.profile("12")->channelCount, 3);
+}
+
+void TestVirtualGraphEditor::independentTemplateFields()
+{
+    ChannelStore store(100);
+    store.applyMeta({{"电流", "A"}, {"转速", "rpm"}});
+    ChannelProfiles profiles;
+    const auto original = ChannelProfiles::snapshot(store);
+    profiles.setAll({{"A", original}, {"B", {{}, {}, "board", 1}}}, "A", &store);
+    ChannelProfilesDialog dialog(&profiles, &store);
+    auto *table = dialog.findChild<QTableWidget *>("channelTemplateTable");
+    auto *list = dialog.findChild<QListWidget *>();
+    auto *importButton = dialog.findChild<QPushButton *>("importCurrentChannels");
+    auto *clear = dialog.findChild<QPushButton *>("clearTemplateFields");
+    QVERIFY(table && list && importButton && clear);
+    QCOMPARE(table->columnCount(), 3);
+    list->setCurrentRow(1);
+    QVERIFY(table->item(0, 1)->text().isEmpty());
+    importButton->click();
+    QCOMPARE(table->rowCount(), 2);
+    QCOMPARE(table->item(1, 1)->text(), QString("转速"));
+    QCOMPARE(table->item(1, 2)->text(), QString("rpm"));
+    clear->click();
+    table->item(0, 1)->setText("Ia");
+    dialog.accept();
+    profiles.selectTemplate("B", &store);
+    QCOMPARE(profiles.profile("B")->deviceId, QString("board"));
+    store.applyMeta({{"新电流", "mA"}, {"新转速", "Hz"}, {"功率", "W"}});
+    QCOMPARE(store.channel(0).name, QString("Ia"));
+    QVERIFY(store.channel(0).unit.isEmpty());
+    QVERIFY(store.channel(1).unnamed());
+    QVERIFY(store.channel(1).unit.isEmpty());
+    QVERIFY(store.channel(2).unnamed());
+    QVERIFY(store.channel(2).unit.isEmpty());
+    profiles.selectTemplate("A", &store);
+    QCOMPARE(store.channel(0).name, QString("电流"));
+    QCOMPARE(store.channel(1).unit, QString("rpm"));
+    QVERIFY(!profiles.profile("B")->names.contains(2));
+    profiles.selectTemplate("B", &store);
+    ChannelProfiles restored;
+    restored.fromJson(profiles.toJson());
+    ChannelStore other(100);
+    restored.restoreCurrent(&other);
+    other.applyMeta({{"X", "Y"}, {"Z", "V"}});
+    QCOMPARE(other.channel(0).name, QString("Ia"));
+    QVERIFY(other.channel(1).unnamed());
+    QVERIFY(other.channel(0).unit.isEmpty());
+    restored.selectAutomatic(&other);
+    QCOMPARE(other.channel(1).name, QString("Z"));
+    QCOMPARE(other.channel(0).unit, QString("Y"));
+}
+
+void TestVirtualGraphEditor::newChannelTemplateOffline()
+{
+    ChannelStore store(100);
+    ChannelProfiles profiles;
+    profiles.setAll({{"原模板", {{{0, "电流"}}, {{0, "A"}}, "board", 8}}}, "原模板", &store);
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        QTimer::singleShot(1000, dialog, &QDialog::reject);
+        auto *name = dialog->findChild<QLineEdit *>("templateName");
+        auto *table = dialog->findChild<QTableWidget *>();
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(name && table && buttons);
+        QCOMPARE(table->rowCount(), 8);
+        QCOMPARE(table->item(0, 1)->text(), QString("电流"));
+        auto *count = dialog->findChild<QSpinBox *>("templateChannelCount");
+        QVERIFY(count);
+        count->setValue(12);
+        QCOMPARE(table->rowCount(), 12);
+        name->setText(" 新模板 ");
+        table->item(0, 1)->setText("母线电流");
+        table->item(7, 1)->setText("温度");
+        buttons->button(QDialogButtonBox::Save)->click();
+    });
+    ChannelProfilesDialog::createTemplate(&profiles, &store, nullptr);
+    QCOMPARE(profiles.current(), QString("新模板"));
+    QCOMPARE(profiles.profile("新模板")->channelCount, 12);
+    QCOMPARE(profiles.profile("原模板")->names.value(0), QString("电流"));
+    QCOMPARE(profiles.profile("原模板")->deviceId, QString("board"));
+    QVERIFY(profiles.profile("新模板")->deviceId.isEmpty());
+    store.ensureActualChannels(10);
+    QCOMPARE(store.channel(0).name, QString("母线电流"));
+    QCOMPARE(store.channel(7).name, QString("温度"));
+    QCOMPARE(store.channel(9).name, QString("CH9"));
 }
 
 void TestVirtualGraphEditor::channelTemplates()
@@ -1044,25 +1320,87 @@ void TestVirtualGraphEditor::channelTemplates()
             input->accept();
         });
     };
-    enterName("Board A");
-    menu->actions().first()->trigger();
+    auto findMenuAction = [menu](const QString &text) -> QAction * {
+        for (QAction *action : menu->actions()) {
+            if (action->text() == text)
+                return action;
+        }
+        return nullptr;
+    };
+    QAction *saveAction = findMenuAction(QStringLiteral("新建模板…"));
+    QVERIFY(saveAction);
+    QVERIFY(!findMenuAction(QStringLiteral("当前通道另存为模板…")));
+    profiles.receiveDeviceId("board-a-id", &store);
+    store.setStaticValues({{"状态", ""}}, {1});
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        QTimer::singleShot(1000, dialog, &QDialog::reject);
+        auto *name = dialog->findChild<QLineEdit *>("templateName");
+        auto *table = dialog->findChild<QTableWidget *>();
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(name && table && buttons);
+        QCOMPARE(table->rowCount(), 2);
+        QCOMPARE(table->item(0, 1)->text(), QString("电流"));
+        QCOMPARE(table->item(0, 2)->text(), QString("A"));
+        QCOMPARE(table->columnCount(), 3);
+        QCOMPARE(table->horizontalHeaderItem(1)->text(), QString("通道名称"));
+        QVERIFY(!(table->item(1, 0)->flags() & Qt::ItemIsEditable));
+        QVERIFY(table->item(1, 1)->flags() & Qt::ItemIsEditable);
+        QCOMPARE(table->item(1, 1)->text(), QString("Speed"));
+        QCOMPARE(table->item(1, 2)->text(), QString("rpm"));
+        QVERIFY(!buttons->button(QDialogButtonBox::Save)->isEnabled());
+        name->setText("Board A");
+        if (!qEnvironmentVariableIsEmpty("VELIX_NEW_TEMPLATE_SHOT"))
+            dialog->grab().save(qEnvironmentVariable("VELIX_NEW_TEMPLATE_SHOT"));
+        buttons->button(QDialogButtonBox::Save)->click();
+    });
+    saveAction->trigger();
+    QVERIFY(!profiles.autoFollow());
     QCOMPARE(profiles.current(), QString("Board A"));
     QCOMPARE(button->property("empty").toBool(), false);
     QVERIFY(button->text().contains("Board A"));
     QVERIFY(button->toolTip().contains("Board A"));
-    const auto snapshot = profiles.all().value("Board A");
+    auto snapshot = profiles.all().value("Board A");
     QCOMPARE(snapshot.names.value(0), QString("电流"));
+    QCOMPARE(snapshot.deviceId, QString("board-a-id"));
     QCOMPARE(snapshot.units.value(1), QString("rpm"));
     QCOMPARE(snapshot.names.value(1), QString("Speed"));
+    store.applyMeta({{"Ia", "A"}, {"Velocity", "m/s"}});
+    QCOMPARE(store.channel(1).name, QString("Speed"));
+    QCOMPARE(store.channel(1).unit, QString("rpm"));
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        QTimer::singleShot(1000, dialog, &QDialog::reject);
+        auto *name = dialog->findChild<QLineEdit *>("templateName");
+        auto *table = dialog->findChild<QTableWidget *>();
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        auto *clear = dialog->findChild<QPushButton *>("clearTemplateFields");
+        QVERIFY(name && table && buttons && clear);
+        name->setText(" Board A ");
+        QVERIFY(!buttons->button(QDialogButtonBox::Save)->isEnabled());
+        clear->click();
+        QVERIFY(table->item(0, 1)->text().isEmpty());
+        QVERIFY(table->item(0, 2)->text().isEmpty());
+        QCOMPARE(table->item(0, 0)->text(), QString("CH0"));
+        dialog->reject();
+    });
+    saveAction->trigger();
+    QCOMPARE(store.channel(0).name, QString("电流"));
+    QCOMPARE(profiles.ids().size(), 1);
 
+    snapshot.deviceId = QStringLiteral("board-a-id");
     QString id;
     ChannelProfiles::Profile loaded;
     const auto doc = QJsonDocument(ChannelProfiles::exportTemplate("Board A", snapshot));
     auto json = QJsonDocument::fromJson(doc.toJson()).object();
     QVERIFY(ChannelProfiles::importTemplate(json, &id, &loaded));
     QCOMPARE(id, QString("Board A"));
+    QCOMPARE(loaded.channelCount, 2);
     QCOMPARE(loaded.names, snapshot.names);
     QCOMPARE(loaded.units, snapshot.units);
+    QCOMPARE(loaded.deviceId, QString("board-a-id"));
     json.insert("units", QJsonObject{{"99999999", "V"}});
     QVERIFY(!ChannelProfiles::importTemplate(json, &id, &loaded));
     QVERIFY(!ChannelProfiles::importTemplate({}, &id, &loaded));
@@ -1071,30 +1409,67 @@ void TestVirtualGraphEditor::channelTemplates()
     auto *table = dialog.findChild<QTableWidget *>();
     auto *copy = dialog.findChild<QPushButton *>("copyChannelTemplate");
     auto *apply = dialog.findChild<QPushButton *>("applyChannelTemplate");
-    QVERIFY(table && copy && apply);
+    auto *deviceIdEdit = dialog.findChild<QLineEdit *>("templateDeviceId");
+    QVERIFY(table && copy && apply && deviceIdEdit);
+    deviceIdEdit->setText(QStringLiteral("board-a-id"));
     enterName("Board B");
     copy->click();
-    table->item(0, 2)->setText("电压");
-    table->item(0, 3)->setText("V");
+    QCOMPARE(deviceIdEdit->text(), QString());  // 复制模板时不继承原模板的 deviceId
+    table->item(0, 1)->setText("电压");
+    table->item(0, 2)->setText("V");
     apply->click();
     dialog.accept();
     QCOMPARE(profiles.current(), QString("Board B"));
     QCOMPARE(store.channel(0).name, QString("电压"));
     QCOMPARE(store.channel(0).unit, QString("V"));
     QCOMPARE(profiles.profile("Board A")->names.value(0), QString("电流"));
+    QCOMPARE(profiles.profile("Board A")->deviceId, QString("board-a-id"));
     QMetaObject::invokeMethod(menu, "aboutToShow");
-    menu->actions().first()->trigger();
+    QAction *boardAAction = findMenuAction(QStringLiteral("Board A"));
+    QVERIFY(boardAAction);
+    boardAAction->trigger();
     QCOMPARE(store.channel(0).name, QString("电流"));
     QCOMPARE(store.channel(0).unit, QString("A"));
+    profiles.receiveDeviceId("unknown", &store);
+    QCOMPARE(profiles.current(), QString("Board A"));
+    QMetaObject::invokeMethod(menu, "aboutToShow");
+    QAction *automatic = findMenuAction(QStringLiteral("自动"));
+    QVERIFY(automatic && !automatic->isChecked());
+    QVERIFY(!findMenuAction(QStringLiteral("不使用模板")));
+    automatic->trigger();
+    QVERIFY(profiles.autoFollow());
+    QVERIFY(profiles.current().isEmpty());
+    QCOMPARE(button->text(), QStringLiteral("自动"));
+    QCOMPARE(store.channel(0).name, QString("Ia"));
+    QCOMPARE(profiles.profile("Board A")->names.value(0), QString("电流"));
+    profiles.receiveDeviceId("board-a-id", &store);
+    QCOMPARE(button->text(), QStringLiteral("自动 · Board A"));
+    QMetaObject::invokeMethod(menu, "aboutToShow");
+    boardAAction = findMenuAction(QStringLiteral("Board A"));
+    QVERIFY(boardAAction && !boardAAction->isChecked());
+    boardAAction->trigger();
+    QCOMPARE(profiles.current(), QString("Board A"));
+    QVERIFY(!profiles.autoFollow());
     ChannelProfiles restored;
     restored.fromJson(profiles.toJson());
     QCOMPARE(restored.current(), QString("Board A"));
+    QVERIFY(!restored.autoFollow());
+    QCOMPARE(restored.profile("Board A")->deviceId, QString("board-a-id"));
+    // 老格式不含 autoFollow 字段时默认开启
+    QJsonObject legacyJson = profiles.toJson();
+    legacyJson.remove("autoFollow");
+    ChannelProfiles legacyRestored;
+    legacyRestored.fromJson(legacyJson);
+    QVERIFY(legacyRestored.autoFollow());
     restored.setCsvPreview(true);
     store.setAliases({});
     restored.capture(store);
     QCOMPARE(restored.profile("Board A")->names.value(0), QString("电流"));
     QVERIFY(restored.switchTo("Board B", &store).known);
     QCOMPARE(store.channel(0).name, QString("电压"));
+    QVERIFY(restored.switchTo("board-a-id", &store).known);
+    QCOMPARE(restored.current(), QString("Board A"));
+    QCOMPARE(store.channel(0).name, QString("电流"));
 
     const QString longName = QStringLiteral("Velix-非常非常长的电机控制器通道模板名称-2026");
     auto all = profiles.all();

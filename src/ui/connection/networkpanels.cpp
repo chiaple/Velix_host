@@ -4,6 +4,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSpinBox>
+#include <QVBoxLayout>
 
 #include "comm/tcpclientsource.h"
 #include "comm/tcpserversource.h"
@@ -42,12 +43,20 @@ TcpClientPanel::TcpClientPanel(QWidget *parent)
     m_host->setPlaceholderText(tr("IP 地址或域名"));
     m_host->setMinimumWidth(150);
     m_host->setToolTip(tr("设备的 IP 地址，例如 ESP32 开热点时一般是 192.168.4.1"));
-    QHBoxLayout *layout = panelLayout(this);
+    auto *body = new QVBoxLayout(this);
+    body->setContentsMargins(0, 0, 0, 0);
+    auto *layout = new QHBoxLayout;
+    layout->setSpacing(8);
     layout->addWidget(new QLabel(tr("地址"), this));
     layout->addWidget(m_host);
     layout->addWidget(new QLabel(tr("端口"), this));
     layout->addWidget(m_port);
     layout->addStretch();
+    body->addLayout(layout);
+    body->addLayout(staticQueryRow());
+    auto clearQuery = [this] { m_staticQuery->setChecked(false); };
+    connect(m_host, &QLineEdit::textChanged, this, clearQuery);
+    connect(m_port, &QSpinBox::valueChanged, this, clearQuery);
 }
 
 DataSource *TcpClientPanel::source() const
@@ -70,17 +79,21 @@ void TcpClientPanel::setConnected(bool connected)
 {
     m_host->setEnabled(!connected);
     m_port->setEnabled(!connected);
+    setQueryConnected(connected);
 }
 
 QJsonObject TcpClientPanel::saveSettings() const
 {
-    return {{"host", m_host->text()}, {"port", m_port->value()}};
+    return {{"host", m_host->text()}, {"port", m_port->value()},
+            {"queryStaticOnConnect", m_staticQuery->isChecked()}, {"staticQueryCommand", m_queryCommand->text()}};
 }
 
 void TcpClientPanel::loadSettings(const QJsonObject &settings)
 {
     m_host->setText(settings.value("host").toString(m_host->text()));
     m_port->setValue(settings.value("port").toInt(m_port->value()));
+    loadQuerySettings(settings, settings.value("host").toString() == m_host->text()
+                                 && settings.value("port").toInt() == m_port->value());
 }
 
 // ---------- TCP 服务器 ----------

@@ -1,4 +1,5 @@
 #include "ui/channellistmodel.h"
+#include "data/channelprofiles.h"
 
 #include <QColor>
 #include <QFont>
@@ -46,6 +47,7 @@ void ChannelListModel::setFunctions(FunctionManager *manager)
 }
 
 namespace {
+constexpr int kPreviewRow = -3;
 constexpr int kIntervalRow = -2;  // m_rowChannel 里「帧间隔 Δt」那一行
 }
 
@@ -78,14 +80,35 @@ bool ChannelListModel::isIntervalRow(int row) const
     return row >= 0 && row < int(m_rowChannel.size()) && m_rowChannel[size_t(row)] == kIntervalRow;
 }
 
+void ChannelListModel::setDisplayCounts(int preview, int received)
+{
+    if (m_previewCount == preview && m_receivedWidth == received)
+        return;
+    beginResetModel();
+    m_previewCount = preview;
+    m_receivedWidth = received;
+    rebuild();
+    endResetModel();
+}
+
+bool ChannelListModel::isPreviewOnly(int row) const
+{
+    return row >= 0 && row < rowCount() && m_rowChannel[size_t(row)] == kPreviewRow;
+}
+
 void ChannelListModel::rebuild()
 {
     m_rowChannel.clear();
     m_rowTitle.clear();
     // 显示顺序按组排，存储槽位保持稳定；后到的设备通道也不会混进别的组
     std::vector<int> actual, statics, functions;
-    for (int n = 0; n < m_store->actualChannelCount(); ++n)
-        actual.push_back(m_store->actualChannelIndex(n));
+    m_deviceCount = m_store->actualChannelCount();
+    if (m_previewCount)
+        m_deviceCount = m_previewCount;
+    else if (m_receivedWidth >= 0)
+        m_deviceCount = qMin(m_deviceCount, m_receivedWidth);
+    for (int n = 0; n < m_deviceCount; ++n)
+        actual.push_back(n < m_store->actualChannelCount() ? m_store->actualChannelIndex(n) : kPreviewRow);
     for (int i = 0; i < m_store->count(); ++i) {
         const ChannelStore::Channel &channel = m_store->channel(i);
         if (channel.staticChannel)
@@ -93,6 +116,7 @@ void ChannelListModel::rebuild()
         else if (channel.virtualChannel)
             functions.push_back(i);
     }
+    const int staticCount = int(statics.size());
     if (m_intervalUs > 0.0)
         statics.insert(statics.begin(), kIntervalRow);  // 帧间隔放在静态通道那一组最上面
     const int groups = int(!actual.empty()) + int(!statics.empty()) + int(!functions.empty());
@@ -109,8 +133,8 @@ void ChannelListModel::rebuild()
         }
     };
     add(actual, QString());  // 设备通道在最上面，不要标题
-    add(statics, tr("静态通道"));
-    add(functions, tr("function"));
+    add(statics, tr("静态通道 (%1)").arg(staticCount));
+    add(functions, tr("计算通道 (%1)").arg(functions.size()));
 }
 
 QList<int> ChannelListModel::separatorRows() const
@@ -158,6 +182,23 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
     if (!index.isValid() || index.row() >= rowCount())
         return {};
 
+    if (isPreviewOnly(index.row())) {
+        const int slot = ChannelProfiles::slotForRow(*m_store, index.row());
+        if (role == Qt::DisplayRole || role == Qt::EditRole) {
+            switch (index.column()) {
+            case NameColumn: {
+                const QString name = m_store->alias(slot);
+                return name.isEmpty() && role == Qt::DisplayRole ? tr("未命名") : name;
+            }
+            case AddressColumn: return ChannelStore::defaultAddress(index.row());
+            case ValueColumn: return QStringLiteral("—");
+            case UnitColumn: return m_store->unitOverride(slot);
+            }
+        }
+        if (role == Qt::ForegroundRole && index.column() == AddressColumn)
+            return Theme::color(QStringLiteral("mutedText"));
+        return {};
+    }
     if (isIntervalRow(index.row())) {
         // 「帧间隔 Δt」：只读，数值和单位按大小选 µs / ms / s
         const QString text = FrameTime::formatInterval(m_intervalUs);  // 「800 µs」
@@ -180,8 +221,6 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         case ValueColumn:
             if (role == Qt::DisplayRole)
                 return space > 0 ? text.left(space) : text;
-            if (role == Qt::TextAlignmentRole)
-                return int(Qt::AlignRight | Qt::AlignVCenter);
             if (role == Qt::FontRole)
                 return m_fixedFont;
             break;
@@ -243,6 +282,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         if (role == Qt::DecorationRole)
             return channel.color;  // 名称前面的小色块
         if (role == Qt::ToolTipRole) {
+            if (m_store->usesTemplate(channelRow))
+                return tr("双击修改模板中的通道名称");
             return channel.name == channel.deviceName
                        ? tr("双击改名")
                        : tr("双击改名，名字清空就恢复设备给的名字(%1)").arg(channel.deviceName);
@@ -279,13 +320,13 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
                 return tr("配置有误");
             if (disabled)
                 return tr("已停用");
+            if (m_previewCount && !channel.virtualChannel)
+                return QStringLiteral("—");
             const float value = m_store->latestValue(channelRow);
             if (!std::isfinite(value))
                 return QStringLiteral("—");
             return QString::number(value, 'g', 6);
         }
-        if (role == Qt::TextAlignmentRole)
-            return int(Qt::AlignRight | Qt::AlignVCenter);
         if (role == Qt::FontRole)
             return failure.isEmpty() ? m_fixedFont : m_fixedUnderlineFont;  // 可点击错误入口，不只靠颜色提示
         break;
@@ -296,7 +337,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         if (role == Qt::ForegroundRole)
             return Theme::color(QStringLiteral("mutedText"));
         if (role == Qt::ToolTipRole)
-            return tr("双击改单位，清空恢复设备给的单位(%1)").arg(channel.deviceUnit);
+            return m_store->usesTemplate(channelRow) ? tr("双击修改模板中的单位")
+                : tr("双击改单位，清空恢复设备给的单位(%1)").arg(channel.deviceUnit);
         break;
     }
     return {};
@@ -306,6 +348,12 @@ Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
 {
     if (isIntervalRow(index.row()))
         return Qt::ItemIsEnabled;  // 只读，也不能选(不能拖到波形上)
+    if (isPreviewOnly(index.row())) {
+        auto flags = QAbstractTableModel::flags(index);
+        if (index.column() == NameColumn || index.column() == UnitColumn)
+            flags |= Qt::ItemIsEditable;
+        return flags;
+    }
     if (channelIndexAt(index.row()) < 0)
         return Qt::NoItemFlags;
     Qt::ItemFlags flags = QAbstractTableModel::flags(index) | Qt::ItemIsDragEnabled;
@@ -317,19 +365,29 @@ Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
 bool ChannelListModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
     const int channelRow = channelIndexAt(index.row());
+    if (role == Qt::EditRole && isPreviewOnly(index.row())) {
+        const int slot = ChannelProfiles::slotForRow(*m_store, index.row());
+        if (index.column() == NameColumn)
+            m_store->setAlias(slot, value.toString());
+        else if (index.column() == UnitColumn)
+            m_store->setUnit(slot, value.toString());
+        else
+            return false;
+        return true;
+    }
     if (role != Qt::EditRole || channelRow < 0)
         return false;
     if (index.column() == NameColumn) {
-        // 改回跟设备给的一样、或者清空：都当成不用自己的名字了
+        // 模板内即使与设备同名也要保存，避免设备更新名称时丢失。
         const QString name = value.toString().trimmed();
         const ChannelStore::Channel &channel = m_store->channel(channelRow);
-        m_store->setAlias(channelRow, name == channel.deviceName ? QString() : name);
+        m_store->setAlias(channelRow, !m_store->usesTemplate(channelRow) && name == channel.deviceName ? QString() : name);
         return true;
     }
     if (index.column() == UnitColumn) {
         const QString unit = value.toString().trimmed();
         const ChannelStore::Channel &channel = m_store->channel(channelRow);
-        m_store->setUnit(channelRow, unit == channel.deviceUnit ? QString() : unit);
+        m_store->setUnit(channelRow, !m_store->usesTemplate(channelRow) && unit == channel.deviceUnit ? QString() : unit);
         return true;
     }
     return false;
@@ -361,9 +419,9 @@ QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, 
 {
     if (orientation != Qt::Horizontal)
         return {};
-    // 表头跟下面的数据对齐：数值靠右，别的靠左(默认是居中，上下看着是歪的)
+    // 表头跟下面的数据对齐：所有列统一靠左(默认是居中，上下看着是歪的)
     if (role == Qt::TextAlignmentRole)
-        return int((section == ValueColumn ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
+        return int(Qt::AlignLeft | Qt::AlignVCenter);
     if (role != Qt::DisplayRole)
         return {};
 

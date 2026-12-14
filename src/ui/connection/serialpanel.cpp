@@ -137,6 +137,10 @@ SerialPanel::SerialPanel(QWidget *parent)
     layout->addLayout(top);
     layout->addLayout(grid);
     layout->addLayout(lines);
+    layout->addLayout(staticQueryRow());
+    connect(m_portBox, &QComboBox::currentTextChanged, this, [this] {
+        m_staticQuery->setChecked(false);
+    });
 
     connect(m_refreshButton, &QPushButton::clicked, this, &SerialPanel::refreshPorts);
     // 串口打开 / 关上时控制线的勾跟着变(连上时 DTR / RTS 是串口原来的状态，不去动它)
@@ -211,12 +215,14 @@ void SerialPanel::setConnected(bool connected)
     m_portBox->setEnabled(!connected);
     m_baudBox->setEnabled(!connected);
     m_refreshButton->setEnabled(!connected);
+    setQueryConnected(connected);
     refreshLines();
 }
 
 QJsonObject SerialPanel::saveSettings() const
 {
-    return {{"port", selectedPort()}, {"baud", m_baudBox->currentText()}, {"options", m_options.toJson()}};
+    return {{"port", selectedPort()}, {"baud", m_baudBox->currentText()}, {"options", m_options.toJson()},
+            {"queryStaticOnConnect", m_staticQuery->isChecked()}, {"staticQueryCommand", m_queryCommand->text()}};
 }
 
 void SerialPanel::loadSettings(const QJsonObject &settings)
@@ -231,6 +237,7 @@ void SerialPanel::loadSettings(const QJsonObject &settings)
         m_portBox->setCurrentIndex(port);
     else if (!savedPort.isEmpty())
         m_portBox->setEditText(savedPort);  // 上次手动输入的串口路径
+    loadQuerySettings(settings, !savedPort.isEmpty() && selectedPort() == savedPort);
     setConnected(m_serial->isOpen());
     emit summaryChanged();
 }
@@ -254,7 +261,10 @@ QString SerialPanel::portOf(const QComboBox *box)
 
 void SerialPanel::refreshPorts()
 {
-    fillPorts(m_portBox, selectedPort());
+    const auto previous = selectedPort();
+    const bool query = m_staticQuery->isChecked();
+    fillPorts(m_portBox, previous);
+    m_staticQuery->setChecked(query && !previous.isEmpty() && previous == selectedPort());
 }
 
 void SerialPanel::fillPorts(QComboBox *box, const QString &previous)
