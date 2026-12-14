@@ -60,7 +60,7 @@ public:
 
     Automation::Step step() const { return m_step; }
     // 「Modbus 读写」步骤的表单里列哪些测点(主窗口接到 Modbus 连接的读取列表；没设就只能填地址)
-    static void setModbusPoints(std::function<QList<Modbus::Point>()> points);
+    static void setModbusPoints(std::function<QList<Modbus::Point>()> points, std::function<int()> base = {});
 
 private:
     void refresh();

@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -76,7 +77,7 @@ QDoubleSpinBox *number(QWidget *parent, double value)
 }
 
 // 一行 = 一个点
-void addRow(QTableWidget *table, const Modbus::Point &point)
+void addRow(QTableWidget *table, const Modbus::Point &point, int base)
 {
     const int row = table->rowCount();
     table->insertRow(row);
@@ -86,7 +87,7 @@ void addRow(QTableWidget *table, const Modbus::Point &point)
     auto *type = typeBox(table, point.type);
     auto *order = orderBox(table, point.order);
     table->setCellWidget(row, ColFunction, function);
-    table->setCellWidget(row, ColAddress, spin(table, 0, 65535, point.address));
+    table->setCellWidget(row, ColAddress, spin(table, base, 65535 + base, point.address + base));
     table->setCellWidget(row, ColType, type);
     table->setCellWidget(row, ColOrder, order);
     table->setCellWidget(row, ColScale, number(table, point.scale));
@@ -110,13 +111,14 @@ Modbus::Point pointAt(QTableWidget *table, int row)
     point.name = table->item(row, ColName) ? table->item(row, ColName)->text().trimmed() : QString();
     point.unit = table->item(row, ColUnit) ? table->item(row, ColUnit)->text().trimmed() : QString();
     point.function = Function(qobject_cast<QComboBox *>(table->cellWidget(row, ColFunction))->currentData().toInt());
-    point.address = qobject_cast<QSpinBox *>(table->cellWidget(row, ColAddress))->value();
+    const auto *address = qobject_cast<QSpinBox *>(table->cellWidget(row, ColAddress));
+    point.address = address->value() - address->minimum();
     point.type = ValueType(qobject_cast<QComboBox *>(table->cellWidget(row, ColType))->currentData().toInt());
     point.order = WordOrder(qobject_cast<QComboBox *>(table->cellWidget(row, ColOrder))->currentData().toInt());
     point.scale = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, ColScale))->value();
     point.offset = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, ColOffset))->value();
     if (point.name.isEmpty())
-        point.name = QStringLiteral("%1 %2").arg(Modbus::functionName(point.function)).arg(point.address);
+        point.name = QStringLiteral("%1 %2").arg(Modbus::functionName(point.function)).arg(address->value());
     return point;
 }
 
@@ -135,6 +137,7 @@ ModbusPanel::ModbusPanel(QWidget *parent)
     , m_host(new QLineEdit(QStringLiteral("192.168.1.10"), this))
     , m_tcpPort(spin(this, 1, 65535, 502))
     , m_slave(spin(this, 0, 255, 1))
+    , m_base(new QComboBox(this))
     , m_interval(spin(this, 10, 3600000, 100, QStringLiteral(" ms")))
     , m_timeout(spin(this, 20, 60000, 500, QStringLiteral(" ms")))
     , m_pointsButton(new QPushButton(tr("寄存器…"), this))
@@ -206,10 +209,25 @@ ModbusPanel::ModbusPanel(QWidget *parent)
     second->addWidget(m_timeout);
     second->addStretch(1);
     grid->addLayout(second, 1, 0);
+    m_base->setObjectName("modbusAddressBase");
+    m_base->addItem(tr("从 0 开始（协议地址）"));
+    m_base->addItem(tr("从 1 开始（ModScan）"));
+    m_base->setToolTip(tr("普通十进制读写地址跟随基准。测点名、完整区号地址、0x 协议地址和 RAW 不变。"));
+    connect(m_base, &QComboBox::currentIndexChanged, this, [this](int base) {
+        emit addressBaseChanged(1 - base, base);
+        emit summaryChanged();
+    });
     auto *third = new QHBoxLayout;
+    third->addWidget(new QLabel(tr("地址基准"), this));
+    third->addWidget(m_base);
     third->addWidget(m_pointsButton);
+    m_pointsLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     third->addWidget(m_pointsLabel, 1);
     grid->addLayout(third, 2, 0);
+    auto *baseNote = new QLabel(tr("切换时自动换算测点和 Modbus 预设指令中的固定地址。流程和文本命令中的十进制地址按当前基准执行，请核对后再运行。"), this);
+    baseNote->setWordWrap(true);
+    baseNote->setProperty("role", "note");
+    grid->addWidget(baseNote, 3, 0);
 
     // 默认给一个点，打开就能看到怎么填
     Modbus::Point example;
@@ -224,10 +242,21 @@ DataSource *ModbusPanel::source() const
     return m_source;
 }
 
+void ModbusPanel::setAddressBase(int base)
+{
+    m_base->setCurrentIndex(base == 1 ? 1 : 0);
+}
+
+int ModbusPanel::addressBase() const
+{
+    return m_base->currentIndex();
+}
+
 ModbusConfig ModbusPanel::config() const
 {
     ModbusConfig config;
     config.mode = ModbusConfig::Mode(m_mode->currentData().toInt());
+    config.addressBase = addressBase();
     config.port = SerialPanel::portOf(m_port);
     config.baudRate = m_baud->currentText().toInt();
     config.serial.parity = QSerialPort::Parity(m_parity->currentData().toInt());
@@ -259,7 +288,7 @@ void ModbusPanel::setConnected(bool connected)
 {
     for (QWidget *widget : {static_cast<QWidget *>(m_mode), static_cast<QWidget *>(m_transport),
                             static_cast<QWidget *>(m_slave), static_cast<QWidget *>(m_interval),
-                            static_cast<QWidget *>(m_timeout), static_cast<QWidget *>(m_pointsButton)})
+                            static_cast<QWidget *>(m_timeout), static_cast<QWidget *>(m_base), static_cast<QWidget *>(m_pointsButton)})
         widget->setEnabled(!connected);
 }
 
@@ -271,6 +300,10 @@ QJsonObject ModbusPanel::saveSettings() const
 void ModbusPanel::loadSettings(const QJsonObject &settings)
 {
     const ModbusConfig loaded = ModbusConfig::fromJson(settings);
+    {
+        const QSignalBlocker blocker(m_base); // 加载布局时指令已使用保存时的基准
+        m_base->setCurrentIndex(loaded.addressBase);
+    }
     m_mode->setCurrentIndex(loaded.mode == ModbusConfig::Mode::Tcp ? 1 : 0);
     const int port = m_port->findData(loaded.port);
     if (port >= 0)
@@ -330,11 +363,12 @@ void ModbusPanel::editPoints()
     dialog.setWindowTitle(tr("Modbus 寄存器"));
     dialog.resize(900, 420);
 
-    auto *note = new QLabel(tr("每一行是一个点(一个通道)，连上后每轮都读。地址从 0 开始：手册写 40001 的保持寄存器填 0。"
+    const int base = addressBase();
+    auto *note = new QLabel(tr("每一行是一个点(一个通道)，连上后每轮都读。地址从 %1 开始，保持寄存器 40001 填 %1。"
                                "通道值 = 原始值 × 系数 + 偏移。\n"
                                "终端、指令、按钮、流程可发送 Modbus 命令：「W 名字 值」按点的类型写入，"
                                "「W 40101 5」按地址写入，「W 00001 1,0,1」批量写线圈，「W16 @2 40001 1.5 float32」指定功能码、站号和类型；"
-                               "「R 30001 2」单次读取；「RAW 03 00 00 00 02」发送原始 PDU。"),
+                               "「R 30001 2」单次读取；「RAW 03 00 00 00 02」发送原始 PDU。").arg(base),
                             &dialog);
     note->setProperty("role", "note");
     note->setWordWrap(true);
@@ -343,14 +377,15 @@ void ModbusPanel::editPoints()
     auto *table = new QTableWidget(0, ColCount, &dialog);
     table->setHorizontalHeaderLabels({tr("名称"), tr("单位"), tr("区域"), tr("地址"), tr("数据类型"), tr("字序"),
                                       tr("系数"), tr("偏移")});
+    table->horizontalHeaderItem(ColAddress)->setText(tr("地址（从 %1）").arg(base));
     table->verticalHeader()->setVisible(false);
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     for (const Modbus::Point &point : std::as_const(m_points))
-        addRow(table, point);
+        addRow(table, point, base);
 
     auto *add = new QPushButton(tr("＋ 添加"), &dialog);
-    connect(add, &QPushButton::clicked, &dialog, [table] {
+    connect(add, &QPushButton::clicked, &dialog, [table, base] {
         Modbus::Point point;
         // 接着上一行往后排
         if (table->rowCount() > 0) {
@@ -361,24 +396,24 @@ void ModbusPanel::editPoints()
             point.address = qMin(65535, last.address + last.registers());
         }
         point.name = QString();
-        addRow(table, point);
+        addRow(table, point, base);
         table->scrollToBottom();
     });
     // 跟 Modscan 一样一次读一段地址：选区域、起始地址、数量，每个地址生成一个点，名字 40001、40002……
     auto *range = new QPushButton(tr("按地址范围添加…"), &dialog);
     range->setToolTip(tr("一次加一段连续地址，名字按 Modscan 的写法(保持寄存器 40001、输入寄存器 30001、线圈 00001……)"));
-    connect(range, &QPushButton::clicked, &dialog, [&dialog, table] {
+    connect(range, &QPushButton::clicked, &dialog, [&dialog, table, base] {
         QDialog ask(&dialog);
         ask.setWindowTitle(tr("按地址范围添加"));
         auto *area = functionBox(&ask, Function::HoldingRegisters);
-        auto *start = spin(&ask, 0, 65535, 0);
-        start->setToolTip(tr("从 0 开始：手册写 40001 的填 0"));
+        auto *start = spin(&ask, base, 65535 + base, base);
+        start->setToolTip(tr("保持寄存器 40001 填 %1").arg(base));
         auto *count = spin(&ask, 1, Modbus::kMaxPoints, 10);
         auto *type = typeBox(&ask, ValueType::UInt16);
         auto *preview = new QLabel(&ask);
         preview->setProperty("role", "hint");
         auto refresh = [=] {
-            const QList<Modbus::Point> points = Modbus::rangePoints(Function(area->currentData().toInt()), start->value(),
+            const QList<Modbus::Point> points = Modbus::rangePoints(Function(area->currentData().toInt()), start->value() - base,
                                                                     count->value(), ValueType(type->currentData().toInt()));
             preview->setText(points.isEmpty() ? tr("超出地址范围")
                                               : tr("加 %1 个点：%2 ~ %3").arg(points.size())
@@ -408,10 +443,10 @@ void ModbusPanel::editPoints()
         QStringList existing;
         for (int row = 0; row < table->rowCount(); ++row)
             existing << pointAt(table, row).name;
-        for (const Modbus::Point &point : Modbus::rangePoints(Function(area->currentData().toInt()), start->value(),
+        for (const Modbus::Point &point : Modbus::rangePoints(Function(area->currentData().toInt()), start->value() - base,
                                                               count->value(), ValueType(type->currentData().toInt()))) {
             if (!existing.contains(point.name))
-                addRow(table, point);
+                addRow(table, point, base);
         }
         table->scrollToBottom();
     });

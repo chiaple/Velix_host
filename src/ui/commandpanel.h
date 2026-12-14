@@ -38,7 +38,11 @@ public:
     void stopAllLoops();
     CommandLoop *loop() const { return m_loop; }
     // Modbus 指令的表单里列哪些测点(主窗口接到 Modbus 连接的读取列表)
-    void setModbusPoints(std::function<QList<Modbus::Point>()> points) { m_modbusPoints = std::move(points); }
+    void setModbusPoints(std::function<QList<Modbus::Point>()> points, std::function<int()> base = {})
+    {
+        m_modbusPoints = std::move(points);
+        m_modbusBase = std::move(base);
+    }
 
 signals:
     // shown 是命令行里显示的样子：文本指令显示文字，十六进制指令显示 "AA 55 01"
@@ -52,6 +56,7 @@ protected:
 
 private:
     std::function<QList<Modbus::Point>()> m_modbusPoints;
+    std::function<int()> m_modbusBase;
     // 列表里的一项：组标题或者一条指令。拖动时按它们的位置算放到哪
     struct Entry
     {

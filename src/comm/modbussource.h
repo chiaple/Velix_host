@@ -26,6 +26,7 @@ struct ModbusConfig
     int intervalMs = 100;       // 每隔多久读一轮
     int timeoutMs = 500;        // 一条请求等多久没应答算超时
     QList<Modbus::Point> points;
+    int addressBase = 0;  // 仅影响十进制命令和界面，points 始终保存协议地址
 
     QJsonObject toJson() const;
     static ModbusConfig fromJson(const QJsonObject &json);

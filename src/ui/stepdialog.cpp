@@ -54,10 +54,16 @@ std::function<QList<Modbus::Point>()> &modbusPointsProvider()
     static std::function<QList<Modbus::Point>()> provider;
     return provider;
 }
+std::function<int()> &modbusBaseProvider()
+{
+    static std::function<int()> provider;
+    return provider;
+}
 }  // namespace
 
-void StepDialog::setModbusPoints(std::function<QList<Modbus::Point>()> points)
+void StepDialog::setModbusPoints(std::function<QList<Modbus::Point>()> points, std::function<int()> base)
 {
+    modbusBaseProvider() = std::move(base);
     modbusPointsProvider() = std::move(points);
 }
 
@@ -594,7 +600,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     case Step::Type::Modbus: {
         m_modbusEditor = new ModbusCommandEditor(this);
         if (modbusPointsProvider())
-            m_modbusEditor->setPoints(modbusPointsProvider()());
+            m_modbusEditor->setPoints(modbusPointsProvider()(), modbusBaseProvider() ? modbusBaseProvider()() : 0);
         m_modbusRequest = new QLineEdit(step.modbusRequest, this);
         m_modbusRequest->setObjectName(QStringLiteral("modbusRequest"));
         m_modbusRequest->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));

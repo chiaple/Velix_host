@@ -120,10 +120,7 @@ ModbusCommandEditor::ModbusCommandEditor(QWidget *parent)
 
     m_target->setObjectName(QStringLiteral("modbusTarget"));
     m_target->setEditable(true);
-    m_target->lineEdit()->setPlaceholderText(tr("测点名称、40101 或 0x0100"));
-    m_target->setToolTip(tr("可选择读取列表中的测点(功能码、类型、字节序、倍率随测点)，\n"
-                            "也可填写 Modscan 地址(00001 线圈、10001 离散输入、30001 输入寄存器、40001 保持寄存器)\n"
-                            "或从 0 开始的地址(十进制或 0x 十六进制)"));
+    setPoints({});
     m_target->setMinimumWidth(180);
 
     m_value->setObjectName(QStringLiteral("modbusValue"));
@@ -180,8 +177,12 @@ ModbusCommandEditor::ModbusCommandEditor(QWidget *parent)
     updateVisibility();
 }
 
-void ModbusCommandEditor::setPoints(const QList<Modbus::Point> &points)
+void ModbusCommandEditor::setPoints(const QList<Modbus::Point> &points, int base)
 {
+    m_target->lineEdit()->setPlaceholderText(tr("测点名或地址（从 %1 开始）").arg(base));
+    m_target->setToolTip(tr("可选择读取列表中的测点(功能码、类型、字节序、倍率随测点)，\n"
+                            "也可填写 Modscan 地址(00001 线圈、10001 离散输入、30001 输入寄存器、40001 保持寄存器)\n"
+                            "普通十进制地址从 %1 开始，0x 十六进制始终是协议地址。").arg(base));
     const QString current = m_target->currentText();
     m_loading = true;
     m_target->clear();

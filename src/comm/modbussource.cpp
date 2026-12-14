@@ -34,6 +34,7 @@ QJsonObject ModbusConfig::toJson() const
         {"host", host},
         {"tcpPort", tcpPort},
         {"slave", slave},
+        {"addressBase", addressBase},
         {"intervalMs", intervalMs},
         {"timeoutMs", timeoutMs},
         {"points", Modbus::pointsToJson(points)},
@@ -50,6 +51,7 @@ ModbusConfig ModbusConfig::fromJson(const QJsonObject &json)
     config.host = json.value("host").toString(config.host);
     config.tcpPort = quint16(json.value("tcpPort").toInt(502));
     config.slave = quint8(qBound(0, json.value("slave").toInt(1), 255));
+    config.addressBase = json.value("addressBase").toInt() == 1 ? 1 : 0;
     config.intervalMs = qBound(10, json.value("intervalMs").toInt(100), 3600000);
     config.timeoutMs = qBound(20, json.value("timeoutMs").toInt(500), 60000);
     config.points = Modbus::pointsFromJson(json.value("points").toArray());
@@ -149,7 +151,7 @@ void ModbusSource::onOpened()
     QStringList names;
     for (const Modbus::Point &point : std::as_const(m_config.points)) {
         const QString name = cleanName(point.name).isEmpty()
-                                 ? QStringLiteral("%1 %2").arg(Modbus::functionName(point.function)).arg(point.address)
+                                 ? QStringLiteral("%1 %2").arg(Modbus::functionName(point.function)).arg(point.address + m_config.addressBase)
                                  : cleanName(point.name);
         names << (point.unit.isEmpty() ? name : QStringLiteral("%1[%2]").arg(name, cleanName(point.unit)));
     }
@@ -328,8 +330,8 @@ void ModbusSource::finish(const Modbus::Response *response)
 void ModbusSource::reportBlock(int block, const QString &error)
 {
     const Modbus::Block &b = m_blocks.at(block);
-    const QString range = b.count > 1 ? tr("%1 %2~%3").arg(Modbus::functionName(b.function)).arg(b.start).arg(b.start + b.count - 1)
-                                      : tr("%1 %2").arg(Modbus::functionName(b.function)).arg(b.start);
+    const QString range = b.count > 1 ? tr("%1 %2~%3").arg(Modbus::functionName(b.function)).arg(b.start + m_config.addressBase).arg(b.start + m_config.addressBase + b.count - 1)
+                                      : tr("%1 %2").arg(Modbus::functionName(b.function)).arg(b.start + m_config.addressBase);
     if (error.isEmpty()) {
         if (m_blockErrors.remove(block))
             emit notice(tr("Modbus 读 %1 恢复正常").arg(range));
@@ -360,7 +362,7 @@ qint64 ModbusSource::write(const QByteArray &data)
 bool ModbusSource::queueWrite(const QString &line, QString *error)
 {
     Modbus::CommandRequest command;
-    if (!Modbus::parseCommand(line, m_config.points, &command, error))
+    if (!Modbus::parseCommand(line, m_config.points, &command, error, m_config.addressBase))
         return false;
     Request request;
     request.pdu = command.pdu;

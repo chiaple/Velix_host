@@ -614,7 +614,8 @@ void CommandPanel::edit(const QString &id)
     // Modbus 格式：表单拼命令，拼出来的写进「内容」；直接改「内容」也会读回表单
     const QList<Modbus::Point> modbusPoints = m_modbusPoints ? m_modbusPoints() : QList<Modbus::Point>();
     auto *modbusEditor = new ModbusCommandEditor(&dialog);
-    modbusEditor->setPoints(modbusPoints);
+    const int base = m_modbusBase ? m_modbusBase() : 0;
+    modbusEditor->setPoints(modbusPoints, base);
     if (command.format == Command::Format::Modbus)
         modbusEditor->setCommand(command.content);
 
@@ -715,7 +716,7 @@ void CommandPanel::edit(const QString &id)
             line.replace(QStringLiteral("${value}"), QStringLiteral("0"));
             Modbus::CommandRequest request;
             QString problem;
-            const bool ok = !line.isEmpty() && Modbus::parseCommand(line, modbusPoints, &request, &problem);
+            const bool ok = !line.isEmpty() && Modbus::parseCommand(line, modbusPoints, &request, &problem, base);
             if (edited.content.isEmpty())
                 preview->setText(tr("内容为空"));
             else if (!ok)

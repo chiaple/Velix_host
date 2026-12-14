@@ -15,7 +15,7 @@
 //
 // 目标：读取列表里的点名(功能码、地址、类型、字节序、倍率 / 偏移都跟着点)；
 //       Modscan 写法 00001 线圈、10001 离散输入、30001 输入寄存器、40001 保持寄存器；
-//       从 0 开始的编号(十进制或 0x0100)，默认是保持寄存器，写了功能码按功能码(01 / 05 / 15 线圈 …)
+//       十进制编号按 addressBase 换算，0x0100 始终是协议地址，默认是保持寄存器，写了功能码按功能码(01 / 05 / 15 线圈 …)
 // 功能码：W05 W06 W15 W16、R01 R02 R03 R04，不写就自动选(一个寄存器 06、多个 16；一个线圈 05、多个 15)
 // 值：十进制、0x 十六进制；逗号分隔多个值批量写
 // 类型：uint16 int16 uint32 int32 float32 hex(hex = uint16，读出来按十六进制显示)；字节序：abcd cdab
@@ -38,7 +38,10 @@ struct CommandRequest
     QString what;      // 提示里用的说明，例如「保持寄存器 40101 = 5」
 };
 
-bool parseCommand(const QString &line, const QList<Point> &points, CommandRequest *out, QString *error);
+bool parseCommand(const QString &line, const QList<Point> &points, CommandRequest *out, QString *error,
+                  int addressBase = 0);
+// 切换地址基准时只转换指令目标，保留站号、值、占位符和显式地址。
+QString rebaseCommand(const QString &line, const QList<Point> &points, int from, int to);
 // 读的应答数据 -> 值(已乘倍率、加偏移；hex 的按 0x1234 写)
 QStringList decodeRead(const CommandRequest &request, const QByteArray &data);
 // 值的写法：整数原样，小数最多 10 位有效数字

@@ -967,10 +967,20 @@ void MainWindow::registerChoiceApis()
     }});
     registerChoiceApi({"ctx.modbus.registers()", "列出已配置点位", "", "对象数组",
                        "return ctx.modbus.registers().map(r => r.address);",
-                       "Modbus 配置点位，地址从零开始", "() => read()", this, [this] {
+                       "address 跟随地址基准，rawAddress 为协议地址，modscan 为完整编号", "() => read()", this, [this] {
         for (auto *panel : std::as_const(m_panels)) {
-            if (auto *modbus = qobject_cast<ModbusPanel *>(panel))
-                return Modbus::pointsToJson(modbus->points());
+            if (auto *modbus = qobject_cast<ModbusPanel *>(panel)) {
+                QJsonArray entries;
+                for (const auto &point : modbus->points()) {
+                    auto entry = point.toJson();
+                    entry.insert("rawAddress", point.address);
+                    entry.insert("address", point.address + modbus->addressBase());
+                    entry.insert("addressBase", modbus->addressBase());
+                    entry.insert("modscan", Modbus::modscanName(point.function, point.address));
+                    entries.append(entry);
+                }
+                return entries;
+            }
         }
         return QJsonArray{};
     }});

@@ -1,5 +1,6 @@
 // MainWindow 将 AI 工具接到现有界面和业务操作，保持 velixcore 无界面依赖
 #include "ui/mainwindow.h"
+#include "ui/connection/modbuspanel.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -612,6 +613,18 @@ Ai::ToolHost MainWindow::makeAgentHost()
             if (panel && !settings.isEmpty()) {
                 QJsonObject merged = panel->saveSettings();
                 mergeJsonObject(merged, settings);
+                if (auto *modbus = qobject_cast<ModbusPanel *>(panel); modbus && settings.contains("addressBase")) {
+                    const int base = settings.value("addressBase").toInt(-1);
+                    if (base != 0 && base != 1) {
+                        if (error) *error = tr("地址基准必须是 0 或 1");
+                        return false;
+                    }
+                    if (base != modbus->addressBase() && (activeSource() || connectingSource())) {
+                        if (error) *error = tr("请先断开连接再切换地址基准");
+                        return false;
+                    }
+                    modbus->setAddressBase(base); // 和手动切换一样，先换算当前预设指令
+                }
                 panel->loadSettings(merged);
                 updateConnectionChip();
             }

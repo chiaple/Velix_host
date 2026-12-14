@@ -17,7 +17,7 @@ class ModbusCommandEditor : public QWidget
 public:
     explicit ModbusCommandEditor(QWidget *parent = nullptr);
 
-    void setPoints(const QList<Modbus::Point> &points);  // 测点下拉框里列的点(Modbus 连接「寄存器…」里的)
+    void setPoints(const QList<Modbus::Point> &points, int base = 0);  // 测点下拉框里列的点(Modbus 连接「寄存器…」里的)
     // 按命令填表单；认不出返回 false，表单不变
     bool setCommand(const QString &command);
     QString command() const;  // 按表单拼的命令

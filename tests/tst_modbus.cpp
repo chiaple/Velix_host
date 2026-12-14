@@ -126,6 +126,7 @@ class TestModbus : public QObject
 private slots:
     void buildsFrames();
     void parsesCommands();
+    void addressBase();
     void writeCommandForPoint();
     void sourceRunsCommands();
     void rangePointsLikeModscan();
@@ -401,6 +402,49 @@ void TestModbus::writeCommandForPoint()
 
 QTEST_GUILESS_MAIN(TestModbus)
 // 命令解析(#15)：功能码、站号、地址写法、类型、多值、原始帧
+void TestModbus::addressBase()
+{
+    auto cfg = config();
+    QCOMPARE(ModbusConfig::fromJson({}).addressBase, 0);
+    cfg.addressBase = 1;
+    const auto loaded = ModbusConfig::fromJson(cfg.toJson());
+    QCOMPARE(loaded.addressBase, 1);
+    QCOMPARE(loaded.points.first().address, cfg.points.first().address);
+
+    CommandRequest r;
+    QString error;
+    const auto parse = [&](const QString &line, int base = 1) {
+        return parseCommand(line, loaded.points, &r, &error, base);
+    };
+    QVERIFY(parse("W06 @1 6403 1", 0));
+    const auto expected = QByteArray::fromHex("0619030001");
+    QCOMPARE(r.pdu, expected);
+    for (const auto *line : {"W06 @1 6404 1", "W06 46404 1", "W06 0x1903 1", "RAW 06 19 03 00 01"}) {
+        QVERIFY2(parse(line), qPrintable(error));
+        QCOMPARE(r.pdu, expected);
+    }
+    QVERIFY(parse("W 转速 1"));
+    QCOMPARE(r.pdu, QByteArray::fromHex("0600000001"));
+    QVERIFY(parse("W05 1 1"));
+    QCOMPARE(r.pdu, QByteArray::fromHex("050000ff00"));
+    QVERIFY(!parse("R03 0 1"));
+    QVERIFY(parse("R03 65536 1"));
+    QCOMPARE(r.pdu, QByteArray::fromHex("03ffff0001"));
+    QVERIFY(!parse("R03 65537 1"));
+    QCOMPARE(rebaseCommand("W @1 6403 ${value}", {}, 0, 1), QString("W @1 6404 ${value}"));
+    QCOMPARE(rebaseCommand("R03 6404 2", {}, 1, 0), QString("R03 6403 2"));
+    QCOMPARE(rebaseCommand("W 46404 1", {}, 0, 1), QString("W 46404 1"));
+    QVERIFY(parse(rebaseCommand("W 9999 1", {}, 0, 1)));
+    QCOMPARE(r.pdu, QByteArray::fromHex("06270f0001"));
+
+    FakeDevice device;
+    ModbusSource source;
+    source.openWithTransport(loaded, &device);
+    source.write("W06 @1 6404 1\n");
+    QTRY_COMPARE_WITH_TIMEOUT(device.holding.value(6403), 1, 2000);
+    QCOMPARE(device.holding.value(6404), 0);
+}
+
 void TestModbus::parsesCommands()
 {
     const QList<Point> points = config().points;

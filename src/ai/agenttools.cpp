@@ -316,7 +316,7 @@ QList<ToolSpec> defaultTools()
             makeSchema({
                 {QStringLiteral("action"), stringProp(QStringLiteral("One of: connect, disconnect, configure, set_protocol"))},
                 {QStringLiteral("kind"), stringProp(QStringLiteral("Connection kind (e.g. serial, simulated, tcpClient, tcpServer, udp, websocket, mqtt, modbus, rtt, memory, can, canbus, ssh, csv, replay)"))},
-                {QStringLiteral("settings"), objProp(QStringLiteral("Connection panel settings JSON patch (merged into target panel)"))},
+                {QStringLiteral("settings"), objProp(QStringLiteral("Connection panel settings JSON patch (merged into target panel). Modbus addressBase is 0 or 1 for decimal command targets. Stored points[].address always uses zero-based protocol offsets."))},
                 {QStringLiteral("protocol"), stringProp(QStringLiteral("Protocol key: auto | justfloat | text | custom:<name> | plugin:<type>"))},
             }, {QStringLiteral("action")}),
             true,
@@ -324,7 +324,7 @@ QList<ToolSpec> defaultTools()
         {
             QStringLiteral("send_command"),
             QStringLiteral("Send a text/hex command directly to the connected device, or trigger a saved command by command_id. "
-                           "On a Modbus connection the text is a Modbus command: 'W name value', 'W 40101 5', 'W 00001 1,0,1', "
+                           "For Modbus, check addressBase before using decimal targets. Named points, full Modscan references and 0x protocol offsets are independent of addressBase. Commands: 'W name value', 'W 40101 5', 'W 00001 1,0,1', "
                            "'W16 @2 40001 1.5 float32 cdab' (function code, slave, type, word order optional), "
                            "'R 30001 2' (one-off read; the result line is 'MODBUS READ target values'), 'RAW 03 00 00 00 02' (raw PDU)."),
             makeSchema({

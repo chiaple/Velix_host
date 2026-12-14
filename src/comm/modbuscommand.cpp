@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <cmath>
 
 namespace Modbus {
@@ -84,7 +85,35 @@ QString writeCommand(const Point &point, const QString &value)
     return line;
 }
 
-bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandRequest *out, QString *error)
+static bool isModscanAddress(const QString &target)
+{
+    return (target.size() == 5 || target.size() == 6) && QStringLiteral("0134").contains(target.at(0))
+           && !target.startsWith(QLatin1String("0x"), Qt::CaseInsensitive);
+}
+
+QString rebaseCommand(const QString &line, const QList<Point> &points, int from, int to)
+{
+    static const QRegularExpression head(QStringLiteral(R"(^\s*[RW]\d{0,2}\s+(?:@\S+\s+)?(\+?[0-9]+)(?=\s|$))"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    const auto match = head.match(line);
+    const auto target = match.captured(1);
+    auto named = [&points](const QString &name) {
+        return std::any_of(points.cbegin(), points.cend(), [&](const Point &p) { return p.name.trimmed() == name; });
+    };
+    if (!match.hasMatch() || from == to || isModscanAddress(target) || named(target))
+        return line;
+    bool ok = false;
+    const int value = target.toInt(&ok);
+    if (!ok || value < from || value > 65535 + from)
+        return line;
+    QString replacement = QString::number(value - from + to);
+    // + 强制十进制，避免 9999 加一后被当成 10000 这类带区号的地址。
+    if (isModscanAddress(replacement) || named(replacement))
+        replacement.prepend('+');
+    return QString(line).replace(match.capturedStart(1), match.capturedLength(1), replacement);
+}
+
+bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandRequest *out, QString *error, int addressBase)
 {
     const QString line = lineArg.trimmed();
     QStringList tokens = line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
@@ -198,11 +227,10 @@ bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandReq
     } else {
         qint64 number = 0;
         if (!parseInteger(target, &number)) {
-            *error = tr("没有名为「%1」的点，也不是地址(保持寄存器写 40001，线圈写 00001，或写从 0 开始的编号)").arg(target);
+            *error = tr("没有名为「%1」的点，也不是地址(保持寄存器写 40001，线圈写 00001，或写从 %2 开始的编号)").arg(target).arg(addressBase);
             return false;
         }
-        const bool modscan = !target.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)
-                             && (target.size() == 5 || target.size() == 6) && QStringLiteral("0134").contains(target.at(0));
+        const bool modscan = isModscanAddress(target);
         if (modscan) {
             const int prefix = target.at(0).digitValue();
             point.function = prefix == 0   ? Function::Coils
@@ -216,7 +244,12 @@ bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandReq
             }
         } else {
             point.function = forced ? tableOf(forced) : Function::HoldingRegisters;
-            point.address = int(number);
+            const int base = target.startsWith(QLatin1String("0x"), Qt::CaseInsensitive) ? 0 : addressBase;
+            if (number < base || number > 65535 + base) {
+                *error = tr("地址超出范围(%1 ~ %2)").arg(base).arg(65535 + base);
+                return false;
+            }
+            point.address = int(number - base);
         }
         if (point.address < 0 || point.address > 65535) {
             *error = tr("地址超出范围(0 ~ 65535)：%1").arg(target);
