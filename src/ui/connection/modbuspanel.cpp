@@ -210,15 +210,15 @@ ModbusPanel::ModbusPanel(QWidget *parent)
     second->addStretch(1);
     grid->addLayout(second, 1, 0);
     m_base->setObjectName("modbusAddressBase");
-    m_base->addItem(tr("从 0 开始（协议地址）"));
-    m_base->addItem(tr("从 1 开始（ModScan）"));
-    m_base->setToolTip(tr("普通十进制读写地址跟随基准。测点名、完整区号地址、0x 协议地址和 RAW 不变。"));
+    m_base->addItem(tr("零基寻址（0-based）"));
+    m_base->addItem(tr("一基寻址（1-based）"));
+    m_base->setToolTip(tr("零基寻址从 0 开始，与 Modbus 报文地址一致。\n一基寻址从 1 开始，与 ModScan 的编号习惯一致。\n仅影响普通十进制读写地址。测点名、完整区号地址、0x 协议地址和 RAW 不变。"));
     connect(m_base, &QComboBox::currentIndexChanged, this, [this](int base) {
         emit addressBaseChanged(1 - base, base);
         emit summaryChanged();
     });
     auto *third = new QHBoxLayout;
-    third->addWidget(new QLabel(tr("地址基准"), this));
+    third->addWidget(new QLabel(tr("寻址方式"), this));
     third->addWidget(m_base);
     third->addWidget(m_pointsButton);
     m_pointsLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
