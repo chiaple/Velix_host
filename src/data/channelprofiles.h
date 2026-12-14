@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QObject>
 #include <QHash>
 #include <QJsonObject>
 #include <QMap>
@@ -14,8 +15,9 @@ class ChannelStore;
 //   - 收到新代号：先把现在的名字记到上一个代号下，再换成新代号存的；新代号还没存过名字时，
 //     第一次用代号沿用现在的名字(以前改的不丢)，之后的新代号从设备给的名字开始
 //   - 设备不发代号：跟以前一样，名字只存在布局里；#CH 照样能用(用户在代号下改过的名字优先)
-class ChannelProfiles
+class ChannelProfiles : public QObject
 {
+    Q_OBJECT
 public:
     struct Profile
     {
@@ -29,11 +31,16 @@ public:
         int names = 0;         // 套用了几个改过的名字
     };
 
+    static Profile snapshot(const ChannelStore &store);
+    static QJsonObject exportTemplate(const QString &name, const Profile &profile);
+    static bool importTemplate(const QJsonObject &json, QString *name, Profile *profile);
     QString current() const { return m_current; }
     // 收到代号：见类说明
     Result switchTo(const QString &id, ChannelStore *store);
     // 把现在的名字、单位记到当前代号下(保存布局前调；没有代号时不做)
     void capture(const ChannelStore &store);
+    // CSV 预览的列名只属于文件，不能在保存布局或切换模板时覆盖设备模板。
+    void setCsvPreview(bool preview) { m_csvPreview = preview; }
 
     QStringList ids() const { return m_profiles.keys(); }
     const Profile *profile(const QString &id) const;
@@ -48,7 +55,11 @@ public:
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &json);
 
+signals:
+    void selectionChanged();
+
 private:
+    bool m_csvPreview = false;
     QString m_current;
     QMap<QString, Profile> m_profiles;
 };

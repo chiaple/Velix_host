@@ -9,6 +9,7 @@
 #include <QEvent>
 #include <functional>
 #include <memory>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -269,32 +270,8 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                                         .arg(keep)
                                   : tr("尚未收到数据：请连接设备并收到数据后再使用"));
         // 通道方案：设备发「#ID 代号」时按代号记通道名(见 ChannelProfiles)
-        if (m_profiles) {
-            QMenu *profiles = menu.addMenu(tr("通道方案(设备代号)"));
-            const QString current = m_profiles->current();
-            profiles->addAction(current.isEmpty() ? tr("设备尚未发送代号(#ID 代号)") : tr("当前代号：%1").arg(current))
-                ->setEnabled(false);
-            if (!m_profiles->ids().isEmpty())
-                profiles->addSeparator();
-            for (const QString &id : m_profiles->ids()) {
-                const ChannelProfiles::Profile *profile = m_profiles->profile(id);
-                QMenu *item = profiles->addMenu(tr("%1(%2 个自定义名称)").arg(id).arg(profile ? profile->names.size() : 0));
-                item->addAction(tr("应用此代号的名称"), store, [this, store, id] { m_profiles->switchTo(id, store); })
-                    ->setEnabled(id != current);
-                item->addAction(tr("删除此代号…"), this, [this, id] {
-                    if (QMessageBox::question(this, tr("删除代号"), tr("删除代号「%1」和它下面存的通道名吗？现在通道上显示的名字不变").arg(id))
-                        == QMessageBox::Yes)
-                        m_profiles->remove(id);
-                });
-            }
-            profiles->addSeparator();
-            profiles->addAction(tr("管理…"), this, [this, store] {
-                ChannelProfilesDialog dialog(m_profiles, store, this);
-                dialog.exec();
-            });
-            profiles->setToolTipsVisible(true);
-            profiles->menuAction()->setToolTip(tr("下位机发一行「#ID 代号」，上位机按代号记你改的通道名、单位；换板子、切模式时发另一个代号"));
-        }
+        if (m_profiles)
+            populateTemplates(menu.addMenu(tr("通道模板")), store);
         menu.setToolTipsVisible(true);
         menu.exec(table->viewport()->mapToGlobal(pos));
     });
@@ -485,6 +462,20 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     searchRow->addWidget(addFunction);
     searchBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     // 顶到最上面：下面的表格和提示都藏着的时候(还没接设备)，多余的高度没人要，不加 AlignTop 这行会被居中
+    m_templateButton = new QToolButton(this);
+    m_templateButton->setObjectName("channelTemplateButton");
+    m_templateButton->setPopupMode(QToolButton::InstantPopup);
+    m_templateButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_templateButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_templateButton->hide();
+    auto *templates = new QMenu(m_templateButton);
+    m_templateButton->setMenu(templates);
+    connect(templates, &QMenu::aboutToShow, this, [this, templates, store] {
+        templates->clear();
+        if (m_profiles)
+            populateTemplates(templates, store);
+    });
+    layout->addWidget(m_templateButton);
     layout->addWidget(searchBox, 0, Qt::AlignTop);
     layout->addWidget(noMatches);
     layout->addWidget(table, 1);
@@ -499,6 +490,61 @@ void ChannelPanel::setTimeWindow(TimeWindow *window)
 QList<int> ChannelPanel::selectedChannels() const
 {
     return m_selectedChannels ? m_selectedChannels() : QList<int>();
+}
+
+void ChannelPanel::setChannelProfiles(ChannelProfiles *profiles)
+{
+    if (m_profiles)
+        disconnect(m_profiles, nullptr, this, nullptr);
+    m_profiles = profiles;
+    if (profiles) {
+        connect(profiles, &ChannelProfiles::selectionChanged, this, &ChannelPanel::updateTemplateButton);
+        connect(profiles, &QObject::destroyed, this, [this] {
+            m_profiles = nullptr;
+            m_templateButton->hide();
+        });
+    }
+    updateTemplateButton();
+}
+
+void ChannelPanel::updateTemplateButton()
+{
+    m_templateButton->setVisible(m_profiles != nullptr);
+    if (!m_profiles)
+        return;
+    const QString id = m_profiles->current();
+    m_templateButton->setText(id.isEmpty() ? tr("通道模板") : tr("通道模板 · %1").arg(id.left(20)));
+    m_templateButton->setToolTip(id.isEmpty() ? tr("选择或保存通道名称和单位") : id);
+}
+
+void ChannelPanel::populateTemplates(QMenu *menu, ChannelStore *store)
+{
+    for (const auto &id : m_profiles->ids()) {
+        auto *action = menu->addAction(QString(id).replace("&", "&&"), this, [this, store, id] {
+            m_profiles->switchTo(id, store);
+        });
+        action->setCheckable(true);
+        action->setChecked(id == m_profiles->current());
+    }
+    if (!menu->isEmpty())
+        menu->addSeparator();
+    menu->addAction(tr("当前通道另存为模板…"), this, [this, store] {
+        const auto name = QInputDialog::getText(this, tr("另存为通道模板"), tr("模板名称")).trimmed();
+        if (name.isEmpty())
+            return;
+        if (m_profiles->profile(name)) {
+            QMessageBox::information(this, tr("通道模板"), tr("模板「%1」已存在").arg(name));
+            return;
+        }
+        m_profiles->capture(*store);
+        auto profiles = m_profiles->all();
+        profiles.insert(name, ChannelProfiles::snapshot(*store));
+        m_profiles->setAll(profiles, name, store);
+    });
+    menu->addAction(tr("管理通道模板…"), this, [this, store] {
+        ChannelProfilesDialog dialog(m_profiles, store, this);
+        dialog.exec();
+    });
 }
 
 void ChannelPanel::showEvent(QShowEvent *event)

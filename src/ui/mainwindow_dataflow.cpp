@@ -261,6 +261,8 @@ void MainWindow::connectSources()
                 if (csvFile) {
                     // CSV 用文件自己的通道名：先把用户改的名字 / 单位收起来(连着打开两个 CSV 时只收第一次的)
                     if (!m_csvNamesSaved) {
+                        m_workspace->channelProfiles()->capture(*m_store);
+                        m_workspace->channelProfiles()->setCsvPreview(true);
                         m_savedAliases = m_store->aliases();
                         m_savedUnits = m_store->units();
                         m_csvNamesSaved = true;
@@ -269,6 +271,7 @@ void MainWindow::connectSources()
                     m_store->setUnits({});
                 } else {
                     if (m_csvNamesSaved) {  // 从 CSV 换回设备：用户改的名字 / 单位放回来
+                        m_workspace->channelProfiles()->setCsvPreview(false);
                         m_store->setAliases(m_savedAliases);
                         m_store->setUnits(m_savedUnits);
                         m_csvNamesSaved = false;

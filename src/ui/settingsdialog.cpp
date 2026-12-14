@@ -250,8 +250,8 @@ QWidget *SettingsDialog::makeDataPage(const SettingsActions &actions)
 
     // 通道方案：下位机发「#ID 代号」时按代号套用的通道名、单位，不接板子也能编辑
     if (actions.editChannelProfiles) {
-        auto *profiles = new QPushButton(tr("通道方案(设备代号)…"), widget);
-        profiles->setToolTip(tr("按下位机发的「#ID 代号」记通道名、单位：选代号逐路填，换板子、切模式时自动换"));
+        auto *profiles = new QPushButton(tr("通道模板…"), widget);
+        profiles->setToolTip(tr("管理通道名称和单位，支持手动切换和 #ID 自动匹配"));
         connect(profiles, &QPushButton::clicked, this, [action = actions.editChannelProfiles] { action(); });
         layout->insertWidget(layout->count() - 1, profiles, 0, Qt::AlignLeft);
     }

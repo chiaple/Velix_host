@@ -26,6 +26,9 @@ public:
 
     void accept() override;
 
+signals:
+    void selectionUpdated();
+
 private:
     void refreshList(const QString &select);
     void loadTable();

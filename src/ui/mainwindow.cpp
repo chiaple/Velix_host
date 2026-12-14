@@ -1081,6 +1081,15 @@ void MainWindow::setupCentralArea()
     m_console->setCommandStore(m_commands);
     auto *channelPanel = new ChannelPanel(m_store, m_functions, this);
     channelPanel->setChannelProfiles(m_workspace->channelProfiles());
+    connect(m_workspace->channelProfiles(), &ChannelProfiles::selectionChanged, this, [this] {
+        if (!m_csvNamesSaved)
+            return;
+        const auto *profiles = m_workspace->channelProfiles();
+        if (const auto *current = profiles->profile(profiles->current())) {
+            m_savedAliases = current->names;
+            m_savedUnits = current->units;
+        }
+    });
     channelPanel->setTimeWindow(m_workspace->timeWindow());  // 设了 Δt 时列表里多一行「帧间隔」
     m_agentPanel = new AgentPanel(makeAgentHost(), this);
     connect(m_agentPanel, &AgentPanel::configureRequested, this, [this] { openSettingsDialog(true); });

@@ -24,6 +24,9 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QTimer>
+#include <QMenu>
+#include <QInputDialog>
+#include <QJsonDocument>
 #include <QDialog>
 #include <QJSEngine>
 #include <QPlainTextEdit>
@@ -63,6 +66,7 @@ private slots:
     }
     void codeRoundTrip();
     void channelProfilesDialog();
+    void channelTemplates();
     void customProtocolStaticFrames();
     void waveformFrameDivisor();
     void addressColumnSeparateFromName();
@@ -1013,6 +1017,79 @@ void TestVirtualGraphEditor::channelProfilesDialog()
     // 设备之后发电机板：换成刚编辑的
     profiles.switchTo(QStringLiteral("电机板v2"), &store);
     QCOMPARE(store.channel(1).name, QStringLiteral("Ib"));
+}
+
+void TestVirtualGraphEditor::channelTemplates()
+{
+    ChannelStore store(100);
+    store.applyMeta({{"CH0", ""}, {"Speed", "rpm"}});
+    store.setAlias(0, "电流");
+    store.setUnit(0, "A");
+    ChannelProfiles profiles;
+    ChannelPanel panel(&store, nullptr);
+    panel.setChannelProfiles(&profiles);
+    auto *button = panel.findChild<QToolButton *>("channelTemplateButton");
+    QVERIFY(button && button->menu());
+    auto *menu = button->menu();
+    QMetaObject::invokeMethod(menu, "aboutToShow");
+    QVERIFY(menu->actions().size() >= 2);
+    auto enterName = [](const QString &name) {
+        QTimer::singleShot(0, [name] {
+            auto *input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            QVERIFY(input);
+            input->setTextValue(name);
+            input->accept();
+        });
+    };
+    enterName("Board A");
+    menu->actions().first()->trigger();
+    QCOMPARE(profiles.current(), QString("Board A"));
+    QVERIFY(button->text().contains("Board A"));
+    const auto snapshot = profiles.all().value("Board A");
+    QCOMPARE(snapshot.names.value(0), QString("电流"));
+    QCOMPARE(snapshot.units.value(1), QString("rpm"));
+    QCOMPARE(snapshot.names.value(1), QString("Speed"));
+
+    QString id;
+    ChannelProfiles::Profile loaded;
+    const auto doc = QJsonDocument(ChannelProfiles::exportTemplate("Board A", snapshot));
+    auto json = QJsonDocument::fromJson(doc.toJson()).object();
+    QVERIFY(ChannelProfiles::importTemplate(json, &id, &loaded));
+    QCOMPARE(id, QString("Board A"));
+    QCOMPARE(loaded.names, snapshot.names);
+    QCOMPARE(loaded.units, snapshot.units);
+    json.insert("units", QJsonObject{{"99999999", "V"}});
+    QVERIFY(!ChannelProfiles::importTemplate(json, &id, &loaded));
+    QVERIFY(!ChannelProfiles::importTemplate({}, &id, &loaded));
+
+    ChannelProfilesDialog dialog(&profiles, &store);
+    auto *table = dialog.findChild<QTableWidget *>();
+    auto *copy = dialog.findChild<QPushButton *>("copyChannelTemplate");
+    auto *apply = dialog.findChild<QPushButton *>("applyChannelTemplate");
+    QVERIFY(table && copy && apply);
+    enterName("Board B");
+    copy->click();
+    table->item(0, 2)->setText("电压");
+    table->item(0, 3)->setText("V");
+    apply->click();
+    dialog.accept();
+    QCOMPARE(profiles.current(), QString("Board B"));
+    QCOMPARE(store.channel(0).name, QString("电压"));
+    QCOMPARE(store.channel(0).unit, QString("V"));
+    QCOMPARE(profiles.profile("Board A")->names.value(0), QString("电流"));
+    QMetaObject::invokeMethod(menu, "aboutToShow");
+    menu->actions().first()->trigger();
+    QCOMPARE(store.channel(0).name, QString("电流"));
+    QCOMPARE(store.channel(0).unit, QString("A"));
+    ChannelProfiles restored;
+    restored.fromJson(profiles.toJson());
+    QCOMPARE(restored.current(), QString("Board A"));
+    restored.setCsvPreview(true);
+    store.setAliases({});
+    restored.capture(store);
+    QCOMPARE(restored.profile("Board A")->names.value(0), QString("电流"));
+    QVERIFY(restored.switchTo("Board B", &store).known);
+    QCOMPARE(store.channel(0).name, QString("电压"));
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)
