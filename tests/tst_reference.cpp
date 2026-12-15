@@ -74,6 +74,7 @@ private slots:
     void denseWindowTiming();
     void replayFileTiming();
     void playbackClockRefreshesBetweenPackets();
+    void liveClockRefreshesBetweenPackets();
     void displayClockCoalescesDirtyRegions();
     void displayClockIgnoresEmptyTailButReportsRealStalls();
     void backgroundRepaintKeepsSubmittedFrame();
@@ -542,6 +543,32 @@ void TestReference::backgroundRepaintKeepsSubmittedFrame()
     QCOMPARE(view->yMax(), axis); // 背景重绘也不能额外推进纵轴动画。
     view->hide(); const auto paints = view->starts.size(); QTest::qWait(30);
     QCOMPARE(view->starts.size(), paints);
+}
+
+void TestReference::liveClockRefreshesBetweenPackets()
+{
+    ChannelStore store(2000);
+    TimeWindow window(&store);
+    window.setSize(50);
+    store.appendFrames({{0}, {1}, {0}});
+    window.noteLiveFrames();
+    TimedWaveform view(&store, &window);
+    view.resize(700, 300);
+    view.setChannelShown(0, true);
+    view.setManualYRange(-2, 2);
+    view.show();
+    view.findChild<QTimer *>("waveformRefresh")->setInterval(8);
+    QTest::qWait(250);
+    store.appendFrames({{1}});
+    window.noteLiveFrames();
+    QTRY_VERIFY_WITH_TIMEOUT(view.presentedFrameEnd() > 3.0, 1000);
+    const auto first = view.presentedFrameEnd();
+    QVERIFY(first < 4.0);
+    QTRY_VERIFY_WITH_TIMEOUT(view.presentedFrameEnd() > first, 1000);
+    QTRY_COMPARE_WITH_TIMEOUT(view.presentedFrameEnd(), 4.0, 1500);
+    QTest::qWait(50);
+    QCOMPARE(view.presentedFrameEnd(), 4.0);
+    QCOMPARE(store.totalFrames(), 4);
 }
 
 void TestReference::playbackClockRefreshesBetweenPackets()

@@ -22,6 +22,8 @@ class TestFrameTime : public QObject
     Q_OBJECT
 private slots:
     void pausedDisplayLag();
+    void liveScrollCadence();
+    void liveScrollPauseAndClear();
     void formatPicksUnit();
     void timestampChannel();
     void deviceIdProfiles();
@@ -45,6 +47,69 @@ private slots:
     void trimEmptyChannels();
     void findChannelByAddress();
 };
+
+void TestFrameTime::liveScrollCadence()
+{
+    LiveScrollClock clock;
+    clock.observe(1, 0);
+    QCOMPARE(clock.position(50), 1.0);
+    clock.observe(2, 100);
+    QCOMPARE(clock.position(125), 1.25);
+    QCOMPARE(clock.position(150), 1.5);
+    clock.observe(3, 180);
+    QCOMPARE(clock.position(180), 1.8);
+    QCOMPARE(clock.position(220), 2.4);
+    QCOMPARE(clock.position(300), 3.0);
+    QCOMPARE(clock.position(5000), 3.0);
+    clock.observe(4, 5000);
+    QCOMPARE(clock.position(5040), 3.5);
+    clock.observe(5, 5005);
+    QVERIFY(!clock.tracks(5));
+    QCOMPARE(clock.position(5005), 5.0);
+    clock.observe(10, 5205);
+    QCOMPARE(clock.position(5305), 7.5);
+    QCOMPARE(clock.position(5405), 10.0);
+}
+
+void TestFrameTime::liveScrollPauseAndClear()
+{
+    ChannelStore store(2000);
+    TimeWindow window(&store);
+    window.setSize(20);
+    auto end = [&] {
+        const auto r = window.currentRange();
+        return double(r.firstFrameNumber + r.count) - r.fraction;
+    };
+    store.appendFrames({{1}, {2}});
+    window.noteLiveFrames();
+    QCOMPARE(end(), 2.0);
+    QTest::qWait(160);
+    store.appendFrames({{3}});
+    window.noteLiveFrames();
+    QTest::qWait(20);
+    const double shown = end();
+    QVERIFY(shown > 2 && shown < 3);
+    QCOMPARE(store.valueAt(0, 2), 3.0f);
+    QCOMPARE(window.displayLag(), 0);
+    window.setPaused(true);
+    QCOMPARE(end(), shown);
+    store.appendFrames({{4}});
+    window.noteLiveFrames();
+    QTest::qWait(25);
+    QCOMPARE(end(), shown);
+    window.setPaused(false);
+    QVERIFY(std::abs(end() - shown) < 0.05);
+    store.clear();
+    QCOMPARE(end(), 0.0);
+    store.appendFrames({{5}});
+    window.noteLiveFrames();
+    QCOMPARE(end(), 1.0);
+    window.setTriggerEnabled(true);
+    QTest::qWait(25);
+    store.appendFrames({{6}});
+    window.noteLiveFrames();
+    QVERIFY(std::isnan(window.presentationEnd()));
+}
 
 void TestFrameTime::scrollClockRejectsPacketJitter()
 {

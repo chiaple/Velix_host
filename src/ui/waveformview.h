@@ -277,6 +277,7 @@ private:
         double framesPerColumn = 0;
         bool decimate = false;
         qint64 origin = 0;  // 时间原点在物理像素上的位置
+        double subpixel = 0;
         qint64 total = 0;   // 当时一共收到了多少帧
         std::vector<std::pair<int, QRgb>> channels;  // 画了哪些通道、什么颜色(按画的顺序)
         std::vector<quint64> revisions;              // 各通道当时那一段数据的版本号，后来被改写过就要整个重画

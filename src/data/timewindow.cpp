@@ -30,8 +30,9 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     // 保持用户的暂停状态；新数据照常接收，点「继续」后才能重新显示和触发。
     connect(m_store, &ChannelStore::dataCleared, this, [this] {
         m_presentationTimeCached = false;
-        m_scrollPresentation.reset(m_store->totalFrames(), m_playbackClock.isValid()
-            ? m_playbackClock.nsecsElapsed() / 1e6 : 0.0);
+        m_liveScroll = {};
+        m_scrollPresentation.reset(m_store->totalFrames(), m_presentationClock.isValid()
+            ? m_presentationClock.nsecsElapsed() / 1e6 : 0.0);
         m_scrollTimer.stop();
         m_zoomTimer.stop();
         m_transitionTimer.stop();
@@ -289,7 +290,10 @@ void TimeWindow::setPaused(bool paused)
         m_pausedTotal = m_store->totalFrames();
         m_scrollBack = 0;
         m_scrollFraction = 0.0;
-        if (m_playbackScroll && shown.count < m_size)
+        if (m_liveScroll.tracks(m_pausedTotal) && shown.first == 0 && !m_trigger.enabled) {
+            m_pausedTotal = shown.firstFrameNumber + shown.count;
+            m_scrollFraction = shown.fraction;
+        } else if (m_playbackScroll && shown.count < m_size)
             m_pausedTotal = qMin(m_pausedTotal, qint64(std::ceil(double(shown.firstFrameNumber + shown.count) - shown.fraction)));
         else
             scrollByFrames(lag);  // m_paused 已经是 true
@@ -471,18 +475,27 @@ qint64 TimeWindow::maxScrollBack() const
 
 void TimeWindow::setPlaybackScrollEnabled(bool enabled)
 {
+    m_liveScroll = {};
     m_playbackScroll = enabled;
     m_presentationTimeCached = false;
-    m_playbackClock.start();
+    m_presentationClock.start();
     m_scrollPresentation.reset(m_store->totalFrames(), 0.0);
     emit changed();
+}
+
+void TimeWindow::noteLiveFrames()
+{
+    if (m_playbackScroll || m_trigger.enabled) return;
+    if (!m_presentationClock.isValid()) m_presentationClock.start();
+    m_presentationTimeCached = false;
+    m_liveScroll.observe(m_store->totalFrames(), m_presentationClock.nsecsElapsed() / 1e6);
 }
 
 void TimeWindow::notePlaybackFrames(double recordedMs, double speed)
 {
     if (m_playbackScroll) {
         m_presentationTimeCached = false;
-        m_scrollPresentation.observe(m_store->totalFrames(), m_playbackClock.nsecsElapsed() / 1e6, recordedMs, speed);
+        m_scrollPresentation.observe(m_store->totalFrames(), m_presentationClock.nsecsElapsed() / 1e6, recordedMs, speed);
     }
 }
 
@@ -498,7 +511,7 @@ double TimeWindow::presentationNow() const
     // 一次界面绘制中的所有控件共用同一个时刻，避免上下两幅图因描线耗时而错开。
     if (!m_presentationTimeCached) {
         m_presentationTimeCached = true;
-        m_presentationTimeMs = m_playbackClock.nsecsElapsed() / 1e6;
+        m_presentationTimeMs = m_presentationClock.nsecsElapsed() / 1e6;
         QMetaObject::invokeMethod(const_cast<TimeWindow *>(this), [this] { m_presentationTimeCached = false; },
             Qt::QueuedConnection);
     }
@@ -507,18 +520,20 @@ double TimeWindow::presentationNow() const
 
 double TimeWindow::liveEnd() const
 {
-    if (!m_playbackScroll || m_trigger.enabled) return double(m_store->totalFrames());
+    const qint64 total = m_store->totalFrames();
+    if (m_trigger.enabled || (!m_playbackScroll && !m_liveScroll.tracks(total))) return double(total);
     const qsizetype buffered = m_store->bufferedFrames();
     double oldest = double(m_store->totalFrames() - buffered);
     // 小缓存已经覆盖旧帧时，优先保证一屏有效数据，而不能读到缓存外。
     if (buffered == m_store->capacity()) oldest += double(qMin(m_size, buffered));
-    return qBound(oldest, m_scrollPresentation.position(presentationNow()),
-        double(m_store->totalFrames()));
+    const double now = presentationNow();
+    const double end = m_playbackScroll ? m_scrollPresentation.position(now) : m_liveScroll.position(now);
+    return qBound(oldest, end, double(total));
 }
 
-double TimeWindow::playbackPresentationEnd() const
+double TimeWindow::presentationEnd() const
 {
-    return m_playbackScroll && !m_paused && !m_trigger.enabled ? liveEnd()
+    return (m_playbackScroll || m_liveScroll.tracks(m_store->totalFrames())) && !m_paused && !m_trigger.enabled ? liveEnd()
         : std::numeric_limits<double>::quiet_NaN();
 }
 
@@ -538,6 +553,7 @@ TimeWindow::Range TimeWindow::currentRange() const
 
     // 往回翻：窗口整体往前挪，最多挪到窗口左边碰到最老的数据
     Range range;
+    range.smoothLive = !m_trigger.enabled && m_liveScroll.tracks(total);
     if (m_paused) {
         const qint64 maxBack = maxScrollBack();
         qint64 back = m_scrollBack;
@@ -549,7 +565,7 @@ TimeWindow::Range TimeWindow::currentRange() const
             fraction = position - std::floor(position);
         }
         range.scrolledBack = qBound<qint64>(0, back, maxBack);
-        if (range.scrolledBack < maxBack)  // 再往回挪零点几帧，前面得还有一帧可画
+        if (range.scrolledBack < maxBack || (maxBack == 0 && total == buffered))
             range.fraction = fraction;
         end -= range.scrolledBack;
     } else {
@@ -562,10 +578,11 @@ TimeWindow::Range TimeWindow::currentRange() const
         } else {
             aligned = triggeredEnd(total, buffered, &end, &range.fraction);
         }
-        if (!aligned && (m_sliding || (m_playbackScroll && !m_trigger.enabled))) {
+        const bool clocked = range.smoothLive || (m_playbackScroll && !m_trigger.enabled);
+        if (!aligned && (m_sliding || clocked)) {
             // 显示时钟与继续过渡共用连续帧位置，不改变实际接收位置。
             const double lag = qMax(0.0, double(total) - liveEnd()) + slideLag();
-            const qint64 maxBack = m_playbackScroll && !m_trigger.enabled ? end : qMax<qint64>(0, end - m_size);
+            const qint64 maxBack = clocked ? end : qMax<qint64>(0, end - m_size);
             const qint64 whole = qint64(std::floor(lag));
             end -= qMin(whole, maxBack);
             range.fraction = whole < maxBack ? lag - std::floor(lag) : 0.0;
@@ -575,7 +592,9 @@ TimeWindow::Range TimeWindow::currentRange() const
     range.count = qMin(m_size, qsizetype(end));
     range.first = qsizetype(end) - range.count;
     if (range.first == 0) {
-        range.fraction = 0.0;  // 前面没有帧可补了
+        // 刚连接时也要连续滚动。只有左端被环形缓存覆盖，才没有余量继续移动。
+        if (total > buffered || (!m_paused && !range.smoothLive))
+            range.fraction = 0.0;
         range.lead = m_size - range.count;  // 不够一屏：左边空着(见 Range::lead)
     }
     range.firstFrameNumber = total - buffered + range.first;
@@ -648,6 +667,7 @@ void TimeWindow::setTrigger(const Trigger &trigger)
         t.widthCondition = EdgeTrigger::AnyWidth;
         t.widthFrames = 0.0;
     }
+    if (t.enabled) m_liveScroll = {};
     m_trigger = t;
     m_armFrame = m_store->totalFrames();
     m_singleFired = false;

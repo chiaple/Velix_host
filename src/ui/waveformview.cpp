@@ -291,7 +291,7 @@ bool WaveformView::needsFrame() const
     // 暂停时也画：停住的那一段里 function 的输出可能是刚算好的
     const bool newData = (!m_window->isPaused() && m_store->totalFrames() != m_lastRefreshTotal)
         || m_store->rewriteRevision() != m_lastRewriteRevision;
-    const double presentation = m_window->playbackPresentationEnd();
+    const double presentation = m_window->presentationEnd();
     const bool moved = std::isfinite(presentation) && std::abs(presentation - m_lastPresentedEnd) > 1e-6;
     return m_frameDirty || m_yAnimating || m_window->isTransitioning() || newData || moved
         || (m_measureShown && m_measurePending && m_measureClock.elapsed() >= 200);
@@ -1074,10 +1074,11 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
 
     auto mapX = [&](double index) { return plot.left() + (index + lead + fraction) * plot.width() / double(span - 1); };
     auto mapY = [&](double v) { return plot.bottom() - (v - yLow) * plot.height() / (yHigh - yLow); };
-    // 所有连线统一吸附整个时间原点(最多半个物理像素)，避免滚动时抗锯齿覆盖率逐列闪动。
+    // 高速滚动时统一吸附整个时间原点(最多半个物理像素)，避免滚动时抗锯齿覆盖率逐列闪动。
     // 组内点仍使用真实采样时刻，不再压到同一列上。
     const double xScale = plot.width() / double(span - 1);
-    const double denseOrigin = std::round((plot.left() - (double(range.viewFirst()) - fraction) * xScale) * dpr) / dpr;
+    const double rawOrigin = plot.left() - (double(range.viewFirst()) - fraction) * xScale;
+    const double denseOrigin = range.smoothLive ? rawOrigin : std::round(rawOrigin * dpr) / dpr;
 
     const bool rasterEngine = gpuLayerActive || (painter.paintEngine() && painter.paintEngine()->type() == QPaintEngine::Raster);
     const bool columnFill = !m_pointsOnly && rasterEngine && double(span - 1) >= physicalWidth / 4.0;
@@ -1343,6 +1344,11 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         fillClock.start();
         const QSize canvas(int(std::ceil(plot.width() * dpr)), int(std::ceil(plot.height() * dpr)));
         const qint64 origin = std::llround(denseOrigin * dpr);
+        // 列缓存只能按整像素平移。小数位移变化时重新计算覆盖率，CPU 和 GPU 都不能沿用旧列。
+        const double subpixel = range.smoothLive ? denseOrigin * dpr - origin : 0.0;
+        if (subpixel != m_scrollState.subpixel)
+            m_scrollState.valid = false;
+        m_scrollState.subpixel = subpixel;
         const bool useGpuCurveShader = gpuLayerActive && columnFill && m_gpu->supportsCurveShader()
             && int(traces.size()) <= CurveSpanBuffer::kMaxChannels;
 

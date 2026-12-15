@@ -28,12 +28,13 @@ public:
         qint64 firstFrameNumber = 0;  // 这一段第一帧的编号(从连接开始数)，横轴刻度用
         qint64 scrolledBack = 0;      // 实际往回翻了多少帧(翻到最老的数据就停住)
         // 往回翻时不足一帧的那部分(0 ~ 1)：画面整体再往右挪这么多帧，拖动时不用一帧一帧地跳。
-        // 要画的话还得用到 first 前面的那一帧(first 一定 > 0，不然翻不了这么多)
+        // first > 0 时用前一帧补左边；不足一屏时左边留空
         double fraction = 0.0;
         // 左边空着几帧：数据还不够一屏时(刚连上、刚清空)，横轴照样按一整屏的比例，数据靠右画，左边先空着，
         // 像示波器那样从右边进来往左走。不然每来一批数据横轴比例就变一次，波形图每帧都得整张重画。
         // 只影响「画在哪」：取数据还是 first / count
         qsizetype lead = 0;
+        bool smoothLive = false;  // 低速收包时横坐标保留小数像素，避免逐像素跳动
         qint64 viewFirst() const { return firstFrameNumber - lead; }  // 画面最左边算第几帧
         qsizetype span() const { return count + lead; }               // 画面一共算几帧宽
     };
@@ -94,11 +95,12 @@ public:
     // 实时显示是 0；暂停、往回翻看、继续后滑回最新的途中，是示波器画面最右边之后的帧数，跟示波器停在同一刻
     qsizetype displayLag() const;
     bool isFrozen() const { return m_paused || isTransitioning(); }  // 数值类控件不看最新数据(暂停或正滑回最新)
-    // 定时回放专用；最快回放、实时设备和触发仍使用原来的接收位置。
+    // 定时回放按录制时间推进，实时设备按收包间隔推进，触发和最快回放保持原位置。
     void setPlaybackScrollEnabled(bool enabled);
+    void noteLiveFrames();
     void notePlaybackFrames(double recordedMs, double speed);
     void beginPresentationFrame(quint64 serial);
-    double playbackPresentationEnd() const; // 未启用、暂停或触发时为 NaN，绘图器据此在包间继续刷新。
+    double presentationEnd() const; // 未启用、暂停或触发时为 NaN，绘图器据此在包间继续刷新。
 
 
     // 每帧间隔(微秒)，用户在工作台标题栏「Δt」里填。0 = 没设，横轴显示帧号；
@@ -196,8 +198,9 @@ private:
     mutable double m_presentationTimeMs = 0;
 
     bool m_playbackScroll = false;
-    QElapsedTimer m_playbackClock;
+    QElapsedTimer m_presentationClock;
     ScrollClock m_scrollPresentation;
+    LiveScrollClock m_liveScroll;
     ChannelStore *m_store;
     qsizetype m_size = 5000;
     bool m_paused = false;

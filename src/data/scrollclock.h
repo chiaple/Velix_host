@@ -23,3 +23,18 @@ private:
     double m_lastRawDataMs = 0, m_dataOffset = 0;
     bool m_ready = false;
 };
+
+// 实时设备没有录制时间。按相邻两批数据的到达间隔，把显示位置移到已收到的最后一帧。
+class LiveScrollClock
+{
+public:
+    void observe(qint64 frames, double nowMs);
+    double position(double nowMs) const;
+    bool tracks(qint64 frames) const { return m_duration > 0 && m_latest == frames; }
+
+private:
+    qint64 m_latest = 0;
+    double m_from = 0;
+    double m_start = 0;
+    double m_duration = 0;
+};

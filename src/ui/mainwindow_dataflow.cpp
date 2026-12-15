@@ -451,19 +451,23 @@ void MainWindow::connectDecoder()
         // 最近有数据的通道不会被去掉，设备切模式发的路数变了也不会误删
         checkEmptyChannels(int(frames.size()), frames.isEmpty() ? 0 : int(frames.last().size()));
     });
-    connect(m_decoder, &StreamDecoder::framesDecoded, this, [this] {
-        if (const auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && !replay->isSeeking())
-            m_workspace->timeWindow()->notePlaybackFrames(replay->timestampSeconds() * 1000.0, replay->playbackSpeed());
-    });
+    const auto noteFrames = [this] {
+        auto *source = activeSource();
+        auto *window = m_workspace->timeWindow();
+        if (const auto *replay = qobject_cast<ReplaySource *>(source)) {
+            if (!replay->isSeeking())
+                window->notePlaybackFrames(replay->timestampSeconds() * 1000.0, replay->playbackSpeed());
+        } else if (source && !qobject_cast<CsvSource *>(source)) {
+            window->noteLiveFrames();
+        }
+    };
+    connect(m_decoder, &StreamDecoder::framesDecoded, this, noteFrames);
     connect(m_decoder, &StreamDecoder::flatFramesDecoded, m_store, &ChannelStore::appendFlatFrames);
     connect(m_decoder, &StreamDecoder::flatFramesDecoded, m_functions, &FunctionManager::processFlatFrames);
     connect(m_decoder, &StreamDecoder::flatFramesDecoded, this, [checkEmptyChannels](const float *, int frameCount, int channels) {
         checkEmptyChannels(frameCount, channels);
     });
-    connect(m_decoder, &StreamDecoder::flatFramesDecoded, this, [this] {
-        if (const auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && !replay->isSeeking())
-            m_workspace->timeWindow()->notePlaybackFrames(replay->timestampSeconds() * 1000.0, replay->playbackSpeed());
-    });
+    connect(m_decoder, &StreamDecoder::flatFramesDecoded, this, noteFrames);
     // 自动化的「通道数值」条件：一批帧(设备数据和 function 输出)都写好以后逐帧检查。
     // CSV 文件是查看用的，不拿它触发规则、推进流程
     connect(m_functions, &FunctionManager::framesReady, this, [this](qint64 firstFrame, int count) {

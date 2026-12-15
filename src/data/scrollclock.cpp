@@ -69,3 +69,27 @@ void ScrollClock::observe(qint64 frames, double nowMs, double dataMs, double spe
     const double wanted = std::clamp(nominal + phase / 1000.0, nominal * 0.99, nominal * 1.01);
     m_velocity += (wanted - m_velocity) * (1.0 - std::exp(-elapsed / 200.0));
 }
+
+double LiveScrollClock::position(double nowMs) const
+{
+    const double elapsed = nowMs - m_start;
+    if (m_duration <= 0 || elapsed >= m_duration)
+        return double(m_latest);
+    return m_from + (double(m_latest) - m_from) * std::max(0.0, elapsed) / m_duration;
+}
+
+void LiveScrollClock::observe(qint64 frames, double nowMs)
+{
+    if (frames == m_latest) return;
+    const double gap = nowMs - m_start;
+    // 首包、高频连续收包直接显示。长时间静默后不把停顿当成采样周期。
+    if (m_latest <= 0 || frames < m_latest || gap < 16.0) {
+        m_duration = 0;
+    } else {
+        m_from = position(nowMs); // 下一包提前到达时从当前画面续上，避免跳到上一个终点。
+        const double period = gap > 2000.0 && m_duration > 0 ? m_duration : gap;
+        m_duration = std::min(period, 1000.0);
+    }
+    m_latest = frames;
+    m_start = nowMs;
+}
