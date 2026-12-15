@@ -36,6 +36,9 @@ struct Point
     double scale = 1.0;  // 通道值 = 原始值 × scale + offset
     double offset = 0.0;
 
+    // 保留原名作为命令目标，自动生成的名称仅换算显示编号。
+    bool generatedName = false;
+    QString displayName(int base) const;
     bool isBit() const { return function == Function::Coils || function == Function::DiscreteInputs; }
     int registers() const;  // 占几个寄存器(开关量算 1 位)
 

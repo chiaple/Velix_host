@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "comm/checksum.h"
+#include "data/channelstore.h"
 #include "comm/modbus.h"
 #include "comm/modbuscommand.h"
 #include "comm/modbussource.h"
@@ -131,6 +132,7 @@ private slots:
     void tcpDeviceState();
     void parsesCommands();
     void addressBase();
+    void channelAddressBase();
     void writeCommandForPoint();
     void sourceRunsCommands();
     void rangePointsLikeModscan();
@@ -505,6 +507,49 @@ void TestModbus::writeCommandForPoint()
 
 QTEST_GUILESS_MAIN(TestModbus)
 // 命令解析(#15)：功能码、站号、地址写法、类型、多值、原始帧
+void TestModbus::channelAddressBase()
+{
+    ChannelStore store(100);
+    Point speed;
+    speed.address = 5403;
+    speed.name = "转速";
+    QCOMPARE(speed.displayName(1), speed.name);
+    QCOMPARE(speed.displayName(0), speed.name);
+    Point generated = speed;
+    generated.name = "保持寄存器 5404";
+    QCOMPARE(Point::fromJson(generated.toJson()).displayName(0), generated.name);
+    auto legacy = generated.toJson();
+    legacy.remove("generatedName");
+    QCOMPARE(Point::fromJson(legacy).displayName(0), QString("保持寄存器 5403"));
+    const auto key = modscanName(speed.function, speed.address);
+    store.setAddresses({key, "45405"});
+    store.setAddressLabels({{key, "5404"}, {"45405", "5405"}});
+    store.applyMeta({{"RPM", "rpm"}, {"温度", "C"}});
+    store.setAlias(0, "转速");
+    store.appendFrames({{1500, 25}});
+    const auto color = store.channel(0).color;
+    QCOMPARE(store.channel(0).displayAddress(), QString("5404"));
+    store.setAddressLabels({{key, "5403"}, {"45405", "5404"}});
+    QCOMPARE(store.channel(0).displayAddress(), QString("5403"));
+    QCOMPARE(store.channel(1).displayAddress(), QString("5404"));
+    QCOMPARE(store.channel(0).name, QString("转速"));
+    QCOMPARE(store.channel(0).unit, QString("rpm"));
+    QCOMPARE(store.channel(0).color, color);
+    QCOMPARE(store.latestValue(0), 1500.f);
+    store.setAddressLabels({{key, "5403"}}, {"保持寄存器 5403"});
+    QCOMPARE(store.channel(0).name, QString("转速"));
+    store.setAlias(0, {});
+    QCOMPARE(store.channel(0).name, QString("保持寄存器 5403"));
+    QCOMPARE(store.findChannel(key), 0);
+    QCOMPARE(store.channel(0).address, key);
+    CommandRequest r;
+    QString error;
+    for (int base : {0, 1}) {
+        QVERIFY(parseCommand(writeCommand(speed, "1500"), {speed}, &r, &error, base));
+        QCOMPARE(r.pdu, QByteArray::fromHex("06151b05dc"));
+    }
+}
+
 void TestModbus::addressBase()
 {
     auto cfg = config();

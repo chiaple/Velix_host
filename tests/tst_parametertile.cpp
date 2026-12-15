@@ -322,6 +322,12 @@ void TestParameterTile::addressColumn()
     QCOMPARE(table->item(0, 0)->text(), QStringLiteral("A相"));
     QCOMPARE(table->item(0, 1)->text(), QStringLiteral("45404"));
     QCOMPARE(table->item(1, 1)->text(), QStringLiteral("45405"));
+    store->setAddressLabels({{"45404", "5404"}, {"45405", "5405"}});
+    QCOMPARE(table->item(0, 1)->text(), QString("5404"));
+    store->setAddressLabels({{"45404", "5403"}, {"45405", "5404"}});
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("A相"));
+    QCOMPARE(table->item(0, 1)->text(), QString("5403"));
+    QCOMPARE(table->item(1, 1)->text(), QString("5404"));
 
     // 名字就是地址(按地址范围添加的点)：名字那一格不重复写地址
     std::unique_ptr<ChannelStore> modbus(new ChannelStore(100));

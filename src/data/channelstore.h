@@ -38,6 +38,9 @@ public:
         // 地址：这一路数据在设备里的位置，跟名字分开，改名不影响它。
         // Modbus 是寄存器地址(40001)，别的连接方式是第几路(CH0、CH1)。function 的输出是空的
         QString address;
+        QString addressLabel;
+        QString generatedName;
+        QString displayAddress() const { return addressLabel.isEmpty() ? address : addressLabel; }
         // 还没起名：名字就是地址(Modbus 按地址范围添加的点；设备没发 #CH 时的 CH0)。界面上名字那一格显示「未命名」
         bool unnamed() const { return !address.isEmpty() && name == address; }
         bool virtualChannel = false;  // true：function 的输出通道，不是设备发来的
@@ -76,6 +79,7 @@ public:
     // 按设备帧中的通道顺序记录读取错误，不影响静态通道和计算通道。
     void setReadErrors(const QStringList &errors) { m_readErrors = errors; }
     QString readError(int channel) const;
+    void setAddressLabels(const QHash<QString, QString> &labels, const QStringList &generatedNames = {});
     void setAddresses(const QStringList &addresses);
     // 这次连接给了自己的地址(Modbus)：参数表的提示文字用
     bool hasAddresses() const { return !m_addresses.isEmpty(); }
@@ -180,6 +184,8 @@ private:
     std::vector<Channel> m_channels;
     std::vector<int> m_actualIndices;
     QStringList m_readErrors;
+    QHash<QString, QString> m_addressLabels;
+    QStringList m_generatedNames;
     QStringList m_addresses;  // 按设备第几路
     mutable QHash<QString, int> m_nameIndex;  // 名字 / 地址 / 设备名 → 通道下标(惰性构建，channelsChanged 时失效)
     mutable bool m_nameIndexValid = false;

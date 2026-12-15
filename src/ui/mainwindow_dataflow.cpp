@@ -309,7 +309,9 @@ void MainWindow::connectSources()
             m_lastOpened = source;
             if (!csvFile)
                 m_store->beginStaticSession(endpoint);
-            m_store->setAddresses(addresses);  // Modbus 的寄存器地址：侧边栏、参数表单独一列(别的连接方式是空的，那一列藏起来)
+            m_store->setAddresses(addresses);
+            if (auto *modbus = qobject_cast<ModbusPanel *>(panel))
+                m_store->setAddressLabels(modbus->addressLabels(), modbus->generatedNames());
             m_workspace->channelProfiles()->beginConnection(m_store);
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
             if (!csvFile) applyCustomChannels();
@@ -839,8 +841,13 @@ void MainWindow::connectSending()
     const auto base = [modbusPanel] { return modbusPanel ? modbusPanel->addressBase() : 0; };
     m_commandPanel->setModbusPoints(modbusPoints, base);
     StepDialog::setModbusPoints(modbusPoints, base);
-    if (modbusPanel)
+    if (modbusPanel) {
         connect(modbusPanel, &ModbusPanel::addressBaseChanged, m_commandPanel, &CommandPanel::rebaseModbusCommands);
+        connect(modbusPanel, &ModbusPanel::addressBaseChanged, this, [this, modbusPanel] {
+            if (modbusPanel && m_lastOpened == modbusPanel->source() && m_lastLayout == modbusPanel->channelLayout())
+                m_store->setAddressLabels(modbusPanel->addressLabels(), modbusPanel->generatedNames());
+        });
+    }
     // 循环发送不走 sendManual：流程运行时每次都弹窗确认没法用。没连接就把循环全停掉
     connect(m_commandPanel, &CommandPanel::loopSendRequested, this, [this](const QByteArray &data, const QString &shown) {
         if (!activeSource()) {

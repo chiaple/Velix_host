@@ -517,7 +517,7 @@ void MainWindow::writeModbusChannel(int channelIndex)
         return;
     const ChannelStore::Channel &channel = m_store->channel(channelIndex);
     const QString title = tr("写入 Modbus 测点");
-    const QString label = tr("「%1」(%2)写入值：").arg(channel.name, channel.address);
+    const QString label = tr("「%1」(%2)写入值：").arg(channel.name, channel.displayAddress());
     QString value;
     bool ok = false;
     if (point->isBit()) {
