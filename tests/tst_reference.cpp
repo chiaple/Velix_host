@@ -805,6 +805,11 @@ void TestReference::performanceSourceSettings()
         panel.resize(700, panel.sizeHint().height()); panel.show(); QTest::qWait(50);
         QVERIFY(panel.grab().save(qEnvironmentVariable("VELIX_CAPTURE_PERFORMANCE_PANEL")));
     }
+    panel.loadSettings({{"performance", true}, {"performanceRate", 1}});
+    restored.loadSettings(panel.saveSettings());
+    QVERIFY(restored.open(nullptr));
+    QCOMPARE(source->frameRate(), 1);
+    source->close();
     restored.loadSettings({});
     QVERIFY(restored.open(nullptr));
     QCOMPARE(source->frameRate(), 1000);

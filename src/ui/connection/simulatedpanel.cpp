@@ -36,7 +36,7 @@ SimulatedPanel::SimulatedPanel(QWidget *parent)
     auto *form = new QFormLayout(fields);
     form->setContentsMargins(0, 0, 0, 0);
     m_performanceRate = new QSpinBox(fields);
-    m_performanceRate->setRange(100, 20000);
+    m_performanceRate->setRange(1, 20000);
     m_performanceRate->setValue(5000);
     m_performanceRate->setSuffix(tr(" 帧/秒"));
     m_performanceChannels = new QSpinBox(fields);
@@ -45,8 +45,8 @@ SimulatedPanel::SimulatedPanel(QWidget *parent)
     form->addRow(tr("采样率"), m_performanceRate);
     form->addRow(tr("通道数"), m_performanceChannels);
     layout->addWidget(fields);
-    auto *stressNote = new QLabel(tr("每四路依次为阶跃、尖峰、量程切换、密集跳变；量程每 2 秒切换，8 秒循环。\n"
-                                       "建议先用 5000 帧/秒、8 通道，逐步增加负载；示波器可开启帧率显示观察。"), this);
+    auto *stressNote = new QLabel(tr("每四路依次为阶跃、尖峰、量程切换、密集跳变。\n"
+                                       "观察慢速滚动可设为 1 帧/秒，查看 CH2 正弦波。压测可从 5000 帧/秒、8 通道开始。"), this);
     stressNote->setProperty("role", "note");
     stressNote->setWordWrap(true);
     HelpText::attach(stressNote);

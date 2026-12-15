@@ -120,6 +120,7 @@ private slots:
     void simulatedSourceThroughDecoder();
     void simulatedSourceWithArray();
     void frequencyResponseDemoIsPaired();
+    void slowPerformanceSource();
     void performanceSourceThroughDecoder_data();
     void performanceSourceThroughDecoder();
     void gridPlacementFindsFreeSpots();
@@ -1568,6 +1569,29 @@ void TestStreamDecoder::simulatedSourceWithArray()
         QVERIFY(frames.first().at(i) > 20.0f && frames.first().at(i) < 90.0f);
 }
 
+void TestStreamDecoder::slowPerformanceSource()
+{
+    SimulatedSource source;
+    source.setPerformanceTest(true, 1, 8);
+    StreamDecoder decoder;
+    connect(&source, &DataSource::bytesReceived, &decoder, [&](const QByteArray &data) { decoder.feed(data); });
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy intervals(&decoder, &StreamDecoder::frameIntervalReceived);
+    QElapsedTimer clock;
+    clock.start();
+    source.open();
+    for (int n = 1; n <= 3; ++n) {
+        QTRY_COMPARE_WITH_TIMEOUT(collectFrames(frames).size(), n, 1800);
+        QVERIFY(clock.elapsed() >= n * 1000 - 5);
+    }
+    source.close();
+    QCOMPARE(intervals.size(), 1);
+    QCOMPARE(intervals.first().first().toDouble(), 1000000.0);
+    const auto rows = collectFrames(frames);
+    QCOMPARE(rows[0].size(), 8);
+    QVERIFY(rows[0][2] < rows[1][2] && rows[1][2] < rows[2][2]);
+}
+
 void TestStreamDecoder::performanceSourceThroughDecoder_data()
 {
     QTest::addColumn<int>("rate");
@@ -1612,8 +1636,8 @@ void TestStreamDecoder::performanceSourceThroughDecoder()
     QVERIFY(std::abs(SimulatedSource::performanceSample(20000 + 178, 2, 5000)) > 9000);
     QCOMPARE(SimulatedSource::performanceSample(178, 2, 5000),
              SimulatedSource::performanceSample(40000 + 178, 2, 5000));
-    source.setPerformanceTest(true, 1, 1000);
-    QCOMPARE(source.frameRate(), 100);
+    source.setPerformanceTest(true, 0, 1000);
+    QCOMPARE(source.frameRate(), 1);
     QVERIFY(source.description().contains(QStringLiteral("64")));
 }
 

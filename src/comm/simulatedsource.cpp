@@ -144,13 +144,25 @@ qint64 SimulatedSource::write(const QByteArray &data)
 void SimulatedSource::setPerformanceTest(bool enabled, int rate, int channels)
 {
     m_performanceEnabled = enabled;
-    m_performanceRate = qBound(100, rate, 20000);
+    m_performanceRate = qBound(1, rate, 20000);
     m_performanceChannels = qBound(1, channels, 64);
 }
 
 float SimulatedSource::performanceSample(qint64 frame, int channel, int rate)
 {
-    if (frame < 3 || rate <= 0) return 0; // 先建立二进制帧锁。
+    if (rate <= 0) return 0;
+    // 低速时按采样点控制周期，避免整秒采样总落在同一个相位。
+    if (rate < 100) {
+        const int period = qMax(8, rate);
+        const double phase = double(frame % period) / period;
+        switch (channel % 4) {
+        case 0: return phase < 0.5 ? 800.f : 4000.f;
+        case 1: return frame % period == 0 ? 10000.f : 0.f;
+        case 2: return float((frame / period % 2 ? 10 : 1) * std::sin(kTwoPi * phase));
+        default: return frame % 2 ? 1000.f : -1000.f;
+        }
+    }
+    if (frame < 3) return 0; // 先建立二进制帧锁。
     const double t = double(frame) / rate;
     quint32 bits = quint32(frame) ^ (quint32(channel + 1) * 0x9e3779b9u);
     bits ^= bits >> 16; bits *= 0x7feb352du; bits ^= bits >> 15;
