@@ -614,7 +614,7 @@ void RotorTile::openSettings()
         auto *box = new QComboBox(&dialog);
         box->addItem(tr("不使用"), -1);
         for (int i = 0; i < m_store->count(); ++i)
-            box->addItem(QStringLiteral("%1  (%2)").arg(m_store->channel(i).name, m_store->channel(i).address), i);
+            box->addItem(QStringLiteral("%1  (%2)").arg(m_store->channel(i).name, m_store->channel(i).displayAddress()), i);
         box->setCurrentIndex(qMax(0, box->findData(current)));
         return box;
     };

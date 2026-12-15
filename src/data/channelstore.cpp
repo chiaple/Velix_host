@@ -492,7 +492,8 @@ void ChannelStore::setUnits(const QHash<int, QString> &units)
 void ChannelStore::refreshName(int index)
 {
     Channel &channel = m_channels[size_t(index)];
-    channel.name = m_aliases.value(index, usesTemplate(index) ? channel.address : channel.deviceName);
+    const auto &label = channel.generatedName.isEmpty() ? channel.deviceName : channel.generatedName;
+    channel.name = m_aliases.value(index, usesTemplate(index) ? channel.address : label);
     invalidateNameIndex();
 }
 
@@ -510,6 +511,8 @@ void ChannelStore::reset()
     m_pendingStaticNames.clear();
     m_pendingStaticValues.clear();
     m_readErrors.clear();
+    m_generatedNames.clear();
+    m_addressLabels.clear();
     m_addresses.clear();  // 换了数据源：地址由新的连接方式重新给
     m_channels.clear();
     m_actualIndices.clear();
@@ -535,14 +538,34 @@ QString ChannelStore::readError(int channel) const
 void ChannelStore::setAddresses(const QStringList &addresses)
 {
     m_readErrors.clear();
+    m_generatedNames.clear();
+    m_addressLabels.clear();
     m_addresses = addresses;
     for (int n = 0; n < actualChannelCount(); ++n) {
         const int slot = actualChannelIndex(n);
+        m_channels[size_t(slot)].generatedName.clear();
+        m_channels[size_t(slot)].addressLabel.clear();
         m_channels[size_t(slot)].address = m_addresses.value(n, defaultAddress(n));
-        if (n < m_templateCount)
-            refreshName(slot);
+        refreshName(slot);
     }
     invalidateNameIndex();
+    emit channelsChanged();
+}
+
+// 只改变显示，写入和脚本查找仍用稳定的设备地址。
+void ChannelStore::setAddressLabels(const QHash<QString, QString> &labels, const QStringList &generatedNames)
+{
+    if (labels == m_addressLabels && generatedNames == m_generatedNames)
+        return;
+    m_addressLabels = labels;
+    m_generatedNames = generatedNames;
+    for (int n = 0; n < actualChannelCount(); ++n) {
+        const int slot = actualChannelIndex(n);
+        auto &channel = m_channels[size_t(slot)];
+        channel.addressLabel = labels.value(channel.address);
+        channel.generatedName = generatedNames.value(n);
+        refreshName(slot);
+    }
     emit channelsChanged();
 }
 
@@ -626,6 +649,8 @@ void ChannelStore::ensureChannels(int wanted)
     while (actualChannelCount() < wanted) {
         Channel channel;
         channel.address = m_addresses.value(actualChannelCount(), defaultAddress(actualChannelCount()));
+        channel.addressLabel = m_addressLabels.value(channel.address);
+        channel.generatedName = m_generatedNames.value(actualChannelCount());
         channel.deviceName = channel.address;
         channel.unit = m_units.value(count());
         channel.color = QColor(kPalette[count() % kPaletteSize]);

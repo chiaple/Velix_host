@@ -81,7 +81,11 @@ void addRow(QTableWidget *table, const Modbus::Point &point, int base)
 {
     const int row = table->rowCount();
     table->insertRow(row);
-    table->setItem(row, ColName, new QTableWidgetItem(point.name));
+    auto *name = new QTableWidgetItem(point.name.isEmpty() ? QString() : point.displayName(base));
+    name->setData(Qt::UserRole, point.name);
+    name->setData(Qt::UserRole + 2, point.generatedName);
+    name->setData(Qt::UserRole + 1, name->text());
+    table->setItem(row, ColName, name);
     table->setItem(row, ColUnit, new QTableWidgetItem(point.unit));
     auto *function = functionBox(table, point.function);
     auto *type = typeBox(table, point.type);
@@ -117,8 +121,14 @@ Modbus::Point pointAt(QTableWidget *table, int row)
     point.order = WordOrder(qobject_cast<QComboBox *>(table->cellWidget(row, ColOrder))->currentData().toInt());
     point.scale = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, ColScale))->value();
     point.offset = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, ColOffset))->value();
-    if (point.name.isEmpty())
-        point.name = QStringLiteral("%1 %2").arg(Modbus::functionName(point.function)).arg(address->value());
+    if (const auto *item = table->item(row, ColName); item && item->text() == item->data(Qt::UserRole + 1).toString()) {
+        point.name = item->data(Qt::UserRole).toString();
+        point.generatedName = item->data(Qt::UserRole + 2).toBool();
+    }
+    if (point.name.isEmpty()) {
+        point.generatedName = true;
+        point.name = point.displayName(address->minimum());
+    }
     return point;
 }
 
@@ -215,6 +225,7 @@ ModbusPanel::ModbusPanel(QWidget *parent)
     m_base->setToolTip(tr("零基寻址从 0 开始，与 Modbus 报文地址一致。\n一基寻址从 1 开始，与 ModScan 的编号习惯一致。\n仅影响普通十进制读写地址。测点名、完整区号地址、0x 协议地址和 RAW 不变。"));
     connect(m_base, &QComboBox::currentIndexChanged, this, [this](int base) {
         // 寻址方式不影响 brief()，无需刷新所有连接面板和工作台。
+        updatePointsLabel();
         emit addressBaseChanged(1 - base, base);
     });
     auto *third = new QHBoxLayout;
@@ -231,7 +242,8 @@ ModbusPanel::ModbusPanel(QWidget *parent)
 
     // 默认给一个点，打开就能看到怎么填
     Modbus::Point example;
-    example.name = tr("寄存器 0");
+    example.generatedName = true;
+    example.name = example.displayName(0);
     m_points = {example};
     updateMode();
     updatePointsLabel();
@@ -351,7 +363,7 @@ void ModbusPanel::updatePointsLabel()
 {
     QStringList names;
     for (const Modbus::Point &point : std::as_const(m_points))
-        names << point.name;
+        names << point.displayName(addressBase());
     const QString list = names.size() > 4 ? names.mid(0, 4).join(tr("、")) + tr("……") : names.join(tr("、"));
     m_pointsLabel->setText(tr("%1 个点：%2").arg(m_points.size()).arg(list));
     m_pointsLabel->setToolTip(names.join(QLatin1Char('\n')));
@@ -506,6 +518,22 @@ void ModbusPanel::editPoints()
 QString ModbusPanel::channelLayout() const
 {
     return QString::fromUtf8(QJsonDocument(Modbus::pointsToJson(m_points)).toJson(QJsonDocument::Compact));
+}
+
+QStringList ModbusPanel::generatedNames() const
+{
+    QStringList names;
+    for (const auto &point : m_points)
+        names << (point.generatedName || point.name.isEmpty() ? point.displayName(addressBase()) : QString());
+    return names;
+}
+
+QHash<QString, QString> ModbusPanel::addressLabels() const
+{
+    QHash<QString, QString> labels;
+    for (const auto &point : m_points)
+        labels.insert(Modbus::modscanName(point.function, point.address), QString::number(point.address + addressBase()));
+    return labels;
 }
 
 QStringList ModbusPanel::channelAddresses() const

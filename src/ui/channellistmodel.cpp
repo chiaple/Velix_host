@@ -275,7 +275,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
             if (role == Qt::ForegroundRole)
                 return Theme::color(QStringLiteral("mutedText"));
             if (role == Qt::ToolTipRole)
-                return tr("尚未命名，双击设置名称(通道 %1 不变)").arg(channel.address);
+                return tr("尚未命名，双击设置名称(通道 %1 不变)").arg(channel.displayAddress());
         }
         if (role == Qt::DisplayRole || role == Qt::EditRole)  // EditRole：开始编辑时输入框里先填的文字
             return channel.name;
@@ -297,7 +297,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
                 const QString number = QStringLiteral("S%1").arg(staticNumber(m_store, channelRow));
                 return channel.stale ? tr("%1 · 上次").arg(number) : number;
             }
-            return channel.address;
+            return channel.displayAddress();
         }
         if (role == Qt::ForegroundRole)
             return Theme::color(QStringLiteral("mutedText"));
@@ -306,6 +306,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
                                  : tr("静态通道(设备发「#VAL 名字=值」，变了才发)：值一直保持到设备发新的");
         if (role == Qt::FontRole)
             return m_fixedFont;
+        if (role == Qt::ToolTipRole && !channel.addressLabel.isEmpty())
+            return tr("当前编号 %1，ModScan 地址 %2").arg(channel.addressLabel, channel.address);
         if (role == Qt::ToolTipRole && !channel.address.isEmpty())
             return tr("该通道在设备中的位置：Modbus 为寄存器地址，其他连接方式为通道序号(CH0)。修改名称不影响此项");
         break;

@@ -93,9 +93,15 @@ int Point::registers() const
     return type == ValueType::UInt16 || type == ValueType::Int16 ? 1 : 2;
 }
 
+QString Point::displayName(int base) const
+{
+    const QString prefix = functionName(function) + QLatin1Char(' ');
+    return generatedName || name.isEmpty() ? prefix + QString::number(address + base) : name;
+}
+
 QJsonObject Point::toJson() const
 {
-    QJsonObject json{{"name", name},
+    QJsonObject json{{"name", name}, {"generatedName", generatedName},
                      {"function", functionKey(function)},
                      {"address", address},
                      {"type", typeName(type)}};
@@ -121,6 +127,13 @@ Point Point::fromJson(const QJsonObject &json)
             point.function = f;
     }
     point.address = qBound(0, json.value("address").toInt(), 65535);
+    // 旧配置没有来源标记，只识别当时自动填入的完整格式。
+    const QString prefix = functionName(point.function) + QLatin1Char(' ');
+    const bool legacy = point.name == prefix + QString::number(point.address)
+                        || point.name == prefix + QString::number(point.address + 1)
+                        || (point.address == 0 && point.function == Function::HoldingRegisters
+                            && point.name == QStringLiteral("寄存器 0"));
+    point.generatedName = json.value("generatedName").toBool(legacy);
     typeFromName(json.value("type").toString(), &point.type);
     point.order = json.value("wordOrder").toString() == QLatin1String("CDAB") ? WordOrder::CDAB : WordOrder::ABCD;
     point.scale = json.value("scale").toDouble(1.0);

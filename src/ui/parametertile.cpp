@@ -399,8 +399,8 @@ void ParameterTile::refresh()
                                                       : Theme::color(QStringLiteral("text")));
             }
         }
-        if (QTableWidgetItem *address = m_table->item(row, AddressColumn); address && address->text() != channel.address)
-            address->setText(channel.address);
+        if (QTableWidgetItem *address = m_table->item(row, AddressColumn); address && address->text() != channel.displayAddress())
+            address->setText(channel.displayAddress());
         if (QTableWidgetItem *unit = m_table->item(row, UnitColumn); unit && unit->text() != channel.unit)
             unit->setText(channel.unit);
     }
@@ -420,7 +420,7 @@ void ParameterTile::filterRows()
         if (index >= m_store->count())
             continue;
         const auto &channel = m_store->channel(index);
-        const QString address = channel.address.isEmpty() ? QStringLiteral("CH%1").arg(index) : channel.address;
+        const QString address = channel.displayAddress().isEmpty() ? QStringLiteral("CH%1").arg(index) : channel.displayAddress();
         const bool matches = query.isEmpty() || nameText(channel).contains(query, Qt::CaseInsensitive)
                              || address.contains(query, Qt::CaseInsensitive)
                              || deviceName(index).contains(query, Qt::CaseInsensitive);
@@ -484,7 +484,7 @@ void ParameterTile::rebuild()
                                  : tr("发送时 ${name} 换成「%1」").arg(name));
         nameItem->setFlags(readOnly);
         m_table->setItem(row, NameColumn, nameItem);
-        auto *address = new QTableWidgetItem(m_store->channel(channel).address);
+        auto *address = new QTableWidgetItem(m_store->channel(channel).displayAddress());
         address->setFlags(readOnly);
         address->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         m_table->setItem(row, AddressColumn, address);
