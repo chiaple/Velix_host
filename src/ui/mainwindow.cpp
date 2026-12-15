@@ -1176,6 +1176,20 @@ void MainWindow::setupStatusBar()
     m_stateLabel = new QLabel(this);
     m_stateLabel->setObjectName(QStringLiteral("connectionState"));
     m_statsLabel = new QLabel(this);
+    m_statsLabel->setObjectName(QStringLiteral("linkStats"));
+    m_statsLabel->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_statsLabel, &QLabel::customContextMenuRequested, this, [this](const QPoint &pos) {
+        auto *modbus = modbusForStats();
+        if (!modbus) return;
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->addAction(tr("清零 Modbus 统计"), this, [this, modbus] {
+            if (modbusForStats() != modbus) return;
+            modbus->resetStatistics();
+            showModbusStats(modbus);
+        });
+        menu->popup(m_statsLabel->mapToGlobal(pos));
+    });
     QFont statusMonoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     if (m_statsLabel->font().pointSizeF() > 0)
         statusMonoFont.setPointSizeF(m_statsLabel->font().pointSizeF());

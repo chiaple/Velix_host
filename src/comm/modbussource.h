@@ -46,6 +46,17 @@ class ModbusSource : public DataSource
     Q_OBJECT
 
 public:
+    struct Statistics {
+        quint64 tx = 0, rx = 0, broadcasts = 0, exceptions = 0, timeouts = 0;
+        quint64 txBytes = 0, rxBytes = 0;
+        double totalResponseMs = 0, maxResponseMs = 0;
+        quint64 completed() const { return rx + timeouts; }
+        double successPercent() const { return completed() ? 100.0 * (rx - exceptions) / completed() : 0.0; }
+        double averageResponseMs() const { return rx ? totalResponseMs / rx : 0.0; }
+    };
+    const Statistics &statistics() const { return m_statistics; }
+    void resetStatistics();
+
     enum class DeviceState { Disconnected, Waiting, Online, Unresponsive };
     Q_ENUM(DeviceState)
     DeviceState deviceState() const { return m_deviceState; }
@@ -118,6 +129,8 @@ private:
     QTimer *m_timeout;
     QTimer *m_pollTimer;
     QElapsedTimer m_cycleTime;
+    Statistics m_statistics;
+    QElapsedTimer m_responseClock;  // 只为已完整提交、需要应答且未清零的请求计时
     int m_nextBlock = 0;
     bool m_hasPending = false;
     Request m_pending;

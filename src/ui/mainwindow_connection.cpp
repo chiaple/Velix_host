@@ -131,7 +131,12 @@ void MainWindow::updateConnectionState()
 
     updateConnectionIndicators();
 
-    m_statsLabel->clear();
+    if (const auto *modbus = modbusForStats()) {
+        showModbusStats(modbus);
+    } else {
+        m_statsLabel->clear();
+        m_statsLabel->setToolTip({});
+    }
 
     if (m_workspace) {
         const QString desc = source ? source->description()
@@ -324,6 +329,32 @@ void MainWindow::updateBrandGlow()
     m_brandTextFader->setTarget(Theme::color(textKey), false);
 }
 
+ModbusSource *MainWindow::modbusForStats() const
+{
+    if (auto *source = activeSource())
+        return qobject_cast<ModbusSource *>(source);
+    // 断开或重连失败时仍可查看上次统计，切换到别的连接方式后隐藏。
+    return currentPanel()->source() == m_lastOpened ? qobject_cast<ModbusSource *>(m_lastOpened) : nullptr;
+}
+
+void MainWindow::showModbusStats(const ModbusSource *source)
+{
+    const auto &s = source->statistics();
+    const QString rate = s.completed() ? QString::number(s.successPercent(), 'f', 2) + '%' : QStringLiteral("—");
+    const QString text = tr("TX %L1 · RX %L2 · 超时 %L3 · 异常 %L4 · 成功率 %5")
+        .arg(s.tx).arg(s.rx).arg(s.timeouts).arg(s.exceptions).arg(rate);
+    m_statsLabel->setText(text);
+    const auto duration = [](double ms) { return QString::number(ms, 'f', 2) + QStringLiteral(" ms"); };
+    const QString dash = QStringLiteral("—");
+    m_statsLabel->setToolTip((source->isOpen() ? tr("Modbus 收发统计") : tr("Modbus 上次连接统计"))
+        + QStringLiteral("\n") + text
+        + tr("\n发送 %L1 B · 接收 %L2 B · 广播 %L3 次").arg(s.txBytes).arg(s.rxBytes).arg(s.broadcasts)
+        + tr("\n平均响应 %1 · 最大响应 %2").arg(s.rx ? duration(s.averageResponseMs()) : dash,
+                                                s.rx ? duration(s.maxResponseMs) : dash)
+        + tr("\nTX 包含广播，RX 包含异常应答。成功率 = 正常应答 ÷（全部应答 + 超时）。"
+             "\n右键清零统计，重新连接成功后自动清零。"));
+}
+
 // 状态栏右侧：这一秒收到多少帧、多少行文字、多少认不出的字节、多少数据量
 void MainWindow::updateLinkStats()
 {
@@ -331,7 +362,9 @@ void MainWindow::updateLinkStats()
     const StreamDecoder::Stats now = m_decoder->stats();
     const StreamDecoder::Stats &last = m_lastStats;
 
-    if (activeSource()) {
+    if (const auto *modbus = modbusForStats()) {
+        showModbusStats(modbus);
+    } else if (activeSource()) {
         QString text = tr("%L1 帧/s · 文字 %L2 行/s · 未识别 %L3 B/s · %4 KB/s")
                            .arg(now.frames - last.frames)
                            .arg(now.lines - last.lines)

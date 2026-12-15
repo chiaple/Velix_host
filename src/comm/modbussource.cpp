@@ -147,8 +147,16 @@ void ModbusSource::setDeviceState(DeviceState state)
     emit deviceStateChanged();
 }
 
+void ModbusSource::resetStatistics()
+{
+    m_statistics = {};
+    // 清零不打断通信。清零前已经发出的请求仍正常处理，但结果不计入新一轮。
+    m_responseClock.invalidate();
+}
+
 void ModbusSource::onOpened()
 {
+    resetStatistics();
     m_open = true;
     m_blocks = Modbus::planBlocks(m_config.points);
     m_blockErrors.clear();
@@ -257,8 +265,19 @@ void ModbusSource::send(const Request &request)
         frame = Modbus::tcpFrame(++m_transaction, request.slave, request.pdu);
     else
         frame = Modbus::rtuFrame(request.slave, request.pdu);
-    m_transport->write(frame);
-    if (request.slave == 0 && request.block < 0) {  // 广播：设备不应答，发出去就算完
+    const bool broadcast = request.slave == 0 && request.block < 0;
+    m_responseClock.invalidate();
+    const auto written = m_transport->write(frame);
+    if (written > 0)
+        m_statistics.txBytes += written;
+    if (written == frame.size()) {
+        ++m_statistics.tx;
+        if (broadcast)
+            ++m_statistics.broadcasts;
+        else
+            m_responseClock.start();
+    }
+    if (broadcast) {  // 广播：设备不应答，发出去就算完
         QTimer::singleShot(0, this, [this] {
             Modbus::Response ok;
             ok.result = Modbus::Parse::Ok;
@@ -271,6 +290,8 @@ void ModbusSource::send(const Request &request)
 
 void ModbusSource::onBytes(const QByteArray &data)
 {
+    if (!m_open) return;
+    m_statistics.rxBytes += data.size();  // 传输层实际字节，包含分包、无效报文和其他站的应答
     if (!m_hasPending)
         return;  // 没在等应答：多出来的字节不要
     m_buffer += data;
@@ -304,6 +325,21 @@ void ModbusSource::finish(const Modbus::Response *response)
     m_hasPending = false;
     const Request request = m_pending;
     m_buffer.clear();
+
+    // 自动轮询、手动和流程指令共用此处。分包只在完整匹配后计一次应答。
+    if (m_responseClock.isValid()) {
+        if (response) {
+            ++m_statistics.rx;
+            if (response->result == Modbus::Parse::Exception)
+                ++m_statistics.exceptions;
+            const double ms = m_responseClock.nsecsElapsed() / 1e6;
+            m_statistics.totalResponseMs += ms;
+            m_statistics.maxResponseMs = qMax(m_statistics.maxResponseMs, ms);
+        } else {
+            ++m_statistics.timeouts;
+        }
+        m_responseClock.invalidate();
+    }
 
     // 只统计当前站的真实请求。异常应答也表明设备在线，广播的模拟成功不算。
     if (request.slave == m_config.slave && !(request.block < 0 && request.slave == 0)) {

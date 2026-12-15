@@ -130,6 +130,8 @@ private slots:
     void deviceState();
     void diagnostics();
     void tcpDeviceState();
+    void trafficStatistics();
+    void resetDuringRequest();
     void parsesCommands();
     void addressBase();
     void channelAddressBase();
@@ -231,9 +233,14 @@ void TestModbus::tcpDeviceState()
     source.openWithTransport(cfg, &device);
     QCOMPARE(source.deviceState(), State::Waiting);
     const auto data = QByteArray::fromHex("03020001");
+    QCOMPARE(source.statistics().tx, 1u);
+    QCOMPARE(source.statistics().txBytes, 12u);
     emit device.bytesReceived(tcpFrame(1, 2, data));
+    QCOMPARE(source.statistics().rx, 0u);
     QCOMPARE(source.deviceState(), State::Waiting);
     emit device.bytesReceived(tcpFrame(1, 1, data));
+    QCOMPARE(source.statistics().rx, 1u);
+    QCOMPARE(source.statistics().rxBytes, 22u);
     QCOMPARE(source.deviceState(), State::Online);
     source.write("R @2 40001\n");
     source.write("R @2 40001\n");
@@ -241,6 +248,80 @@ void TestModbus::tcpDeviceState()
     QSignalSpy results(&source, &ModbusSource::writeResult);
     QTRY_COMPARE_WITH_TIMEOUT(results.size(), 3, 3000);
     QCOMPARE(source.deviceState(), State::Online);
+}
+
+void TestModbus::trafficStatistics()
+{
+    FakeDevice device;
+    ModbusSource source;
+    auto cfg = config();
+    cfg.intervalMs = 30000;
+    cfg.timeoutMs = 250;
+    source.openWithTransport(cfg, &device);
+    const auto &stats = source.statistics();
+    // 一轮包含两段请求，每个应答分两包到达。
+    QTRY_COMPARE_WITH_TIMEOUT(stats.rx, 2u, 2000);
+    QCOMPARE(stats.tx, 2u);
+    QCOMPARE(stats.txBytes, 16u);
+    QCOMPARE(stats.successPercent(), 100.0);
+    QVERIFY(stats.averageResponseMs() > 0);
+    QVERIFY(stats.maxResponseMs >= stats.averageResponseMs());
+
+    source.write("W 40001 7\n");
+    QTRY_COMPARE_WITH_TIMEOUT(stats.rx, 3u, 2000);
+    device.exception = 2;
+    source.write("R @2 40001\n");
+    QTRY_COMPARE_WITH_TIMEOUT(stats.exceptions, 1u, 2000);
+    QCOMPARE(stats.rx, 4u);
+    QCOMPARE(stats.successPercent(), 75.0);
+
+    device.silent = true;
+    source.write("W @0 40001 1\n");
+    QTRY_COMPARE_WITH_TIMEOUT(stats.broadcasts, 1u, 2000);
+    source.write("R 40001\n");
+    QTRY_COMPARE_WITH_TIMEOUT(stats.tx, 6u, 2000);
+    QCOMPARE(stats.completed(), 4u);
+    QCOMPARE(stats.successPercent(), 75.0);
+    QTRY_COMPARE_WITH_TIMEOUT(stats.timeouts, 1u, 2000);
+    QCOMPARE(stats.rx, 4u);
+    QCOMPARE(stats.successPercent(), 60.0);
+    QCOMPARE(stats.txBytes, 48u);
+    source.close();
+    QCOMPARE(stats.tx, 6u);
+    QCOMPARE(stats.timeouts, 1u);
+    source.openWithTransport(cfg, &device);
+    QCOMPARE(stats.tx, 1u);
+    QCOMPARE(stats.rx, 0u);
+    QCOMPARE(stats.completed(), 0u);
+    QCOMPARE(stats.broadcasts, 0u);
+    QCOMPARE(stats.rxBytes, 0u);
+    QCOMPARE(stats.maxResponseMs, 0.0);
+}
+
+void TestModbus::resetDuringRequest()
+{
+    FakeDevice device;
+    device.silent = true;
+    ModbusSource source;
+    auto cfg = config();
+    cfg.points.resize(1);
+    cfg.intervalMs = 30000;
+    source.openWithTransport(cfg, &device);
+    const auto &stats = source.statistics();
+    QCOMPARE(stats.tx, 1u);
+    source.resetStatistics();
+    emit device.bytesReceived(rtuFrame(1, QByteArray::fromHex("03020001")));
+    QCOMPARE(source.deviceState(), ModbusSource::DeviceState::Online);
+    QCOMPARE(stats.tx, 0u);
+    QCOMPARE(stats.completed(), 0u);
+    QCOMPARE(stats.txBytes, 0u);
+    source.write("R 40001\n");
+    QTRY_COMPARE_WITH_TIMEOUT(stats.timeouts, 1u, 2000);
+    QCOMPARE(stats.tx, 1u);
+    QCOMPARE(stats.successPercent(), 0.0);
+    source.resetStatistics();
+    QCOMPARE(stats.rxBytes, 0u);
+    QCOMPARE(stats.timeouts, 0u);
 }
 
 void TestModbus::buildsFrames()

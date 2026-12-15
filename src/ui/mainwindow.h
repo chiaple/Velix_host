@@ -44,6 +44,7 @@ class CommandPanel;
 class CommandStore;
 class ConsolePanel;
 class DataSource;
+class ModbusSource;
 class FilePanel;
 class ChecksumWindow;
 class FileStore;
@@ -179,6 +180,8 @@ private:
     // VELIX 按钮外面的光晕：没连没有，hover 蓝色，连接中橙色，连上常亮绿色，连上后 hover 红色
     void updateBrandGlow();
     void updateLinkStats();
+    ModbusSource *modbusForStats() const;
+    void showModbusStats(const ModbusSource *source);
     void updatePerfHint();
     void applyChannelInfo(const QList<ChannelMeta> &channels);
     void flushSkipLog();
