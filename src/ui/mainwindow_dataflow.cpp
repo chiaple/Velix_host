@@ -332,6 +332,9 @@ void MainWindow::connectSources()
             m_workspace->timeWindow()->setPlaybackScrollEnabled(timedReplay
                 && timedReplay->hasPlaybackTiming() && !timedReplay->isSeeking());
             m_lastStats = m_decoder->stats();
+            m_modbusRate = {};
+            if (qobject_cast<ModbusSource *>(source))
+                m_modbusRate.clock.start();
             m_garbledSeconds = 0;
             m_garbledHinted = false;
             m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数

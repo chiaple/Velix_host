@@ -341,13 +341,16 @@ void MainWindow::showModbusStats(const ModbusSource *source)
 {
     const auto &s = source->statistics();
     const QString rate = s.completed() ? QString::number(s.successPercent(), 'f', 2) + '%' : QStringLiteral("—");
-    const QString text = tr("TX %L1 · RX %L2 · 超时 %L3 · 异常 %L4 · 成功率 %5")
-        .arg(s.tx).arg(s.rx).arg(s.timeouts).arg(s.exceptions).arg(rate);
+    const double speed = source->isOpen() ? m_modbusRate.kbPerSecond : 0.0;
+    const QString text = tr("%L1 通道 · %L2 帧/s · TX %L3 · RX %L4 · 超时 %L5 · 异常 %L6 · %7 · %8 KB/s")
+        .arg(source->pointCount()).arg(source->isOpen() ? m_modbusRate.framesPerSecond : 0)
+        .arg(s.tx).arg(s.rx).arg(s.timeouts).arg(s.exceptions).arg(rate)
+        .arg(speed, 0, 'f', speed > 0 && speed < 0.1 ? 2 : 1);
     m_statsLabel->setText(text);
     const auto duration = [](double ms) { return QString::number(ms, 'f', 2) + QStringLiteral(" ms"); };
     const QString dash = QStringLiteral("—");
     m_statsLabel->setToolTip((source->isOpen() ? tr("Modbus 收发统计") : tr("Modbus 上次连接统计"))
-        + QStringLiteral("\n") + text
+        + tr("\n成功率 %1 · 帧率按采集帧计算，KB/s 为发送和接收的总速率。").arg(rate)
         + tr("\n发送 %L1 B · 接收 %L2 B · 广播 %L3 次").arg(s.txBytes).arg(s.rxBytes).arg(s.broadcasts)
         + tr("\n平均响应 %1 · 最大响应 %2").arg(s.rx ? duration(s.averageResponseMs()) : dash,
                                                 s.rx ? duration(s.maxResponseMs) : dash)
@@ -363,6 +366,16 @@ void MainWindow::updateLinkStats()
     const StreamDecoder::Stats &last = m_lastStats;
 
     if (const auto *modbus = modbusForStats()) {
+        if (modbus->isOpen() && m_modbusRate.clock.isValid()) {
+            const qint64 ms = m_modbusRate.clock.restart();
+            const auto &stats = modbus->statistics();
+            const quint64 bytes = stats.txBytes + stats.rxBytes;
+            if (ms > 0 && bytes >= m_modbusRate.bytes && now.frames >= last.frames) {
+                m_modbusRate.framesPerSecond = qRound((now.frames - last.frames) * 1000.0 / ms);
+                m_modbusRate.kbPerSecond = (bytes - m_modbusRate.bytes) * 1000.0 / (1024.0 * ms);
+            }
+            m_modbusRate.bytes = bytes;
+        }
         showModbusStats(modbus);
     } else if (activeSource()) {
         QString text = tr("%L1 帧/s · 文字 %L2 行/s · 未识别 %L3 B/s · %4 KB/s")

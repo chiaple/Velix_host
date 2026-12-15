@@ -1186,6 +1186,10 @@ void MainWindow::setupStatusBar()
         menu->addAction(tr("清零 Modbus 统计"), this, [this, modbus] {
             if (modbusForStats() != modbus) return;
             modbus->resetStatistics();
+            m_lastStats = m_decoder->stats();
+            m_modbusRate = {};
+            if (modbus->isOpen())
+                m_modbusRate.clock.start();
             showModbusStats(modbus);
         });
         menu->popup(m_statsLabel->mapToGlobal(pos));
