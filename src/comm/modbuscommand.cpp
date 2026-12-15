@@ -255,7 +255,7 @@ bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandReq
         point.order = order;
         point.name = point.isBit() || modscan ? modscanName(point.function, point.address) : target;
     }
-    const QString targetText = named ? target : modscanName(point.function, point.address);
+    // 预览和回执沿用命令中的寻址写法，避免切换基址后仍显示固定的 Modscan 编号。
 
     // 5. 读
     if (request.kind == CommandRequest::Kind::Read) {
@@ -280,7 +280,7 @@ bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandReq
         request.pdu = readRequest(point.function, point.address, units);
         request.function = quint8(point.function);
         request.point = point;
-        request.what = request.count > 1 ? tr("%1 起 %2 个").arg(targetText).arg(request.count) : targetText;
+        request.what = request.count > 1 ? tr("%1 起 %2 个").arg(target).arg(request.count) : target;
         *out = request;
         return true;
     }
@@ -304,7 +304,7 @@ bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandReq
     request.value = valueTexts.join(QLatin1Char(','));
     request.point = point;
     if (point.function == Function::DiscreteInputs || point.function == Function::InputRegisters) {
-        *error = tr("「%1」是%2，只能读不能写").arg(targetText, functionName(point.function));
+        *error = tr("「%1」是%2，只能读不能写").arg(target, functionName(point.function));
         return false;
     }
     if (point.function == Function::Coils) {
@@ -325,7 +325,7 @@ bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandReq
         QStringList shown;
         for (bool b : std::as_const(bits))
             shown.append(b ? QStringLiteral("1") : QStringLiteral("0"));
-        request.what = tr("线圈 %1 = %2").arg(targetText, shown.join(QLatin1Char(',')));
+        request.what = tr("线圈 %1 = %2").arg(target, shown.join(QLatin1Char(',')));
         *out = request;
         return true;
     }
@@ -365,7 +365,7 @@ bool parseCommand(const QString &lineArg, const QList<Point> &points, CommandReq
     const bool multiple = registers.size() > 1 || forced == 16;
     request.pdu = multiple ? writeMultipleRegisters(point.address, registers) : writeSingleRegister(point.address, registers.first());
     request.function = multiple ? 16 : 6;
-    request.what = tr("%1 = %2").arg(named ? target : tr("保持寄存器 %1").arg(targetText), request.value);
+    request.what = tr("%1 = %2").arg(named ? target : tr("保持寄存器 %1").arg(target), request.value);
     *out = request;
     return true;
 }

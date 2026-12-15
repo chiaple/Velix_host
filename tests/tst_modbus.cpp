@@ -519,6 +519,14 @@ void TestModbus::addressBase()
     const auto parse = [&](const QString &line, int base = 1) {
         return parseCommand(line, loaded.points, &r, &error, base);
     };
+    QVERIFY(parse("R03 5409 1", 0));
+    QCOMPARE(r.what, QString("5409"));
+    const auto readPdu = r.pdu;
+    QVERIFY(parse("R03 5410 1", 1));
+    QCOMPARE(r.what, QString("5410"));
+    QCOMPARE(r.pdu, readPdu);
+    QVERIFY(parse("W06 @1 5410 1", 1));
+    QVERIFY(r.what.contains("5410"));
     QVERIFY(parse("W06 @1 6403 1", 0));
     const auto expected = QByteArray::fromHex("0619030001");
     QCOMPARE(r.pdu, expected);
