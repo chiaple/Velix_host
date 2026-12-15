@@ -3085,41 +3085,59 @@ void FilePanel::refreshSelection()
     m_deleteSelected->setText(count > 0 ? tr("删除 %1 个").arg(count) : tr("删除"));
 }
 
-void FilePanel::moveSelected()
+bool FilePanel::populateMoveMenu(QMenu *menu)
 {
+    if (!menu)
+        return false;
     const QStringList ids = selectedFileIds();
     const QStringList roots = selectedFolders();
     if (ids.isEmpty() && roots.isEmpty())
-        return;
+        return false;
     for (const auto &root : roots) {
         if (isSourceFolder(root) && !m_store->isSourceRoot(root)) {
             QMessageBox::information(this, tr("移动到"), tr("关联或在线目录中的子文件夹不能在文件区中移动。"));
-            return;
+            return false;
         }
     }
     // 只有导入的零散文件能挪，且只能挪进普通文件夹(关联 / 在线文件夹里是真实文件)
     if (std::any_of(ids.cbegin(), ids.cend(), [this](const QString &id) { return m_areaOps->fileKind(id) != FileAreaOps::Kind::Loose; })) {
         QMessageBox::information(this, tr("移动到"), tr("关联文件夹、在线文件夹中的文件是真实文件，不能在文件区中移动。"
                                                         "请只选择导入的文件"));
-        return;
+        return false;
     }
-    QMenu menu(this);
     QStringList folders = m_store->folders();
     folders.removeAll(QString());
     folders.erase(std::remove_if(folders.begin(), folders.end(), [this, &roots](const QString &f) { return m_store->isSourceFolder(f) || inSelection(f, roots); }),
                   folders.end());
+    auto addTarget = [this, menu](const QString &text, const QString &target) {
+        QAction *action = menu->addAction(text, this, [this, target] { moveSelectionTo(target); });
+        action->setData(target);
+    };
     for (const QString &folder : std::as_const(folders)) {
         const QString shown = QString(FileStore::folderDepth(folder) * 2, QLatin1Char(' ')) + FileStore::folderName(folder);
-        menu.addAction(shown)->setData(folder);
+        addTarget(shown, folder);
     }
     if (!folders.isEmpty())
-        menu.addSeparator();
-    menu.addAction(tr("未分类"))->setData(QString());
-    menu.addAction(tr("新建文件夹…"))->setData(QStringLiteral("\n"));
-    QAction *chosen = menu.exec(m_moveSelected->mapToGlobal(QPoint(0, m_moveSelected->height())));
-    if (!chosen)
+        menu->addSeparator();
+    addTarget(tr("未分类"), QString());
+    addTarget(tr("新建文件夹…"), QStringLiteral("\n"));
+    return true;
+}
+
+void FilePanel::moveSelected()
+{
+    QMenu menu(this);
+    if (!populateMoveMenu(&menu))
         return;
-    QString target = chosen->data().toString();
+    menu.exec(m_moveSelected->mapToGlobal(QPoint(0, m_moveSelected->height())));
+}
+
+void FilePanel::moveSelectionTo(QString target)
+{
+    const QStringList ids = selectedFileIds();
+    const QStringList roots = selectedFolders();
+    if (ids.isEmpty() && roots.isEmpty())
+        return;
     if (target == QLatin1String("\n")) {
         bool ok = false;
         const QString name = QInputDialog::getText(this, tr("新建文件夹"), tr("文件夹名称："), QLineEdit::Normal,

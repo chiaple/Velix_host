@@ -833,22 +833,17 @@ void TestFilePanel::mixedFolderSelection()
     files.sort();
     QCOMPARE(files, (QStringList{"nested", "single"}));
 
-    QTimer::singleShot(0, &panel, [] {
-        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-        QVERIFY(menu);
-        QTimer::singleShot(2000, menu, &QMenu::close);
-        QAction *target = nullptr;
-        for (auto *action : menu->actions()) {
-            const QString path = action->data().toString();
-            QVERIFY(path != "A" && path != "A/sub");
-            if (path == "Target")
-                target = action;
-        }
-        QVERIFY(target);
-        menu->setActiveAction(target);
-        QTest::keyClick(menu, Qt::Key_Return);
-    });
-    move->click();
+    QMenu moveMenu;
+    QVERIFY(panel.populateMoveMenu(&moveMenu));
+    QAction *target = nullptr;
+    for (auto *action : moveMenu.actions()) {
+        const QString path = action->data().toString();
+        QVERIFY(path != "A" && path != "A/sub");
+        if (path == "Target")
+            target = action;
+    }
+    QVERIFY(target);
+    target->trigger();
     QCOMPARE(store.at(0).folder, QStringLiteral("Target/A/sub"));
     QCOMPARE(store.at(0).tags, QStringList{"tag"});
     QCOMPARE(store.at(1).folder, QStringLiteral("Target"));

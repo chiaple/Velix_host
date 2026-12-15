@@ -92,6 +92,8 @@ public:
     void refreshAllLinkedFolders();
     // 在线文件的上传 / 下载(流程步骤也用这一个，同一文件不会同时上传两次)
     RemoteFileOps *remoteOps() const { return m_ops; }
+    // 填充多选移动目标菜单，校验不通过时返回 false（便于界面与单元测试共用）
+    bool populateMoveMenu(QMenu *menu);
 
 signals:
     void sendRequested(const QString &fileId);
@@ -181,6 +183,7 @@ private:
     void removeSourceItems(QList<QPair<QString, QString>> folders, const QStringList &ids);
     void refreshSelection();
     void moveSelected();
+    void moveSelectionTo(QString target);
     void deleteSelected();
     void setSyncNote(const QString &folder, const QString &note, const QString &error = QString());
 
