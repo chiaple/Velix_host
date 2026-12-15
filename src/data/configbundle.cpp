@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonArray>
+#include <QUrl>
 
 namespace ConfigBundle {
 
@@ -38,51 +39,147 @@ QJsonObject onlyField(const QJsonObject &profiles, const QString &field, bool wi
 
 QList<Part> allParts()
 {
-    return {Part::Appearance, Part::Workspace, Part::PageTemplates, Part::Commands, Part::Flows,
-            Part::Protocols, Part::Connection};
+    return {Part::Appearance, Part::Workspace, Part::PageTemplates, Part::Channels, Part::ChannelSend, Part::Functions,
+            Part::Commands, Part::Flows, Part::Protocols, Part::Connection, Part::Console,
+            Part::FileArea, Part::Assistant, Part::Preferences};
 }
 
 QString key(Part part)
 {
     switch (part) {
-    case Part::Appearance:
-        return QStringLiteral("appearance");
-    case Part::Workspace:
-        return QStringLiteral("workspace");
-    case Part::PageTemplates:
-        return QStringLiteral("pageTemplates");
-    case Part::Commands:
-        return QStringLiteral("commands");
-    case Part::Flows:
-        return QStringLiteral("flows");
-    case Part::Protocols:
-        return QStringLiteral("protocols");
-    case Part::Connection:
-        break;
+    case Part::Appearance: return QStringLiteral("appearance");
+    case Part::Workspace: return QStringLiteral("workspace");
+    case Part::PageTemplates: return QStringLiteral("pageTemplates");
+    case Part::Channels: return QStringLiteral("channels");
+    case Part::ChannelSend: return QStringLiteral("channelSend");
+    case Part::Functions: return QStringLiteral("functions");
+    case Part::Commands: return QStringLiteral("commands");
+    case Part::Flows: return QStringLiteral("flows");
+    case Part::Protocols: return QStringLiteral("protocols");
+    case Part::Connection: return QStringLiteral("connection");
+    case Part::Console: return QStringLiteral("console");
+    case Part::FileArea: return QStringLiteral("fileArea");
+    case Part::Assistant: return QStringLiteral("assistant");
+    case Part::Preferences: return QStringLiteral("preferences");
     }
-    return QStringLiteral("connection");
+    return {};
 }
 
 QString label(Part part)
 {
-    // 不是 QObject，没有 tr()，用 QCoreApplication::translate 达到一样的效果(以后要做翻译也能找到这些字)
     switch (part) {
-    case Part::Appearance:
-        return QCoreApplication::translate("ConfigBundle", "外观(白天 / 夜间、颜色、背景图)");
-    case Part::Workspace:
-        return QCoreApplication::translate("ConfigBundle", "工作台(页面、控件、通道模板和 function)");
-    case Part::PageTemplates:
-        return QCoreApplication::translate("ConfigBundle", "页面模板(工作台保存的页面模板)");
-    case Part::Commands:
-        return QCoreApplication::translate("ConfigBundle", "指令");
-    case Part::Flows:
-        return QCoreApplication::translate("ConfigBundle", "流程和触发规则(所有方案)");
-    case Part::Protocols:
-        return QCoreApplication::translate("ConfigBundle", "自定义协议(帧格式定义)");
-    case Part::Connection:
-        break;
+    case Part::Appearance: return QCoreApplication::translate("ConfigBundle", "外观与主题");
+    case Part::Workspace: return QCoreApplication::translate("ConfigBundle", "工作台与控件");
+    case Part::PageTemplates: return QCoreApplication::translate("ConfigBundle", "页面模板(工作台保存的页面模板)");
+    case Part::Channels: return QCoreApplication::translate("ConfigBundle", "通道名称、单位与模板");
+    case Part::ChannelSend: return QCoreApplication::translate("ConfigBundle", "通道发送方案");
+    case Part::Functions: return QCoreApplication::translate("ConfigBundle", "自定义函数");
+    case Part::Commands: return QCoreApplication::translate("ConfigBundle", "指令库");
+    case Part::Flows: return QCoreApplication::translate("ConfigBundle", "自动化流程、规则与变量（所有方案）");
+    case Part::Protocols: return QCoreApplication::translate("ConfigBundle", "自定义协议");
+    case Part::Connection: return QCoreApplication::translate("ConfigBundle", "连接配置（含 Modbus 测点）");
+    case Part::Console: return QCoreApplication::translate("ConfigBundle", "终端配置");
+    case Part::FileArea: return QCoreApplication::translate("ConfigBundle", "文件区配置（索引、标签、在线位置与视图）");
+    case Part::Assistant: return QCoreApplication::translate("ConfigBundle", "AI 助手配置");
+    case Part::Preferences: return QCoreApplication::translate("ConfigBundle", "软件偏好设置");
     }
-    return QCoreApplication::translate("ConfigBundle", "连接设置(各连接方式的参数)和终端设置");
+    return {};
+}
+
+static const QStringList channelKeys{"channelNames", "channelUnits", "channelProfiles", "deviceChannels"};
+static const QStringList functionKeys{"functions", "virtualChannels"};
+
+QJsonObject splitLayout(QJsonObject layout)
+{
+    auto take = [&layout](const QStringList &keys) {
+        QJsonObject result;
+        for (const auto &k : keys)
+            if (layout.contains(k))
+                result.insert(k, layout.take(k));
+        return result;
+    };
+    const auto channels = take(channelKeys);
+    const auto functions = take(functionKeys);
+    const auto send = layout.take("channelSendProfiles").toArray();
+    return {{"workspace", layout}, {"channels", channels}, {"channelSend", send}, {"functions", functions}};
+}
+
+QJsonObject combineLayout(const QJsonObject &parts)
+{
+    auto layout = parts.value("workspace").toObject();
+    auto replace = [&layout](const QStringList &keys, const QJsonObject &values) {
+        for (const auto &k : keys) {
+            layout.remove(k);
+            if (values.contains(k))
+                layout.insert(k, values.value(k));
+        }
+    };
+    replace(channelKeys, parts.value("channels").toObject());
+    replace(functionKeys, parts.value("functions").toObject());
+    layout.insert("channelSendProfiles", parts.value("channelSend").toArray());
+    return layout;
+}
+
+static QJsonObject scrubEndpoint(QJsonObject obj, const QString &field)
+{
+    obj.remove("password");
+    obj.remove("apiKey");
+    obj.remove("rememberPassword");
+    const auto text = obj.value(field).toString();
+    const QUrl url(text);
+    if ((!url.isValid() && (text.contains('@') || text.contains('?') || text.contains('#')))
+        || (url.isRelative() && text.contains('@')))
+        obj.insert(field, QString());
+    else if (!url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment())
+        obj.insert(field, url.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment));
+    return obj;
+}
+
+QJsonObject withoutSecrets(QJsonObject parts)
+{
+    if (parts.contains("connection")) {
+        auto connection = parts.value("connection").toObject();
+        auto panels = connection.value("panels").toObject();
+        for (const auto &id : panels.keys())
+            panels.insert(id, scrubEndpoint(panels.value(id).toObject(), "url"));
+        connection.insert("panels", panels);
+        parts.insert("connection", connection);
+    }
+    if (parts.contains("assistant"))
+        parts.insert("assistant", scrubEndpoint(parts.value("assistant").toObject(), "baseUrl"));
+    if (parts.contains("console")) {
+        auto console = parts.value("console").toObject();
+        console.remove("history");
+        parts.insert("console", console);
+    }
+    if (parts.contains("fileArea")) {
+        auto area = parts.value("fileArea").toObject();
+        QJsonArray locations;
+        for (const auto &v : area.value("connections").toArray())
+            locations.append(scrubEndpoint(v.toObject(), "url"));
+        area.insert("connections", locations);
+        parts.insert("fileArea", area);
+    }
+    return parts;
+}
+
+QJsonObject restorePanelPasswords(QJsonObject panels, const QJsonObject &local)
+{
+    for (const auto &id : panels.keys()) {
+        const auto old = local.value(id).toObject();
+        auto panel = panels.value(id).toObject();
+        if (panel.contains("password") || !old.contains("password") || !panel.contains("host"))
+            continue;
+        bool same = true;
+        for (const auto &k : {"host", "port", "user", "username", "auth"})
+            same = same && panel.value(k) == old.value(k);
+        if (same) {
+            panel.insert("password", old.value("password"));
+            panel.insert("rememberPassword", old.value("rememberPassword"));
+            panels.insert(id, panel);
+        }
+    }
+    return panels;
 }
 
 QJsonObject parts(const QJsonObject &file, QString *error)
@@ -97,7 +194,44 @@ QJsonObject parts(const QJsonObject &file, QString *error)
             *error = QCoreApplication::translate("ConfigBundle", "这个配置文件是更新版本的上位机导出的，请先升级");
         return {};
     }
-    return file.value("parts").toObject();
+    auto result = file.value("parts").toObject();
+    if (file.value(kFormatKey).toInt() < 2) {
+        result.remove("files"); // 旧版按方案保存的文件区结构不能直接恢复
+        if (result.value("workspace").isObject()) {
+            const auto split = splitLayout(result.take("workspace").toObject());
+            for (auto it = split.begin(); it != split.end(); ++it)
+                result.insert(it.key(), it.value());
+        }
+        auto connection = result.value("connection").toObject();
+        if (connection.contains("console")) {
+            result.insert("console", connection.take("console"));
+            result.insert("connection", connection);
+        }
+    }
+    if (result.contains("fileArea")) {
+        const auto area = result.value("fileArea").toObject();
+        bool valid = area.value("entries").isArray() && area.value("connections").isArray();
+        for (const auto &entry : area.value("entries").toArray())
+            valid = valid && entry.toObject().value("name").isString();
+        for (const auto &entry : area.value("connections").toArray())
+            valid = valid && !entry.toObject().value("id").toString().isEmpty()
+                          && !entry.toObject().value("kind").toString().isEmpty();
+        if (!valid) {
+            if (error)
+                *error = QCoreApplication::translate("ConfigBundle", "配置格式错误：%1").arg(label(Part::FileArea));
+            return {};
+        }
+    }
+    for (const auto part : allParts()) {
+        const auto v = result.value(key(part));
+        const bool array = part == Part::PageTemplates || part == Part::Commands || part == Part::Protocols || part == Part::ChannelSend;
+        if (!v.isUndefined() && !(array ? v.isArray() : v.isObject())) {
+            if (error)
+                *error = QCoreApplication::translate("ConfigBundle", "配置格式错误：%1").arg(label(part));
+            return {};
+        }
+    }
+    return result;
 }
 
 QJsonObject makeFile(const QJsonObject &parts)

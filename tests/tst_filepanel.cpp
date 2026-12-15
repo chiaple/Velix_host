@@ -50,6 +50,7 @@ private slots:
         QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
         QSettings().remove("files/folderViews");
     }
+    void configRoundTrip();
     void mixedFolderSelection();
     void managesMissingFiles();
     void remembersViewPerFolder();
@@ -960,6 +961,30 @@ void TestFilePanel::managesMissingFiles()
     QVERIFY(QFileInfo::exists(restored.fileName()));
     QVERIFY(QFileInfo::exists(dir.filePath("c.bin")));
     QCOMPARE(tree->topLevelItemCount(), 0);
+}
+
+void TestFilePanel::configRoundTrip()
+{
+    using View = FilePanel::View;
+    FileStore store;
+    FileEntry file;
+    file.name = "sample.bin";
+    file.path = "/tmp/sample.bin";
+    file.folder = store.addFolder("docs");
+    file.tags = {"tag"};
+    store.add(file);
+    FilePanel panel(&store);
+    panel.openFolder(file.folder);
+    const auto view = panel.view() == View::Grid ? View::List : View::Grid;
+    panel.setView(view);
+    const auto config = panel.exportConfig(false);
+    QSettings().remove("files/folderViews");
+    FileStore restored;
+    FilePanel target(&restored);
+    target.importConfig(config);
+    QCOMPARE(restored.toJson(), store.toJson());
+    target.openFolder(file.folder);
+    QCOMPARE(target.view(), view);
 }
 
 void TestFilePanel::remembersViewPerFolder()

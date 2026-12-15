@@ -33,8 +33,8 @@ struct SettingsActions
     std::function<int()> functionMaxDelay;            // function 最长延时(毫秒，0 = 当场算)
     std::function<void(int)> setFunctionMaxDelay;     // 改了马上生效
     std::function<void()> exportConfig;
-    std::function<void()> importConfig;
-    std::function<void()> restoreImport;
+    std::function<bool()> importConfig;
+    std::function<bool()> restoreImport;
     bool restoreImportAvailable = false;
 };
 

@@ -1252,9 +1252,8 @@ QJsonObject Workspace::saveLayout() const
     return layout;
 }
 
-void Workspace::restoreLayout(const QJsonObject &layout)
+void Workspace::restoreChannelSettings(const QJsonObject &layout)
 {
-    setLayoutLocked(false); // 恢复时需要创建控件，完成后再应用保存的锁定状态
     // 用户改的通道名(旧布局没有这一项：都没改过)
     QHash<int, QString> aliases;
     const QJsonObject names = layout.value("channelNames").toObject();
@@ -1278,6 +1277,14 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     }
     m_store->setUnits(units);
     // 忽略旧布局的 deviceChannels，设备名称和单位只在本次连接内有效。
+}
+
+void Workspace::restoreLayout(const QJsonObject &layout, bool restoreChannels)
+{
+    setLayoutLocked(false); // 恢复时需要创建控件，完成后再应用保存的锁定状态
+    if (restoreChannels)
+        restoreChannelSettings(layout);
+
     // function 定义要在恢复页面控件之前放好，控件里的通道下标才能对得上。
     // 老布局的虚拟通道一起转成 function，放回原来的位置
     // 静态通道先放回原位(值标成「上次的」)，再放 function：通道编号才都对得上。老布局没有这一项

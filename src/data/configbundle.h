@@ -4,29 +4,18 @@
 #include <QList>
 #include <QString>
 
-// 导出 / 导入配置用的文件：一个 JSON 文件里分几部分(外观、工作台、指令、流程、自定义协议、连接和终端设置)，
-// 导出时勾了哪几部分就只写哪几部分，导入时只能选文件里有的部分。
-//
-// 文件长这样：
-//   {
-//     "velixConfig": 1,
-//     "exportedAt": "2026-10-25T10:00:00",
-//     "parts": {
-//       "appearance": {...}, "workspace": {...}, "commands": [...],
-//       "flows": {"current": "方案 id", "list": [{"id", "name", "automation"}]},
-//       "protocols": [ {...自定义协议定义...} ],
-//       "connection": {...}
-//     }
-//   }
-//
-// 文件区不导出：记的是这台电脑上的路径，换电脑没有意义。以前的版本导出的文件里有 "files"，导入时不列出来、不看。
-//
-// 这里只管 JSON 的拼和拆，不碰界面，放在 velixcore 里，单元测试不开窗口也能跑
+// v2 将工作台和连接内的独立设置拆开，旧版文件在读取时迁移。
 namespace ConfigBundle {
 
-enum class Part { Appearance, Workspace, PageTemplates, Commands, Flows, Protocols, Connection };
+enum class Part { Appearance, Workspace, PageTemplates, Channels, ChannelSend, Functions, Commands, Flows, Protocols,
+                  Connection, Console, FileArea, Assistant, Preferences };
 
-inline constexpr int kVersion = 1;
+inline constexpr int kVersion = 2;
+
+QJsonObject splitLayout(QJsonObject layout);
+QJsonObject combineLayout(const QJsonObject &parts);
+QJsonObject withoutSecrets(QJsonObject parts);
+QJsonObject restorePanelPasswords(QJsonObject panels, const QJsonObject &local);
 
 QList<Part> allParts();
 QString key(Part part);    // 存进文件里的名字："appearance"……

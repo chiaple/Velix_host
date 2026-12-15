@@ -129,7 +129,7 @@ void MqttPanel::openSettings()
 
 QJsonObject MqttPanel::saveSettings() const
 {
-    // 密码也存：这是本机的设置文件，跟浏览器记住密码一样。导出配置时会跟着导出，分享前留意
+    // 密码也存：这是本机的设置文件，跟浏览器记住密码一样。配置导出默认排除密码
     return {{"host", m_host->text()},          {"port", m_port->value()},         {"subscribe", m_subscribe->text()},
             {"publish", m_publish->text()},    {"clientId", m_clientId},          {"username", m_username},
             {"password", m_password},          {"keepAlive", m_keepAlive},        {"appendNewline", m_appendNewline}};

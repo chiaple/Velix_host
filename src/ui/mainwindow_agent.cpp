@@ -109,7 +109,7 @@ QList<ConfigBundle::Part> parseConfigParts(const QJsonArray &arr)
                 out.append(p);
         }
     }
-    return out.isEmpty() ? ConfigBundle::allParts() : out;
+    return out;
 }
 
 } // namespace
@@ -335,6 +335,10 @@ void MainWindow::sendFileNonInteractive(const QString &fileIdOrKey, const QStrin
 
 bool MainWindow::exportConfigTo(const QString &path, const QList<ConfigBundle::Part> &parts, QString *error)
 {
+    if (parts.isEmpty()) {
+        if (error) *error = tr("配置文件中没有指定的部分");
+        return false;
+    }
     QString target = path.trimmed();
     if (target.isEmpty())
         target = QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 配置.velix");
@@ -377,7 +381,7 @@ bool MainWindow::importConfigNonInteractive(const QString &path, const QList<Con
     if (!SafeConfigFile::write(backupPath, ConfigBundle::makeFile(collectConfig(ConfigBundle::allParts())),
                                error, false))
         return false;
-    applyConfig(parts, toApply);
+    applyConfig(ConfigBundle::withoutSecrets(parts), toApply);
     saveState();
     m_console->appendInfo(tr("已从 %1 导入配置").arg(path));
     return true;
@@ -1177,8 +1181,11 @@ Ai::ToolHost MainWindow::makeAgentHost()
                                   parseConfigParts(args.value(QStringLiteral("parts")).toArray()), error);
         }
         if (action == QLatin1String("import_config")) {
-            return importConfigNonInteractive(args.value(QStringLiteral("path")).toString(),
-                                              parseConfigParts(args.value(QStringLiteral("parts")).toArray()), error);
+            const auto requested = args.value(QStringLiteral("parts")).toArray();
+            auto parts = parseConfigParts(requested);
+            if (requested.isEmpty())
+                parts.removeAll(ConfigBundle::Part::FileArea);
+            return importConfigNonInteractive(args.value(QStringLiteral("path")).toString(), parts, error);
         }
         if (error) *error = tr("未知界面或设置操作：%1").arg(action);
         return false;

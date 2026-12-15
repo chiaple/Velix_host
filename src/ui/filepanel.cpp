@@ -17,6 +17,8 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QFutureWatcher>
@@ -500,6 +502,70 @@ QString FilePanel::viewKey() const
     if (m_favoritesOnly)
         return QStringLiteral("favorites");
     return QLatin1Char('/') + m_folder;
+}
+
+QJsonObject FilePanel::exportConfig(bool includeSensitive) const
+{
+    QJsonArray connections;
+    for (const auto &location : m_remote->connections()) {
+        auto entry = location.toJson();
+        if (includeSensitive)
+            entry.insert("password", m_remote->password(location.id));
+        connections.append(entry);
+    }
+    return {{"entries", m_store->toJson()}, {"connections", connections},
+            {"folderViews", QJsonObject::fromVariantMap(m_folderViews)}, {"list", m_defaultView == View::List},
+            {"sortBy", int(m_sortBy)}, {"descending", m_sortDescending}, {"thumbSize", m_thumbSize}};
+}
+
+void FilePanel::importConfig(const QJsonObject &config)
+{
+    if (!config.value("entries").isArray())
+        return;
+    // 合并在线位置，遇到同编号的不同服务器时分配新编号，避免复用本机凭据。
+    QHash<QString, QString> ids;
+    for (const auto &item : config.value("connections").toArray()) {
+        const auto json = item.toObject();
+        auto location = RemoteConnection::fromJson(json);
+        const QString id = location.id;
+        if (id.isEmpty() || location.kind.isEmpty())
+            continue;
+        const auto existing = m_remote->find(id);
+        if (existing && (existing->url != location.url || existing->user != location.user
+                         || existing->kind != location.kind || existing->clientId != location.clientId))
+            location.id.clear();
+        if (id.contains('/') || id.contains('\\') || id.contains(':') || id == "." || id == "..")
+            location.id.clear();
+        ids.insert(id, m_remote->save(location, json.value("password").toString(), !json.contains("password")));
+    }
+    QJsonArray entries;
+    for (const auto &item : config.value("entries").toArray()) {
+        auto entry = item.toObject();
+        if (entry.isEmpty())
+            continue;
+        auto ref = RemoteRef::parse(entry.value("remote").toString());
+        if (ref.isValid() && ids.contains(ref.connectionId)) {
+            ref.connectionId = ids.value(ref.connectionId);
+            entry.insert("remote", ref.toString());
+        }
+        entries.append(entry);
+    }
+    m_defaultView = config.value("list").toBool() ? View::List : View::Grid;
+    m_folderViews = config.value("folderViews").toObject().toVariantMap();
+    m_sortBy = SortBy(qBound(0, config.value("sortBy").toInt(), int(SortBy::Size)));
+    m_sortDescending = config.value("descending").toBool();
+    m_thumbSize = qBound(FileBrowserDelegate::kMinThumb, config.value("thumbSize").toInt(kDefaultThumb),
+                         FileBrowserDelegate::kMaxThumb);
+    QSettings settings;
+    settings.setValue("files/view", m_defaultView == View::List ? "list" : "grid");
+    settings.setValue(kFolderViews, m_folderViews);
+    settings.setValue("files/sortBy", int(m_sortBy));
+    settings.setValue("files/sortDescending", m_sortDescending);
+    settings.setValue("files/thumbSize", m_thumbSize);
+    m_folder.clear();
+    m_store->loadJson(entries);
+    applyView();
+    refresh();
 }
 
 void FilePanel::setView(View view)

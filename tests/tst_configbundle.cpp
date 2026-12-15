@@ -1,5 +1,6 @@
 // 导出 / 导入配置文件：打包、拆包，以及流程、文件区按方案合并
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QTest>
 #include <QTemporaryDir>
 #include <QFile>
@@ -46,6 +47,8 @@ class TestConfigBundle : public QObject
 
 private slots:
     void fileRoundTrip();
+    void legacySelection();
+    void sensitiveFields();
     void rejectsOtherFiles();
     void splitProfiles();
     void mergeOnlyFlowsKeepsFiles();
@@ -102,14 +105,58 @@ void TestConfigBundle::fileRoundTrip()
     QString error;
     QCOMPARE(ConfigBundle::parts(ConfigBundle::makeFile(parts), &error), parts);
     QVERIFY(error.isEmpty());
-    QCOMPARE(ConfigBundle::allParts().size(), 7);
-    // 文件区不导出：记的是这台电脑上的路径。以前导出的文件里的 "files" 不算哪一部分(导入时不列出来)
+    QCOMPARE(ConfigBundle::allParts().size(), 14);
+    // 文件区改用 fileArea。以前导出的文件里的 "files" 不算哪一部分(导入时不列出来)
     for (ConfigBundle::Part part : ConfigBundle::allParts())
         QVERIFY(ConfigBundle::key(part) != QLatin1String("files"));
     QCOMPARE(ConfigBundle::key(ConfigBundle::Part::PageTemplates), QStringLiteral("pageTemplates"));
     QVERIFY(ConfigBundle::label(ConfigBundle::Part::PageTemplates).contains(QStringLiteral("页面模板")));
     QCOMPARE(ConfigBundle::key(ConfigBundle::Part::Protocols), QStringLiteral("protocols"));
     QVERIFY(ConfigBundle::label(ConfigBundle::Part::Protocols).contains(QStringLiteral("自定义协议")));
+}
+
+void TestConfigBundle::legacySelection()
+{
+    const QJsonObject layout{{"pages", QJsonArray{"A"}}, {"channelNames", QJsonObject{{"0", "speed"}}},
+                             {"channelProfiles", QJsonObject{{"current", "A"}}}, {"functions", QJsonArray{"f"}},
+                             {"channelSendProfiles", QJsonArray{"sender"}}};
+    const QJsonObject connection{{"kind", "modbus"}, {"console", QJsonObject{{"hex", true}}}};
+    const QJsonObject legacy{{"workspace", layout}, {"connection", connection}, {"files", QJsonArray{}},
+                             {"pageTemplates", QJsonArray{"saved"}}};
+    QString error;
+    auto parts = ConfigBundle::parts({{"velixConfig", 1}, {"parts", legacy}}, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(ConfigBundle::combineLayout(parts), layout);
+    QCOMPARE(parts.value("pageTemplates"), legacy.value("pageTemplates"));
+    QVERIFY(!parts.contains("files"));
+    QVERIFY(!parts.value("connection").toObject().contains("console"));
+    QCOMPARE(parts.value("console"), connection.value("console"));
+    QCOMPARE(parts.value("workspace").toObject().size(), 1);
+    parts.insert("workspace", QJsonObject{{"pages", QJsonArray{"B"}}});
+    auto expected = layout;
+    expected.insert("pages", QJsonArray{"B"});
+    QCOMPARE(ConfigBundle::combineLayout(parts), expected);
+    QCOMPARE(ConfigBundle::parts(ConfigBundle::makeFile(parts), &error), parts);
+    parts.insert("fileArea", QJsonObject{{"entries", false}});
+    QVERIFY(ConfigBundle::parts(ConfigBundle::makeFile(parts), &error).isEmpty());
+    QVERIFY(!error.isEmpty());
+}
+
+void TestConfigBundle::sensitiveFields()
+{
+    const QJsonObject local{{"mqtt", QJsonObject{{"host", "server"}, {"port", 1883}, {"password", "secret-pass"}}}};
+    const QJsonObject remote{{"url", "https://u:secret-pass@example.org/data?token=secret-token"}, {"password", "secret-remote"}};
+    const QJsonObject parts{{"connection", QJsonObject{{"panels", local}}},
+                            {"assistant", QJsonObject{{"apiKey", "secret-key"}, {"model", "demo"}}},
+                            {"console", QJsonObject{{"history", QJsonArray{"secret-command"}}}},
+                            {"fileArea", QJsonObject{{"connections", QJsonArray{remote}}}}};
+    const auto filtered = ConfigBundle::withoutSecrets(parts);
+    QVERIFY(!QJsonDocument(filtered).toJson().contains("secret-"));
+    QCOMPARE(filtered.value("assistant").toObject().value("model").toString(), QString("demo"));
+    auto panels = filtered.value("connection").toObject().value("panels").toObject();
+    QCOMPARE(ConfigBundle::restorePanelPasswords(panels, local), local);
+    panels.insert("mqtt", QJsonObject{{"host", "elsewhere"}, {"port", 1883}});
+    QCOMPARE(ConfigBundle::restorePanelPasswords(panels, local), panels);
 }
 
 void TestConfigBundle::rejectsOtherFiles()

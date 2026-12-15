@@ -105,7 +105,8 @@ public:
 
     // 保存 / 恢复所有页面和控件(JSON)
     QJsonObject saveLayout() const;
-    void restoreLayout(const QJsonObject &layout);
+    void restoreChannelSettings(const QJsonObject &layout);
+    void restoreLayout(const QJsonObject &layout, bool restoreChannels = true);
     void resetToDefault();  // 一个页面，放一个显示全部通道的波形图和一个命令行
 
     // 命令行只在工作台上(命令行控件)：有没有、现在看不看得见，以及"给我看命令行"

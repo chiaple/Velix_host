@@ -23,6 +23,9 @@ public:
 
     QList<ConfigBundle::Part> selected() const;
 
+    bool includeSensitive() const;
+
 private:
+    QCheckBox *m_sensitive = nullptr;
     QHash<int, QCheckBox *> m_boxes;  // 键是 int(Part)：枚举当 QHash 的键要转成整数
 };

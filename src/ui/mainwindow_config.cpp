@@ -1,6 +1,10 @@
 // MainWindow 的配置部分：导出 / 导入 .velix、检查更新、退出时保存和启动时恢复状态、导出 CSV。
 // 从 mainwindow.cpp 分出来，免得一个文件几千行
 #include "ui/mainwindow.h"
+#include "ai/aiconfig.h"
+#include "ui/agentpanel.h"
+#include "ui/smoothing.h"
+#include "data/language.h"
 #include "ui/ambientrenderer.h"
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
@@ -135,17 +139,96 @@ QString MainWindow::protocolKeyFromLegacyMode(int mode)
     }
 }
 
+namespace {
+QJsonObject preferenceSettings(const ChannelStore *store, const FunctionManager *functions)
+{
+    QSettings settings;
+    QJsonObject shortcuts;
+    const auto keys = Shortcuts::load();
+    for (auto it = keys.cbegin(); it != keys.cend(); ++it)
+        shortcuts.insert(it.key(), it.value().toString(QKeySequence::PortableText));
+    return {{"shortcuts", shortcuts}, {"timeline", Smoothing::timeline()}, {"axis", Smoothing::axis()},
+            {"fps", Smoothing::waveformMaxFps()}, {"gpu", Smoothing::waveformGpu()},
+            {"help", HelpText::shown()}, {"language", Language::current()},
+            {"bufferFrames", qint64(store->capacity())}, {"maxDelayMs", functions->maxDelayMs()},
+            {"recordCsv", settings.value("data/recordCsv", false).toBool()},
+            {"updates", settings.value("checkUpdates", true).toBool()},
+            {"traffic", LogSettings::saveTraffic()}, {"reports", LogSettings::saveFlowReports()}};
+}
+
+void applyPreferences(const QJsonObject &p, ChannelStore *store, FunctionManager *functions)
+{
+    QSettings settings;
+    if (p.value("shortcuts").isObject()) {
+        auto keys = Shortcuts::load();
+        const auto shortcuts = p.value("shortcuts").toObject();
+        for (const auto &action : Shortcuts::actions()) {
+            const auto value = shortcuts.value(action.id);
+            if (value.isString())
+                keys.insert(action.id, QKeySequence::fromString(value.toString(), QKeySequence::PortableText));
+        }
+        Shortcuts::save(keys);
+    }
+    Smoothing::setTimeline(p.value("timeline").toBool(Smoothing::timeline()));
+    Smoothing::setAxis(p.value("axis").toBool(Smoothing::axis()));
+    Smoothing::setWaveformMaxFps(p.value("fps").toInt(Smoothing::waveformMaxFps()));
+    Smoothing::setWaveformGpu(p.value("gpu").toBool(Smoothing::waveformGpu()));
+    HelpText::setShown(p.value("help").toBool(HelpText::shown()));
+    LogSettings::setSaveTraffic(p.value("traffic").toBool(LogSettings::saveTraffic()));
+    LogSettings::setSaveFlowReports(p.value("reports").toBool(LogSettings::saveFlowReports()));
+    if (p.contains("recordCsv"))
+        settings.setValue("data/recordCsv", p.value("recordCsv").toBool());
+    if (p.contains("updates"))
+        settings.setValue("checkUpdates", p.value("updates").toBool());
+    if (p.contains("bufferFrames")) {
+        store->setCapacity(p.value("bufferFrames").toInteger(store->capacity()));
+        settings.setValue("data/bufferFrames", qlonglong(store->capacity()));
+    }
+    if (p.contains("maxDelayMs")) {
+        functions->setMaxDelayMs(p.value("maxDelayMs").toInt(functions->maxDelayMs()));
+        settings.setValue("functions/maxDelayMs", functions->maxDelayMs());
+    }
+    for (const auto &entry : Language::available())
+        if (entry.code == p.value("language").toString())
+            Language::setCurrent(entry.code);
+}
+
+QJsonObject assistantSettings(bool sensitive)
+{
+    const auto cfg = Ai::Config::load(sensitive);
+    QJsonObject result{{"provider", cfg.providerId}, {"baseUrl", cfg.baseUrl}, {"model", cfg.model},
+                       {"anthropic", cfg.format == Ai::ApiFormat::Anthropic}, {"maxTokens", cfg.maxTokens},
+                       {"temperature", cfg.temperature}, {"extraSystemPrompt", cfg.extraSystemPrompt}};
+    if (sensitive)
+        result.insert("apiKey", cfg.apiKey);
+    return result;
+}
+
+void applyAssistantSettings(const QJsonObject &values)
+{
+    auto cfg = Ai::Config::load(false);
+    const auto url = values.value("baseUrl").toString(cfg.baseUrl).trimmed();
+    const auto provider = values.value("provider").toString(cfg.providerId);
+    // 脱敏导入仅在同一服务保留本机密钥，不能把旧密钥发给导入的新地址。
+    cfg.keyLoaded = values.contains("apiKey") || cfg.baseUrl != url || cfg.providerId != provider;
+    cfg.apiKey = values.value("apiKey").toString();
+    cfg.baseUrl = url;
+    cfg.providerId = provider;
+    cfg.model = values.value("model").toString(cfg.model);
+    cfg.format = values.value("anthropic").toBool(cfg.format == Ai::ApiFormat::Anthropic)
+                     ? Ai::ApiFormat::Anthropic : Ai::ApiFormat::OpenAi;
+    cfg.maxTokens = qBound(256, values.value("maxTokens").toInt(cfg.maxTokens), 32768);
+    cfg.temperature = qBound(0.0, values.value("temperature").toDouble(cfg.temperature), 2.0);
+    cfg.extraSystemPrompt = values.value("extraSystemPrompt").toString(cfg.extraSystemPrompt);
+    cfg.save();
+}
+} // namespace
+
 // 按勾选的部分收集配置，每部分一个 JSON(格式见 ConfigBundle)
-QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) const
+QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts, bool includeSensitive) const
 {
     using ConfigBundle::Part;
-    QJsonObject profiles;
-    {
-        QJsonObject layout;
-        m_profiles->save(&layout);  // 所有方案的流程
-        profiles = layout.value("profiles").toObject();
-    }
-
+    QJsonObject split;
     QJsonObject result;
     for (Part part : parts) {
         QJsonValue value;
@@ -161,32 +244,50 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
             value = appearance;
             break;
         }
-        case Part::Workspace: {
-            value = layoutForSaving();
+        case Part::Workspace:
+        case Part::Channels:
+        case Part::ChannelSend:
+        case Part::Functions:
+            if (split.isEmpty())
+                split = ConfigBundle::splitLayout(layoutForSaving());
+            value = split.value(ConfigBundle::key(part));
             break;
-        }
+        case Part::Console:
+            value = m_console->saveSettings();
+            break;
+        case Part::FileArea:
+            value = m_filePanel->exportConfig(includeSensitive);
+            break;
+        case Part::Assistant:
+            value = assistantSettings(includeSensitive);
+            break;
+        case Part::Preferences:
+            value = preferenceSettings(m_store, m_functions);
+            break;
         case Part::PageTemplates:
             value = PageTemplateStore::toJson();
             break;
         case Part::Commands:
             value = m_commands->toJson();
             break;
-        case Part::Flows:
-            value = ConfigBundle::flowsPart(profiles);
+        case Part::Flows: {
+            QJsonObject layout;
+            m_profiles->save(&layout);
+            value = ConfigBundle::flowsPart(layout.value("profiles").toObject());
             break;
+        }
         case Part::Protocols:
             value = m_customProtocols->toJson();
             break;
         case Part::Connection:
             value = QJsonObject{{"kind", currentPanel()->key()},
                                 {"panels", panelSettings()},
-                                {"protocol", m_protocolBox->currentData().toString()},
-                                {"console", m_console->saveSettings()}};
+                                {"protocol", m_protocolBox->currentData().toString()}};
             break;
         }
         result.insert(ConfigBundle::key(part), value);
     }
-    return result;
+    return includeSensitive ? result : ConfigBundle::withoutSecrets(result);
 }
 
 void MainWindow::checkForUpdates(bool quiet)
@@ -306,7 +407,7 @@ void MainWindow::exportConfig()
     if (!path.endsWith(QLatin1String(".velix"), Qt::CaseInsensitive))
         path += QStringLiteral(".velix");
 
-    const QJsonObject data = ConfigBundle::makeFile(collectConfig(dialog.selected()));
+    const QJsonObject data = ConfigBundle::makeFile(collectConfig(dialog.selected(), dialog.includeSensitive()));
     QString error;
     if (!SafeConfigFile::write(path, data, &error, false)) {
         QMessageBox::warning(this, tr("导出配置"), error);
@@ -409,16 +510,16 @@ QJsonObject MainWindow::layoutForSaving() const
     return layout;
 }
 
-void MainWindow::importConfig()
+bool MainWindow::importConfig()
 {
     const QString path = QFileDialog::getOpenFileName(this, tr("导入配置"), QDir::homePath(),
                                                       tr("Velix 配置 (*.velix);;所有文件 (*)"));
     if (path.isEmpty())
-        return;
-    importConfigFile(path);
+        return false;
+    return importConfigFile(path);
 }
 
-void MainWindow::importConfigFile(const QString &path)
+bool MainWindow::importConfigFile(const QString &path)
 {
     QFile file(path);
     QJsonParseError parseError;
@@ -429,7 +530,7 @@ void MainWindow::importConfigFile(const QString &path)
     const QJsonObject parts = document.isObject() ? ConfigBundle::parts(document.object(), &error) : QJsonObject();
     if (parts.isEmpty()) {
         QMessageBox::warning(this, tr("导入配置"), tr("读不出 %1：%2").arg(path, error));
-        return;
+        return false;
     }
 
     // 文件里有哪几部分，只有这些能勾
@@ -440,18 +541,19 @@ void MainWindow::importConfigFile(const QString &path)
     }
     ConfigDialog dialog(ConfigDialog::Mode::Import, available, this);
     if (dialog.exec() != QDialog::Accepted)
-        return;
+        return false;
     const QString backupPath = layoutFilePath() + QStringLiteral(".before-import.velix");
     QDir().mkpath(QFileInfo(backupPath).absolutePath());
     if (!SafeConfigFile::write(backupPath, ConfigBundle::makeFile(collectConfig(ConfigBundle::allParts())),
                                &error, false)) {
         QMessageBox::warning(this, tr("导入配置"), tr("未能备份当前配置，导入已取消。\n%1").arg(error));
-        return;
+        return false;
     }
     m_console->appendInfo(tr("导入前配置已备份到 %1，可通过「设置 → 恢复导入前配置」恢复").arg(backupPath));
-    applyConfig(parts, dialog.selected());
+    applyConfig(dialog.includeSensitive() ? parts : ConfigBundle::withoutSecrets(parts), dialog.selected());
     saveState();  // 马上存下来，万一程序异常退出也不丢
     m_console->appendInfo(tr("已从 %1 导入配置").arg(path));
+    return true;
 }
 
 void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected)
@@ -495,7 +597,7 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
         if (panels.isEmpty() && connection.contains("baud"))
             panels.insert("serial", QJsonObject{{"baud", connection.value("baud")},
                                                 {"options", connection.value("serialOptions")}});
-        loadPanelSettings(panels, connection.value("kind").toString());
+        loadPanelSettings(ConfigBundle::restorePanelPasswords(panels, panelSettings()), connection.value("kind").toString());
         // 新文件里 protocol 是字符串（"auto" / "justfloat" / "text" / "custom:名字"）；
         // 老文件里是整数，按旧的 StreamDecoder::Mode 换算
         const QJsonValue protocolValue = connection.value("protocol");
@@ -503,16 +605,47 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
                                                              : protocolKeyFromLegacyMode(protocolValue.toInt());
         const int protocol = m_protocolBox->findData(protocolKey);
         m_protocolBox->setCurrentIndex(protocol >= 0 ? protocol : 0);
-        m_console->loadSettings(connection.value("console").toObject());
+    }
+    if (selected.contains(Part::Console)) {
+        auto console = value(Part::Console).toObject();
+        if (!console.contains("history"))
+            console.insert("history", m_console->saveSettings().value("history"));
+        m_console->loadSettings(console);
+    }
+    if (selected.contains(Part::Preferences))
+        applyPreferences(value(Part::Preferences).toObject(), m_store, m_functions);
+    if (selected.contains(Part::FileArea))
+        m_filePanel->importConfig(value(Part::FileArea).toObject());
+    if (selected.contains(Part::Assistant)) {
+        applyAssistantSettings(value(Part::Assistant).toObject());
+        if (m_agentPanel)
+            m_agentPanel->refreshConfig();
     }
 
     // 指令要在流程前面：流程里的 send 可以引用指令的名字
     if (selected.contains(Part::Commands))
         m_commands->loadJson(value(Part::Commands).toArray());
+    if (selected.contains(Part::ChannelSend))
+        loadChannelSendProfiles(value(Part::ChannelSend).toArray());
     if (selected.contains(Part::Workspace)) {
-        const QJsonObject workspace = value(Part::Workspace).toObject();
-        loadChannelSendProfiles(workspace.value("channelSendProfiles").toArray());
-        m_workspace->restoreLayout(workspace);
+        auto split = ConfigBundle::splitLayout(layoutForSaving());
+        for (const auto part : {Part::Workspace, Part::Channels, Part::Functions})
+            if (selected.contains(part))
+                split.insert(ConfigBundle::key(part), value(part));
+        m_workspace->restoreLayout(ConfigBundle::combineLayout(split), selected.contains(Part::Channels));
+    } else {
+        if (selected.contains(Part::Channels)) {
+            m_workspace->restoreChannelSettings(value(Part::Channels).toObject());
+            m_workspace->channelProfiles()->restoreCurrent(m_store);
+        }
+        if (selected.contains(Part::Functions)) {
+            const auto functions = value(Part::Functions).toObject();
+            m_functions->setDefinitions(functions.value("functions").toArray(), functions.value("virtualChannels").toArray());
+        }
+    }
+    if (selected.contains(Part::Channels) && m_csvNamesSaved) {
+        m_savedAliases = m_store->aliases();
+        m_savedUnits = m_store->units();
     }
     if (selected.contains(Part::PageTemplates)) {
         QStringList templateErrors;

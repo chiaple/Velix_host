@@ -358,8 +358,8 @@ QWidget *SettingsDialog::makeConfigPage(const SettingsActions &actions)
     auto *restoreButton = new QPushButton(tr("恢复导入前配置…"), widget);
     restoreButton->setEnabled(actions.restoreImportAvailable);
     connect(exportButton, &QPushButton::clicked, this, [actions] { if (actions.exportConfig) actions.exportConfig(); });
-    connect(importButton, &QPushButton::clicked, this, [actions] { if (actions.importConfig) actions.importConfig(); });
-    connect(restoreButton, &QPushButton::clicked, this, [actions] { if (actions.restoreImport) actions.restoreImport(); });
+    connect(importButton, &QPushButton::clicked, this, [this, actions] { if (actions.importConfig && actions.importConfig()) accept(); });
+    connect(restoreButton, &QPushButton::clicked, this, [this, actions] { if (actions.restoreImport && actions.restoreImport()) accept(); });
     auto *row = new QHBoxLayout;
     row->addWidget(exportButton);
     row->addWidget(importButton);
@@ -763,7 +763,7 @@ QWidget *SettingsDialog::makeAiPage()
     auto *widget = page(
         tr("AI 助手"),
         tr("接入你自己购买的 API Key（支持 OpenAI 兼容接口和 Anthropic Claude，也支持本地 Ollama）。"
-           "API Key 仅保存在本机(Windows 上存入凭据管理器)，不会随方案或配置导出。"),
+           "默认不导出 API Key。仅在导出配置时同时选择 AI 助手配置和包含敏感信息，才会明文写入密钥。"),
         m_pages);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
 

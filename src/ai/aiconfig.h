@@ -21,7 +21,7 @@ struct ProviderPreset
     bool keyOptional = false;  // 本地 Ollama 等可不填 API Key
 };
 
-// AI 助手接入配置（仅存本机，不随方案 / 配置导出）。API Key 在 Windows 上存进凭据管理器，
+// AI 助手接入配置（导出配置默认排除密钥）。API Key 在 Windows 上存进凭据管理器，
 // 其他系统存在本机设置文件里(只有当前用户能读)；其余设置都存在本机设置(QSettings)里
 struct Config
 {

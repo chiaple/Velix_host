@@ -9,7 +9,7 @@
 #include <optional>
 
 // 文件区的在线位置(#10)：网盘、WebDAV、SFTP、FTP、SMB……一个连接 = 种类 + 地址 + 账号。
-// 连接跟文件区一样属于这台电脑，不随方案或配置导出。密码 / 令牌不进 JSON：
+// 连接可随文件区配置导出，默认不包含密码 / 令牌。本机凭据的保存方式：
 // Windows 存凭据管理器，其他系统存本机设置文件(跟 AI 的 API Key 一样)
 struct RemoteConnection
 {

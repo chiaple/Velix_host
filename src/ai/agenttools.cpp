@@ -554,7 +554,7 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("axis"), boolProp(QStringLiteral("For set_smoothing"))},
                 {QStringLiteral("max_fps"), intProp(QStringLiteral("For set_smoothing waveform max FPS"))},
                 {QStringLiteral("path"), stringProp(QStringLiteral("File path for export_config / import_config"))},
-                {QStringLiteral("parts"), arrProp(QStringLiteral("Optional config parts for export_config / import_config"))},
+                {QStringLiteral("parts"), arrProp(QStringLiteral("Optional parts: appearance, workspace, pageTemplates, channels, channelSend, functions, commands, flows, protocols, connection, console, fileArea, assistant, preferences. Import fileArea only when explicitly listed. Credentials and terminal history are excluded."))},
             }, {QStringLiteral("action")}),
             true,
         },

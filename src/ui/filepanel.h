@@ -43,6 +43,9 @@ public:
 
     explicit FilePanel(FileStore *store, QWidget *parent = nullptr);
 
+    QJsonObject exportConfig(bool includeSensitive) const;
+    void importConfig(const QJsonObject &config);
+
     View view() const { return m_view; }
     void setView(View view);
     QStringList selectedFileIds() const;

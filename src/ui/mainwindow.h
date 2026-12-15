@@ -161,9 +161,9 @@ private:
     // 检查更新：quiet 为 true 是启动时悄悄查(没新版本、查不到都不打扰)，false 是从菜单点的(结果都弹窗说)
     void checkForUpdates(bool quiet);
     void showUpdate(const ReleaseInfo &release);
-    void importConfig();
-    void importConfigFile(const QString &path);
-    QJsonObject collectConfig(const QList<ConfigBundle::Part> &parts) const;
+    bool importConfig();
+    bool importConfigFile(const QString &path);
+    QJsonObject collectConfig(const QList<ConfigBundle::Part> &parts, bool includeSensitive = false) const;
     void applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected);
     void updateConnectionState();
     void updateConnectionChip();  // 工具栏连接按钮上的文字、卡片里连接按钮的状态

@@ -174,7 +174,7 @@ QJsonObject SshPanel::saveSettings() const
     QJsonObject json{{"host", m_host->text()}, {"port", m_port->value()}, {"user", m_user->text()},
                      {"auth", int(m_auth)},    {"keyFile", m_keyFile},   {"rememberPassword", m_rememberPassword}};
     if (m_rememberPassword)
-        json.insert("password", m_password);  // 导出配置时会跟着导出，分享前留意
+        json.insert("password", m_password);  // 配置导出默认排除密码
     return json;
 }
 

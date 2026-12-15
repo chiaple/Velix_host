@@ -795,9 +795,9 @@ void MainWindow::openSettingsDialog(bool focusAi)
         QSettings().setValue(QStringLiteral("functions/maxDelayMs"), m_functions->maxDelayMs());
     };
     actions.exportConfig = [this] { exportConfig(); };
-    actions.importConfig = [this] { importConfig(); };
+    actions.importConfig = [this] { return importConfig(); };
     actions.restoreImport = [this] {
-        importConfigFile(layoutFilePath() + QStringLiteral(".before-import.velix"));
+        return importConfigFile(layoutFilePath() + QStringLiteral(".before-import.velix"));
     };
     actions.restoreImportAvailable = QFile::exists(layoutFilePath() + QStringLiteral(".before-import.velix"));
     SettingsDialog dialog(actions, this);
