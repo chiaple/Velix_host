@@ -107,6 +107,16 @@ FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     // 通道名 / 地址 / 数量变化时让名字→列号映射缓存失效
     connect(store, &ChannelStore::channelsChanged, this, [this] { m_columnsDirty = true; });
 
+    // 重连或手动清空后帧号从零开始，旧任务不能写入新一轮的同号帧。
+    connect(store, &ChannelStore::dataCleared, this, [this] {
+        ++m_generation;
+        m_readyFrames = 0;
+        m_inFlight = 0;
+        m_idleInFlight = false;
+        m_lastActualTime = -1.0;
+        resetIdle();
+    });
+
     // 数据中心删了一个(虚拟)通道：它后面的通道编号都往前挪了一位，这边记着的输出编号跟着减一
     connect(store, &ChannelStore::virtualChannelRemoved, this, [this](int index) {
         for (const auto &runtime : m_functions) {

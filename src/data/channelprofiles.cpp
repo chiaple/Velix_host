@@ -76,7 +76,9 @@ int ChannelProfiles::Profile::displayCount(const ChannelStore &store) const
 int ChannelProfiles::previewCount(const ChannelStore &store) const
 {
     const auto *selected = profile(m_current);
-    return !m_connected && !m_csvPreview && selected ? selected->displayCount(store) : 0;
+    // 断开后仍按最后收到的帧宽显示数值。切换模板只改名称和单位。
+    return !m_connected && !m_csvPreview && m_receivedWidth < 0 && selected
+        ? selected->displayCount(store) : 0;
 }
 
 void ChannelProfiles::noteFrameWidth(int width)

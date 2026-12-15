@@ -138,6 +138,14 @@ void TestFunctionAsync::clearDiscardsPending()
     const QList<QList<float>> batch = frames(20, 1);
     store.appendFrames(batch);
     functions.processFramesAt(batch, 0.1, 0);
+    // 同一设备重连：保留输出槽位，上一轮的结果不能写入新采样。
+    store.clear();
+    store.appendFrames(batch);
+    QTest::qWait(300);
+    QCOMPARE(ready.size(), 0);
+    QCOMPARE(functions.readyFrames(), qint64(0));
+    QVERIFY(std::isnan(store.valueAt(1, 0)));
+    functions.processFramesAt(batch, 0.2, 0);
     store.reset();
     functions.clear();
     QTest::qWait(300);

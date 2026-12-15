@@ -1089,9 +1089,13 @@ void TestVirtualGraphEditor::templateChannelCounts()
     profiles.noteFrameWidth(3);
     QCOMPARE(model->deviceCount(), 3);
     profiles.endConnection();
-    QCOMPARE(model->deviceCount(), 2);
+    QCOMPARE(model->deviceCount(), 3);
+    QCOMPARE(model->index(2, ChannelListModel::ValueColumn).data().toString(), QString("3"));
     profiles.selectTemplate("大", &store);
-    QCOMPARE(model->index(15, 0).data().toString(), QString("电压"));
+    QCOMPARE(model->deviceCount(), 3);
+    QCOMPARE(model->index(1, ChannelListModel::ValueColumn).data().toString(), QString("2"));
+    QCOMPARE(profiles.displayedChannels(store).channelCount, 3);
+    QCOMPARE(store.bufferedFrames(), 3);
     QCOMPARE(store.channel(3).name, QString("模式"));
     QCOMPARE(store.channel(4).name, QString("有功功率"));
     QCOMPARE(store.latestValue(2), 3.0f);

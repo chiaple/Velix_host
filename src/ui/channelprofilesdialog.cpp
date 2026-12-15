@@ -50,7 +50,7 @@ QSpinBox *addCountField(QHBoxLayout *layout, QWidget *parent)
     count->setObjectName("templateChannelCount");
     count->setRange(1, ChannelStore::kMaxChannels);
     count->setKeyboardTracking(false);
-    count->setToolTip(QObject::tr("离线时按此数量预览，连接后显示设备实际通道数"));
+    count->setToolTip(QObject::tr("尚未采集时按此数量预览，断开后保留最后收到的通道数"));
     layout->addWidget(new QLabel(QObject::tr("通道数量"), parent));
     layout->addWidget(count);
     return count;

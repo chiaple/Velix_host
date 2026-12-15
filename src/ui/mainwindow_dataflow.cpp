@@ -298,6 +298,9 @@ void MainWindow::connectSources()
                         m_functions->setDefinitions(functionDefinitions);
                     }
                 }
+            } else {
+                // 同一设备成功重连后才清空历史采样，保留通道槽位和静态值。
+                m_store->clear();
             }
             // 回放文件可能带着录制时的 function 定义(老录制是 virtualChannels)：用它替换当前定义并放回原位
             if (auto *replay = qobject_cast<ReplaySource *>(source)) {
@@ -364,7 +367,7 @@ void MainWindow::connectSources()
                 m_runner->stop();
             }
             m_terminalLine.clear();
-            m_store->endStaticSession();
+            // 保留断开前的显示。下次打开时 beginStaticSession 会标记上次的静态值。
             m_workspace->channelProfiles()->endConnection();
             m_console->appendInfo(tr("已断开"));
             updateConnectionState();
