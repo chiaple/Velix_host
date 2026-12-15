@@ -21,6 +21,7 @@
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
 #include "data/commandstore.h"
+#include "ui/controlfeedback.h"
 #include "data/filestore.h"
 #include "data/hexvalue.h"
 #include "ui/variablecompleter.h"
@@ -48,6 +49,17 @@ NumberTile::NumberTile(const QString &title, Automation::AutomationStore *store,
     }
     refreshCompleter();
     refresh();
+}
+
+void NumberTile::syncCommand(const QByteArray &data)
+{
+    syncValue(ControlFeedback::commandValue(data, m_commands, m_commandId));
+}
+
+void NumberTile::syncValue(const QString &text)
+{
+    if (!text.isEmpty() && m_store && !m_variable.isEmpty())
+        m_store->setSharedValue(m_variable, text);
 }
 
 void NumberTile::commit(const QString &text)
@@ -188,7 +200,7 @@ void NumberTile::refresh()
     const QString current = m_store->variables().value(m_variable);
     m_edit->setPlaceholderText(tr("输入后按回车"));
     m_edit->setToolTip(tr("修改共享变量「%1」，按回车或离开输入框生效；是数字时可按 ↑ / ↓ 微调").arg(m_variable));
-    if (!m_edit->hasFocus() || m_edit->text().trimmed() == current) {  // 正在打字时不打断
+    if (!m_edit->hasFocus() || !m_edit->isModified() || m_edit->text().trimmed() == current) {  // 正在打字时不打断
         const QSignalBlocker editBlock(m_edit);
         m_edit->setText(current);
     }
@@ -228,6 +240,8 @@ void NumberTile::openSettings()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     form->addRow(tr("共享变量"), variable);
+    auto *feedback = ControlFeedback::channelEditor(&dialog, m_feedbackStore, m_feedbackChannel);
+    form->addRow(tr("静态反馈"), feedback);
     form->addRow(tr("修改时发送"), command);
     form->addRow(buttons);
     auto validate = [=] {
@@ -240,24 +254,31 @@ void NumberTile::openSettings()
     connect(variable, &QComboBox::currentIndexChanged, &dialog, validate);
     connect(command, &QComboBox::currentIndexChanged, &dialog, validate);
     validate();
-    if (dialog.exec() != QDialog::Accepted) return;
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const QString feedbackName = feedback->currentText().trimmed();
+    const bool feedbackChanged = feedbackName != m_feedbackChannel;
+    m_feedbackChannel = feedbackName;
     m_variable = variable->currentData().toString();
     if (m_store && !m_variable.isEmpty())
         m_store->share(m_variable);  // 绑定了就是共享的
     m_commandId = command->currentData().toString();
+    if (feedbackChanged)
+        syncValue(ControlFeedback::currentValue(m_feedbackStore, m_feedbackChannel));
     refreshCompleter();
     refresh();
 }
 
 QJsonObject NumberTile::saveSettings() const
 {
-    return {{"variable", m_variable}, {"commandId", m_commandId}};
+    return {{"variable", m_variable}, {"commandId", m_commandId}, {"feedbackChannel", m_feedbackChannel}};
 }
 
 // 老布局里的 mode、min、max、decimals、unit 不再用(数字、文字合成了一个输入框)，读到也不管
 void NumberTile::loadSettings(const QJsonObject &settings)
 {
     m_variable = settings.value("variable").toString();
+    m_feedbackChannel = settings.value("feedbackChannel").toString().trimmed();
     m_commandId = settings.value("commandId").toString();
     refreshCompleter();
     refresh();

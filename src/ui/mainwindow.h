@@ -188,7 +188,7 @@ private:
     void sendToDevice(const QByteArray &data);
     void sendManual(const QByteArray &data, const QString &shown);
     bool confirmManualSend(const QString &shown);
-    void sendBytes(const QByteArray &data, const QString &shown);
+    bool sendBytes(const QByteArray &data, const QString &shown);
     void showUnreadReply(int count, const QString &line);
     void openSettingsDialog(bool focusAi = false);
     Ai::ToolHost makeAgentHost();
@@ -302,6 +302,7 @@ private:
     bool m_transferFromFlow = false;    // 是流程发起的：传完要把结果告诉执行引擎
 
     // 界面
+    QByteArray m_terminalLine;  // 逐键输入只在本次连接内匹配完整指令
     ConsolePanel *m_console = nullptr;
     CommandPanel *m_commandPanel = nullptr;
     FlowPanel *m_flowPanel = nullptr;

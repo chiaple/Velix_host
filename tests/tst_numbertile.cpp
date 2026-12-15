@@ -38,6 +38,7 @@ class TestNumberTile : public QObject
     Q_OBJECT
 private slots:
     void sharesValueAndSendsPreset();
+    void receivesNumericFeedback();
     void indicatorTracksChannel();
     void loadingDoesNotOverwriteVariable();
     void helpTextToggle();
@@ -47,6 +48,33 @@ private slots:
     void flowStatusShowsFileProblems();
     void showsOwningProfile();
 };
+
+void TestNumberTile::receivesNumericFeedback()
+{
+    Automation::AutomationStore automation;
+    QStringList errors;
+    QVERIFY(automation.load({{"variables", QJsonObject{{"TARGET", QJsonObject{{"value", "0"}, {"static", true}}}}}},
+                            nullptr, &errors));
+    CommandStore commands;
+    Command preset;
+    preset.content = "SET_CUR ${value}";
+    const auto id = commands.add(preset);
+    NumberTile tile("目标", &automation, &commands);
+    tile.loadJson({{"settings", QJsonObject{{"variable", "TARGET"}, {"commandId", id}, {"feedbackChannel", "电流限制"}}}});
+    QCOMPARE(tile.feedbackChannel(), QString("电流限制"));
+    QCOMPARE(tile.toJson().value("settings").toObject().value("feedbackChannel").toString(), tile.feedbackChannel());
+    auto *edit = tile.findChild<QLineEdit *>();
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    tile.syncCommand("SET_CUR -2.50\r\n");
+    QCOMPARE(edit->text(), QString("-2.50"));
+    QCOMPARE(automation.variables().value("TARGET"), QString("-2.50"));
+    tile.syncCommand("SET_CUR abc");
+    QCOMPARE(edit->text(), QString("-2.50"));
+    tile.syncValue("1.25");
+    QCOMPARE(edit->text(), QString("1.25"));
+    emit edit->editingFinished();
+    QCOMPARE(sent.count(), 0);
+}
 
 void TestNumberTile::sharesValueAndSendsPreset()
 {

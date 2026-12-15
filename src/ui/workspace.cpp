@@ -895,12 +895,12 @@ Tile *Workspace::createTile(const QString &typeName)
     }
     else if (type == QLatin1String("slider")) {
         auto *slider = new SliderTile(tr("滑条 %1").arg(number), m_commands);
-        slider->setAutomationStore(m_automation);
+        slider->setAutomationStore(m_automation, m_automationProfiles);
         tile = slider;
     }
     else if (type == QLatin1String("knob")) {
         auto *knob = new KnobTile(tr("旋钮 %1").arg(number), m_commands);
-        knob->setAutomationStore(m_automation);
+        knob->setAutomationStore(m_automation, m_automationProfiles);
         tile = knob;
     }
     else if (type == QLatin1String("params"))
@@ -969,6 +969,23 @@ Tile *Workspace::createTile(const QString &typeName)
 
     if (!tile)
         return nullptr;  // 不认识的类型(比如新版本存的布局拿到旧版本打开)
+
+    // 同步所有打开页面上的绑定控件，跳过仍在撤销历史里的页面和控件。
+    auto wireFeedback = [this](auto *control) {
+        control->setFeedbackStore(m_store);
+        connect(this, &Workspace::manualCommandSent, control, [this, control](const QByteArray &data) {
+            if (isOpenTile(control))
+                control->syncCommand(data);
+        });
+        connect(this, &Workspace::staticValueReceived, control, [this, control](const QString &name, float value) {
+            if (control->feedbackChannel() == name && isOpenTile(control))
+                control->syncValue(QString::number(value, 'g', 7));
+        });
+    };
+    if (auto *slider = qobject_cast<SliderTile *>(tile))
+        wireFeedback(slider);  // 旋钮继承滑条
+    else if (auto *input = qobject_cast<NumberTile *>(tile))
+        wireFeedback(input);
 
     tile->setTimeWindow(m_window);  // 数值类控件暂停时跟示波器停在同一刻
     connect(tile, &Tile::closeRequested, this, &Workspace::removeTile);

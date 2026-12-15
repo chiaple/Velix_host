@@ -4,12 +4,13 @@
 
 struct Command;
 class CommandStore;
+class ChannelStore;
 class QDoubleSpinBox;
 class QAbstractSlider;
 class QBoxLayout;
 class QTimer;
 class QVariantAnimation;
-namespace Automation { class AutomationStore; }
+namespace Automation { class AutomationStore; class ProfileStore; }
 
 // 滑条控件：一根滑条配一个数值框，拖滑条或者在框里输入数，把值填进命令发给设备，
 // 比如命令写 "SPEED ${value}"，拖到 1500 就发 "SPEED 1500"。
@@ -28,7 +29,12 @@ public:
     bool operate(const QJsonValue &value, QString *error) override;
     // commands：侧边栏的指令，可以是空指针(那就只能自己填命令)
     explicit SliderTile(const QString &title, CommandStore *commands, QWidget *parent = nullptr);
-    void setAutomationStore(Automation::AutomationStore *store);
+    void setAutomationStore(Automation::AutomationStore *store, const Automation::ProfileStore *profiles = nullptr);
+
+    void setFeedbackStore(const ChannelStore *store) { m_feedbackStore = store; }
+    const QString &feedbackChannel() const { return m_feedbackChannel; }
+    void syncCommand(const QByteArray &data);
+    void syncValue(const QString &text);
 
     QString typeName() const override { return QStringLiteral("slider"); }
     QSize defaultGridSize() const override { return {80, 16}; }
@@ -61,6 +67,7 @@ private:
     void stopValueAnimation();
     void sliderMoved(int position);
     void valueEdited(double value);
+    void clearMissingVariable();
     void refreshShared();
     void scheduleSend();           // 100 ms 后发(已经在等了就不重新计时)，连续变化时最多每 100 ms 发一条
     void sendValue(bool force = false);  // 把现在的值填进命令发出去；force：值没变也发
@@ -81,8 +88,11 @@ private:
     QAbstractSlider *m_slider;
     QDoubleSpinBox *m_box;
     QTimer *m_sendTimer;  // 攒一下再发：100 ms 内的多次变化只发最后一个值
+    const ChannelStore *m_feedbackStore = nullptr;
+    QString m_feedbackChannel;
     CommandStore *m_commands;
     Automation::AutomationStore *m_automation = nullptr;
+    const Automation::ProfileStore *m_profiles = nullptr;
     QString m_variableName;
 
     double m_minimum = 0;

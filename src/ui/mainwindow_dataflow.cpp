@@ -1,6 +1,7 @@
 // MainWindow 的连线：各部分之间只用信号与槽连接，都在这里接(见 CLAUDE.md「代码结构规则」)。
 // 从 mainwindow.cpp 分出来，免得一个文件几千行
 #include "ui/mainwindow.h"
+#include "ui/controlfeedback.h"
 #include "ui/ambientrenderer.h"
 #include "ui/checksumwindow.h"
 #include "ui/connectionpopover.h"
@@ -247,6 +248,7 @@ void MainWindow::connectSources()
 
         // 连接状态
         connect(source, &DataSource::opened, this, [this, source, panel] {
+            m_terminalLine.clear();
             m_emptyChannelsChecked = false;  // 新连接：重新数设备发几路
             m_hasPendingChannelInfo = false;  // 上次连接没核对完的 #CH 不要了
             m_framesSinceOpen = 0;
@@ -361,6 +363,7 @@ void MainWindow::connectSources()
                 m_console->appendAutomation(tr("设备断开，停止流程"));
                 m_runner->stop();
             }
+            m_terminalLine.clear();
             m_store->endStaticSession();
             m_workspace->channelProfiles()->endConnection();
             m_console->appendInfo(tr("已断开"));
@@ -537,6 +540,11 @@ void MainWindow::connectDecoder()
     connect(m_decoder, &StreamDecoder::staticValuesReceived, this,
             [this](const QList<ChannelMeta> &names, const QList<float> &values) {
                 const QStringList created = m_store->setStaticValues(names, values);
+                // 即使设备重复回报相同的值，也可能需要纠正刚手动发送的设定值。
+                for (qsizetype i = 0; i < qMin(names.size(), values.size()); ++i) {
+                    if (std::isfinite(values.at(i)) && !names.at(i).name.trimmed().isEmpty())
+                        emit m_workspace->staticValueReceived(names.at(i).name.trimmed(), values.at(i));
+                }
                 if (!created.isEmpty())
                     m_console->appendInfo(tr("新的静态通道：%1(变了才发，值一直保持)").arg(created.join(QStringLiteral("、"))));
             });
@@ -863,8 +871,16 @@ void MainWindow::connectSending()
     // 终端里敲的键：已经是要发的原始字节(方向键是 ESC [ A 这种)，直接写给设备，不记「发送」日志
     connect(m_console, &ConsolePanel::terminalInput, this, [this](const QByteArray &bytes) {
         if (DataSource *source = activeSource()) {
-            source->write(bytes);
-            m_console->countSent(bytes.size());
+            const auto written = source->write(bytes);
+            if (written > 0)
+                m_console->countSent(written);
+            if (written == bytes.size()) {
+                const auto lines = ControlFeedback::terminalLines(m_terminalLine, bytes);
+                for (const auto &line : lines)
+                    emit m_workspace->manualCommandSent(line);
+            } else {
+                m_terminalLine.clear();
+            }
         } else {
             m_console->showTerminalNotice(tr("未连接设备"));
         }

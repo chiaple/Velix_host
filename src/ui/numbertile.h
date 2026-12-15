@@ -4,6 +4,7 @@
 
 class QLineEdit;
 class CommandStore;
+class ChannelStore;
 class FileStore;
 namespace Automation { class AutomationStore; class ProfileStore; }
 
@@ -19,6 +20,11 @@ public:
     void setProfileStore(const Automation::ProfileStore *profiles);
     // 打字时联想文件区里的标签和文件名(跟侧边栏「自动化」的变量框一样)
     void setFileStore(const FileStore *files);
+    void setFeedbackStore(const ChannelStore *store) { m_feedbackStore = store; }
+    const QString &feedbackChannel() const { return m_feedbackChannel; }
+    void syncCommand(const QByteArray &data);
+    void syncValue(const QString &text);
+
     QString typeName() const override { return QStringLiteral("number"); }
     QSize defaultGridSize() const override { return {55, 18}; }
     QSize minimumGridSize() const override { return {35, 15}; }
@@ -39,6 +45,8 @@ private:
     Automation::AutomationStore *m_store;
     const Automation::ProfileStore *m_profiles = nullptr;
     const FileStore *m_files = nullptr;
+    const ChannelStore *m_feedbackStore = nullptr;
+    QString m_feedbackChannel;
     CommandStore *m_commands;
     QLineEdit *m_edit;
     QString m_variable;

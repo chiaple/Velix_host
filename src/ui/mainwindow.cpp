@@ -1493,8 +1493,8 @@ void MainWindow::sendToDevice(const QByteArray &data)
 
 void MainWindow::sendManual(const QByteArray &data, const QString &shown)
 {
-    if (confirmManualSend(shown))
-        sendBytes(data, shown);
+    if (confirmManualSend(shown) && sendBytes(data, shown))
+        emit m_workspace->manualCommandSent(data);
 }
 
 // 流程正在等设备回复时，手动插一条命令可能让设备回别的东西，流程就等不到了。
@@ -1524,18 +1524,25 @@ bool MainWindow::confirmManualSend(const QString &shown)
 }
 
 // shown：命令行里怎么显示。十六进制指令传 "AA 55 01" 进来，不然显示出来是一堆乱码
-void MainWindow::sendBytes(const QByteArray &data, const QString &shown)
+bool MainWindow::sendBytes(const QByteArray &data, const QString &shown)
 {
     DataSource *source = activeSource();
     if (!source) {
         m_console->appendInfo(tr("未连接，没有发送：%1").arg(shown));
         // 从「指令」标签或者按钮控件发的时候命令行可能看不见，状态栏也提示一下
         statusBar()->showMessage(tr("未连接，没有发送：%1").arg(shown), 3000);
-        return;
+        return false;
     }
-    source->write(data);
+    const auto written = source->write(data);
+    if (written != data.size()) {
+        if (written > 0)
+            m_console->countSent(written);
+        m_console->appendInfo(tr("指令未完整发送：%1").arg(shown));
+        return false;
+    }
     m_console->countSent(data.size());
     m_console->appendSent(shown);
+    return true;
 }
 
 // 日志：收发记录写文件、流程报告。文件夹和开关在「设置」→「日志」，改了马上生效

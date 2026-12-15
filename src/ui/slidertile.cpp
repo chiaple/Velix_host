@@ -18,12 +18,15 @@
 #include <QBoxLayout>
 #include <QTimer>
 #include <QVariantAnimation>
+#include <QToolButton>
 #include <QToolTip>
 
 #include <cmath>
 
 #include "data/commandstore.h"
+#include "ui/controlfeedback.h"
 #include "automation/automationstore.h"
+#include "automation/profilestore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
 
@@ -154,22 +157,67 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QAbstractSl
     applyRange();
 }
 
-void SliderTile::setAutomationStore(Automation::AutomationStore *store)
+void SliderTile::setAutomationStore(Automation::AutomationStore *store, const Automation::ProfileStore *profiles)
 {
+    m_profiles = profiles;
     m_automation = store;
     if (!store) return;
     connect(store, &Automation::AutomationStore::keptValueChanged, this,
             [this](const QString &name, const QString &) {
         if (name == m_variableName) refreshShared();
     });
-    connect(store, &Automation::AutomationStore::changed, this, &SliderTile::refreshShared);
+    connect(store, &Automation::AutomationStore::changed, this, [this] {
+        clearMissingVariable();
+        refreshShared();
+    });
     refreshShared();
     refreshToolTip();
 }
 
+// 启动时工作台先于自动化方案恢复，等变量表加载完成后再清理失效绑定。
+void SliderTile::clearMissingVariable()
+{
+    if (m_variableName.isEmpty() || !m_automation || m_automation->hasUnparsed()
+        || m_automation->variables().contains(m_variableName))
+        return;
+    if (m_profiles) {
+        for (int i = 0; i < m_profiles->count(); ++i) {
+            if (i != m_profiles->currentIndex()
+                && m_profiles->at(i).automation.value("variables").toObject().contains(m_variableName))
+                return;
+        }
+    }
+    m_variableName.clear();
+    refreshToolTip();
+}
+
+void SliderTile::syncCommand(const QByteArray &data)
+{
+    syncValue(ControlFeedback::commandValue(data, m_commands, m_commandId, m_command));
+}
+
+void SliderTile::syncValue(const QString &text)
+{
+    if (text.isEmpty() || m_slider->isSliderDown())
+        return;
+    bool ok = false;
+    const double value = text.toDouble(&ok);
+    if (!ok || !std::isfinite(value))
+        return;
+    // 被动更新不会产生新的发送，也不能让旧的定时器把反馈值写回设备。
+    m_sendTimer->stop();
+    const double bounded = qBound(m_minimum, value, m_maximum);
+    if (bounded != m_value) {
+        m_lastSent.clear();
+        setValue(bounded, true);
+    }
+    if (m_automation && !m_variableName.isEmpty())
+        m_automation->setSharedValue(m_variableName, text);
+}
+
 void SliderTile::refreshShared()
 {
-    if (!m_automation || m_variableName.isEmpty() || !m_automation->isKept(m_variableName)) return;
+    if (!m_automation || m_variableName.isEmpty() || !m_automation->isKept(m_variableName) || m_slider->isSliderDown()) return;
     const QString text = m_automation->variables().value(m_variableName);
     if (text == valueText())
         return;  // 自己刚写进去的：不能停掉正在攒着要发的那条
@@ -456,7 +504,10 @@ void SliderTile::openSettings()
     auto *decimals = new QSpinBox(&dialog);
     decimals->setRange(0, 6);
     decimals->setValue(m_decimals);
+    clearMissingVariable();
     auto *variable = new QComboBox(&dialog);
+    variable->setObjectName("sharedVariable");
+    variable->setToolTip(tr("与自动化流程或其他控件共享数值，未连接设备时也能联动。"));
     variable->addItem(tr("不绑定变量"), QString());
     if (m_automation) {
         for (auto it = m_automation->variables().cbegin(); it != m_automation->variables().cend(); ++it) {
@@ -464,7 +515,7 @@ void SliderTile::openSettings()
         }
     }
     if (!m_variableName.isEmpty() && variable->findData(m_variableName) < 0)
-        variable->addItem(tr("原变量已删除：%1").arg(m_variableName), m_variableName);
+        variable->addItem(tr("%1（当前方案不可用）").arg(m_variableName), m_variableName);
     variable->setCurrentIndex(qMax(0, variable->findData(m_variableName)));
 
     // 发什么：自己填一条命令，或者用侧边栏「指令」里的一条。下拉框每项带着指令编号，空 = 自己填
@@ -581,17 +632,36 @@ void SliderTile::openSettings()
     form->addRow(tr("最大值"), maximum);
     form->addRow(tr("步长"), step);
     form->addRow(tr("小数位数"), decimals);
-    form->addRow(tr("共享变量"), variable);
+    auto *feedback = ControlFeedback::channelEditor(&dialog, m_feedbackStore, m_feedbackChannel);
     form->addRow(tr("发送"), source);
     form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);
     form->addRow(tr("发送时机"), trigger);
+    form->addRow(tr("静态反馈"), feedback);
     form->addRow(preview);
+    auto *advanced = new QToolButton(&dialog);
+    advanced->setObjectName("advancedSettings");
+    advanced->setText(tr("高级设置"));
+    advanced->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    advanced->setAutoRaise(true);
+    advanced->setCheckable(true);
+    advanced->setChecked(!m_variableName.isEmpty());
+    form->addRow(advanced);
+    form->addRow(tr("共享变量"), variable);
+    auto showAdvanced = [=](bool expanded) {
+        advanced->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        form->setRowVisible(variable, expanded);
+    };
+    connect(advanced, &QToolButton::toggled, &dialog, showAdvanced);
+    showAdvanced(advanced->isChecked());
     form->addRow(buttons);
     refresh();  // 表单排好之后再刷一次：要按选的发送方式藏起不用的行
 
     if (dialog.exec() != QDialog::Accepted)
         return;
+    const QString feedbackName = feedback->currentText().trimmed();
+    const bool feedbackChanged = feedbackName != m_feedbackChannel;
+    m_feedbackChannel = feedbackName;
 
     m_minimum = minimum->value();
     m_maximum = maximum->value();
@@ -611,6 +681,8 @@ void SliderTile::openSettings()
     refreshToolTip();
     applyRange();
     refreshShared();
+    if (feedbackChanged)
+        syncValue(ControlFeedback::currentValue(m_feedbackStore, m_feedbackChannel));
 }
 
 // 保存：{"min": 0, "max": 100, "step": 1, "decimals": 0, "command": "SPEED ${value}", "lineEnding": "\r\n",
@@ -628,6 +700,7 @@ QJsonObject SliderTile::saveSettings() const
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"commandId", m_commandId},
         {"variable", m_variableName},
+        {"feedbackChannel", m_feedbackChannel},
         {"sendWhileDragging", m_sendWhileDragging},
         {"sendTrigger", m_explicitTrigger ? (m_sendWhileDragging ? (m_sendOnRelease ? "both" : "change") : "release") : "legacy"},
         {"value", m_value},
@@ -648,6 +721,7 @@ void SliderTile::loadSettings(const QJsonObject &settings)
     }
     m_command = settings.value("command").toString();
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
+    m_feedbackChannel = settings.value("feedbackChannel").toString().trimmed();
     m_commandId = settings.value("commandId").toString();
     m_variableName = settings.value("variable").toString();
     m_sendTimer->stop();

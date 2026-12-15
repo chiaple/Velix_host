@@ -498,6 +498,7 @@ qt_add_executable(appVelixHost
     src/ui/switchview.h
     src/ui/switchview.cpp
     src/ui/slidertile.h
+    src/ui/controlfeedback.h
     src/ui/slidertile.cpp
     src/ui/numbertile.h
     src/ui/numbertile.cpp

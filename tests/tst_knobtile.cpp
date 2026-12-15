@@ -8,10 +8,15 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QTimer>
+#include <QToolButton>
+#include "automation/profilestore.h"
 
 #include <cmath>
 
+#include "automation/automationstore.h"
+#include "data/channelstore.h"
 #include "data/commandstore.h"
+#include "ui/controlfeedback.h"
 #include "ui/knobtile.h"
 #include "ui/slidertile.h"
 
@@ -23,6 +28,10 @@ private slots:
     void gapDoesNotJump();
     void saveAndLoad();
     void sliderStillWorks();
+    void commandFeedback();
+    void otherCommandFormats();
+    void staticFeedbackSettings();
+    void advancedVariableSettings();
     void sliderFillsHexCommand();
     void operateSendsLikeUser();
     void triggerModes();
@@ -114,6 +123,151 @@ void TestKnobTile::saveAndLoad()
     QCOMPARE(other.findChild<QDoubleSpinBox *>()->value(), 37.0);
     QCOMPARE(other.findChild<KnobView *>()->value(), 37);
     QCOMPARE(sent.size(), 0);  // 读布局不发命令
+}
+
+void TestKnobTile::commandFeedback()
+{
+    Automation::AutomationStore automation;
+    QStringList errors;
+    QVERIFY(automation.load({{"variables", QJsonObject{{"speed", QJsonObject{{"static", true}, {"value", "0"}}}}}},
+                            nullptr, &errors));
+    CommandStore commands;
+    Command command;
+    command.content = "SET_SPEED ${value}";
+    const auto id = commands.add(command);
+    SliderTile slider("速度", &commands);
+    slider.setAutomationStore(&automation);
+    slider.loadJson({{"settings", QJsonObject{{"variable", "speed"}, {"commandId", id}, {"max", 1000}}}});
+    KnobTile knob("转速", nullptr);
+    knob.loadJson({{"settings", QJsonObject{{"command", "SET_SPEED ${value}"}, {"max", 1000}}}});
+    QSignalSpy sliderSent(&slider, &Tile::commandRequested);
+    QSignalSpy knobSent(&knob, &Tile::commandRequested);
+    auto *box = slider.findChild<QDoubleSpinBox *>();
+    box->setValue(50); // 用户刚输入的旧值还在等待定时发送
+    slider.syncCommand("SET_SPEED  300\r\n");
+    knob.syncCommand("SET_SPEED 300\n");
+    QCOMPARE(box->value(), 300.0);
+    QCOMPARE(knob.findChild<QDoubleSpinBox *>()->value(), 300.0);
+    QCOMPARE(automation.variables().value("speed"), QString("300"));
+    for (const auto *invalid : {"RESET_SPEED 400", "SET_SPEED 300 400", "SET_SPEED 2\nSTOP", "SET_SPEED nan",
+                                "SET_SPEED inf", "SET_SPEED 400rpm", "SET_SPEED", "SET_SPEED 4e999"})
+        slider.syncCommand(invalid);
+    QCOMPARE(box->value(), 300.0);
+    slider.syncValue("280");
+    QCOMPARE(box->value(), 280.0);
+    QCOMPARE(automation.variables().value("speed"), QString("280"));
+    command.content = "SET,${value},END";
+    commands.update(0, command);
+    slider.syncCommand("SET_SPEED 400");
+    QCOMPARE(box->value(), 280.0);
+    slider.syncCommand("SET,2.5e2,END");
+    QCOMPARE(box->value(), 250.0);
+    command.format = Command::Format::Hex;
+    commands.update(0, command);
+    slider.syncCommand("SET,200,END");
+    QCOMPARE(box->value(), 250.0);
+    commands.remove(0);
+    slider.syncCommand("SET,300,END");
+    QCOMPARE(box->value(), 250.0);
+    QTest::qWait(160);
+    QCOMPARE(sliderSent.count(), 0);
+    QCOMPARE(knobSent.count(), 0);
+}
+
+void TestKnobTile::otherCommandFormats()
+{
+    QByteArray pending;
+    QVERIFY(ControlFeedback::terminalLines(pending, "SET_PO").isEmpty());
+    const auto lines = ControlFeedback::terminalLines(pending, "S  1.59\b\r\nSET_CUR 2\n");
+    QCOMPARE(lines.size(), 2);
+    QCOMPARE(ControlFeedback::commandValue(lines[0], nullptr, {}, "SET_POS ${value}"), QString("1.5"));
+    QCOMPARE(ControlFeedback::commandValue(lines[1], nullptr, {}, "SET_CUR ${value}"), QString("2"));
+    QVERIFY(ControlFeedback::commandValue(lines[0], nullptr, {}, "SET_CUR ${value}").isEmpty());
+    QVERIFY(ControlFeedback::terminalLines(pending, "\x1b[A123\r").isEmpty());
+    CommandStore commands;
+    Command cmd;
+    cmd.format = Command::Format::Hex;
+    cmd.content = "AA 55 07 ${value:i16le*10}";
+    cmd.checksum = Checksum::Type::Xor8;
+    const auto id = commands.add(cmd);
+    QVERIFY(cmd.fill("value", -12.5, "-12.5"));
+    auto data = cmd.payload();
+    QCOMPARE(ControlFeedback::commandValue(data, &commands, id), QString("-12.5"));
+    data[data.size() - 1] ^= 1;
+    QVERIFY(ControlFeedback::commandValue(data, &commands, id).isEmpty());
+    cmd.format = Command::Format::Modbus;
+    cmd.content = "W06 40101 ${value}";
+    commands.update(0, cmd);
+    QCOMPARE(ControlFeedback::commandValue("W06 40101 37\n", &commands, id), QString("37"));
+    QVERIFY(ControlFeedback::commandValue("W06 40102 37\n", &commands, id).isEmpty());
+}
+
+void TestKnobTile::advancedVariableSettings()
+{
+    Automation::AutomationStore automation;
+    Automation::ProfileStore profiles(&automation, nullptr, nullptr);
+    struct EditableSlider : SliderTile { using SliderTile::SliderTile; using SliderTile::openSettings; } tile("速度", nullptr);
+    tile.setAutomationStore(&automation, &profiles);
+    auto config = settings();
+    config.insert("variable", "speed");
+    tile.loadJson({{"settings", config}});
+    QStringList errors;
+    QVERIFY(automation.load({{"variables", QJsonObject{{"speed", QJsonObject{{"static", true}, {"value", "0"}}}}}},
+                            nullptr, &errors));
+    auto binding = [&] { return tile.toJson().value("settings").toObject().value("variable").toString(); };
+    auto checkDialog = [&](bool bound) {
+        bool passed = false;
+        QTimer::singleShot(0, &tile, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto *toggle = dialog->findChild<QToolButton *>("advancedSettings");
+            auto *variable = dialog->findChild<QComboBox *>("sharedVariable");
+            if (toggle && variable && toggle->isChecked() == bound && variable->isVisible() == bound
+                && variable->currentData().toString() == binding()) {
+                toggle->click();
+                passed = variable->isVisible() != bound;
+            }
+            dialog->accept();
+        });
+        tile.openSettings();
+        QVERIFY(passed);
+    };
+    checkDialog(true);
+    QCOMPARE(binding(), QString("speed"));
+    QCOMPARE(profiles.create("other", nullptr), 1);
+    QVERIFY(profiles.switchTo(1).isEmpty());
+    checkDialog(true);
+    QCOMPARE(binding(), QString("speed"));
+    QVERIFY(profiles.switchTo(0).isEmpty());
+    QVERIFY(automation.load({}, nullptr, &errors));
+    QVERIFY(binding().isEmpty());
+    checkDialog(false);
+}
+
+void TestKnobTile::staticFeedbackSettings()
+{
+    ChannelStore channels(10);
+    channels.setStaticValues({{"目标转速", "rpm"}}, {42});
+    channels.setAlias(0, "别名");
+    struct EditableSlider : SliderTile { using SliderTile::SliderTile; using SliderTile::openSettings; } tile("速度", nullptr);
+    tile.setFeedbackStore(&channels);
+    tile.loadJson({{"settings", settings()}});
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        auto *feedback = dialog->findChild<QComboBox *>("feedbackChannel");
+        if (feedback)
+            feedback->setCurrentIndex(feedback->findText("目标转速"));
+        dialog->accept();
+    });
+    tile.openSettings();
+    QCOMPARE(tile.feedbackChannel(), QString("目标转速"));
+    QCOMPARE(tile.findChild<QDoubleSpinBox *>()->value(), 42.0);
+    KnobTile restored("旋钮", nullptr);
+    restored.loadJson(tile.toJson());
+    QCOMPARE(restored.feedbackChannel(), QString("目标转速"));
+    QCOMPARE(sent.count(), 0);
 }
 
 void TestKnobTile::sliderStillWorks()
