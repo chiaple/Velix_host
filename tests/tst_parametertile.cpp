@@ -252,26 +252,37 @@ void TestParameterTile::notes()
     QVERIFY(!tile.toJson().value("settings").toObject().value("notes").toObject().contains("Speed"));
 }
 
-// 最后几帧是空值(持续生成的 function 补的帧)：显示最近一个有效值，导出也用它
+// 连续丢帧超过缓冲容量仍保留显示，原始数据和导出不补值。
 void TestParameterTile::readErrors()
 {
     std::unique_ptr<ChannelStore> store(makeStore());
     ParameterTile tile(QStringLiteral("t"), store.get());
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"decimals", 1}}}});
     auto *table = tile.findChild<QTableWidget *>();
-    store->setReadErrors({"02 · 地址不存在", ""});
-    tile.refresh();
     auto *value = table->item(0, 2);
-    QCOMPARE(value->text(), QString("--"));
-    QVERIFY(value->toolTip().contains("02"));
-    QVERIFY(value->data(Qt::ForegroundRole).isValid());
-    QCOMPARE(table->item(1, 2)->text(), QString("1200.0"));
-    QCOMPARE(tile.exportValues().value("params").toArray().size(), 1);
-    store->setReadErrors({});
+    const auto color = value->data(Qt::ForegroundRole);
+    const auto tip = value->toolTip();
+    store->appendFrames({{NAN, NAN}});
+    QCOMPARE(store->displayValue(0, 0, 1), 1.5f);
+    QCOMPARE(store->displayValue(1, 0, 1), 1200.f);
+    store->setReadErrors({"超时", ""});
+    store->appendFrames(QList<QList<float>>(120, {NAN, 1250.f}));
     tile.refresh();
     QCOMPARE(value->text(), QString("1.5"));
-    QVERIFY(!value->toolTip().contains("02"));
-    QVERIFY(!value->data(Qt::ForegroundRole).isValid());
+    QCOMPARE(value->toolTip(), tip);
+    QCOMPARE(value->data(Qt::ForegroundRole), color);
+    QCOMPARE(table->item(1, 2)->text(), QString("1250.0"));
+    QVERIFY(std::isnan(store->latestValue(0)));
+    QVERIFY(std::isnan(store->displayValue(0, 1, 1)));
+    QCOMPARE(tile.exportValues().value("params").toArray().size(), 1);
+    store->setReadErrors({});
+    const float batch[] = {2.f, NAN, NAN, NAN};
+    store->appendFlatFrames(batch, 2, 2);
+    tile.refresh();
+    QCOMPARE(value->text(), QString("2.0"));
+    QCOMPARE(table->item(1, 2)->text(), QString("1250.0"));
+    store->clear();
+    QVERIFY(std::isnan(store->displayValue(0)));
 }
 
 void TestParameterTile::latestValidValue()

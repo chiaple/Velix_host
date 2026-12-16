@@ -187,7 +187,7 @@ void BarsView::paintEvent(QPaintEvent *)
         const ChannelStore::Channel &ch = m_store->channel(shown[i]);
         const double cx = left + column * (i + 0.5);
         const QRectF track(cx - barWidth / 2, top, barWidth, bottom - top);
-        const float value = m_store->valueBefore(shown[i], m_window->displayLag());
+        const float value = m_store->displayValue(shown[i], m_window->displayLag());
         const bool valid = std::isfinite(value);
         QColor color = ch.color.isValid() ? ch.color : pal.accent;
 
@@ -249,7 +249,7 @@ void BarsView::mouseMoveEvent(QMouseEvent *event)
     const auto &channel = m_store->channel(shown[index]);
     QToolTip::showText(event->globalPosition().toPoint(),
         QStringLiteral("%1 · CH%2\n%3 %4").arg(channel.name).arg(shown[index])
-            .arg(m_store->valueBefore(shown[index], m_window->displayLag()), 0, 'g', 6).arg(channel.unit), this);
+            .arg(m_store->displayValue(shown[index], m_window->displayLag()), 0, 'g', 6).arg(channel.unit), this);
 }
 
 // ---------- 控件 ----------

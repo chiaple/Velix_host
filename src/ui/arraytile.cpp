@@ -88,7 +88,7 @@ public:
         for (int i = 0; i < cellCount(); ++i) {
             const int channel = first + i;
             if (channel < m_store->count()) {
-                const float v = m_store->valueBefore(channel, lag ? lag() : 0);
+                const float v = m_store->displayValue(channel, lag ? lag() : 0);
                 values[i] = std::isfinite(v) ? double(v) : kNaN;
             }
         }

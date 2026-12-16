@@ -29,6 +29,8 @@ private slots:
     void saveAndLoad();
     void sliderStillWorks();
     void commandFeedback();
+    void speedFeedback();
+    void modbusFeedback();
     void otherCommandFormats();
     void staticFeedbackSettings();
     void advancedVariableSettings();
@@ -123,6 +125,64 @@ void TestKnobTile::saveAndLoad()
     QCOMPARE(other.findChild<QDoubleSpinBox *>()->value(), 37.0);
     QCOMPARE(other.findChild<KnobView *>()->value(), 37);
     QCOMPARE(sent.size(), 0);  // 读布局不发命令
+}
+
+void TestKnobTile::modbusFeedback()
+{
+    ModbusConfig config;
+    config.slave = 7;
+    config.addressBase = 1;
+    Modbus::Point speed;
+    speed.name = "转速";
+    speed.address = 5403;
+    config.points.append(speed);
+    CommandStore commands;
+    Command cmd;
+    cmd.format = Command::Format::Modbus;
+    cmd.content = "W06 5404 ${value}";
+    const auto id = commands.add(cmd);
+    SliderTile slider("speed", &commands);
+    slider.loadJson({{"settings", QJsonObject{{"commandId", id}, {"max", 1000}}}});
+    auto *box = slider.findChild<QDoubleSpinBox *>();
+    QSignalSpy sent(&slider, &Tile::commandRequested);
+    slider.syncCommand("W 5404 300\r\n", &config);
+    QCOMPARE(box->value(), 300.0);
+    slider.syncCommand("W06 @7 45404 400", &config);
+    QCOMPARE(box->value(), 400.0);
+    slider.syncCommand("W 转速 500", &config);
+    QCOMPARE(box->value(), 500.0);
+    for (const auto *line : {"W @8 5404 1", "W 5405 2", "W16 5404 3", "W05 5404 1", "W 5404 4,5",
+                             "R03 5404 1", "W 5404 2.5", "W 5404 4\nW 5404 3"})
+        slider.syncCommand(line, &config);
+    QCOMPARE(box->value(), 500.0);
+    config.addressBase = 0;
+    slider.syncCommand("W 45404 333", &config);
+    QCOMPARE(box->value(), 500.0);
+    slider.syncCommand("W 0x151C 0x12C", &config);
+    QCOMPARE(box->value(), 300.0);
+    QCOMPARE(ControlFeedback::commandValue("W06 5404 321", nullptr, {}, "W 5404 ${value}", &config), QString("321"));
+    QCOMPARE(ControlFeedback::commandValue("W05 0 1", nullptr, {}, "W 00001 ${value}", &config), QString("1"));
+    QVERIFY(ControlFeedback::commandValue("W 5404 300", &commands, id).isEmpty());
+    QCOMPARE(sent.count(), 0);
+}
+
+void TestKnobTile::speedFeedback()
+{
+    CommandStore commands;
+    Command speed;
+    speed.content = "speed ${value}";
+    const auto id = commands.add(speed);
+    SliderTile slider("speed", &commands);
+    slider.loadJson({{"settings", QJsonObject{{"commandId", id}, {"max", 1000}}}});
+    slider.show();
+    auto *box = slider.findChild<QDoubleSpinBox *>();
+    auto *track = slider.findChild<QSlider *>();
+    QVERIFY(box && track);
+    QSignalSpy sent(&slider, &Tile::commandRequested);
+    slider.syncCommand("speed 300\r\n");
+    QTRY_COMPARE(box->value(), 300.0);
+    QCOMPARE(track->value(), 300);
+    QCOMPARE(sent.count(), 0);
 }
 
 void TestKnobTile::commandFeedback()

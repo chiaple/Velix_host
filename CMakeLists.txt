@@ -520,6 +520,7 @@ qt_add_executable(appVelixHost
     src/ui/sendmenus.cpp
     src/ui/valuetile.h
     src/ui/valuetile.cpp
+    src/ui/gaugearc.h
     src/ui/gaugetile.h
     src/ui/gaugetile.cpp
     src/ui/attitudetile.h

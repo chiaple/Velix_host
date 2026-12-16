@@ -446,7 +446,6 @@ void ModbusSource::reportBlock(int block, const QString &error)
             m_pointErrors[index].clear();
         if (m_blockErrors.isEmpty())
             m_pointErrors.clear();
-        emit notice(tr("Modbus 读 %1 恢复正常").arg(blockRange(block)));
     } else {
         m_blockErrors.insert(block, error);
         if (previous.isEmpty())
@@ -457,7 +456,6 @@ void ModbusSource::reportBlock(int block, const QString &error)
         const auto detail = tr("读取失败 %1：%2").arg(range, error);
         for (int index : points)
             m_pointErrors[index] = detail;
-        emit notice(tr("Modbus 读 %1：%2").arg(range, error));
     }
     emit diagnosticsChanged();
 }

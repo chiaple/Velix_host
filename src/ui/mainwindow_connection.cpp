@@ -268,20 +268,17 @@ void MainWindow::updateConnectionIndicators()
     if (source) {
         updateReceiveStatus();
         m_brand->setToolTip(tr("已连接 %1，单击断开").arg(source->description()));
-        if (modbus)
-            m_brand->setToolTip(m_brand->toolTip() + QLatin1Char('\n') + m_stateLabel->toolTip());
     }
-    const bool connecting = waiting || (!source && connectingSource());
-    if (m_brand->property("connected").isValid() && m_brand->property("connected").toBool() == ready
+    // 顶部连接按钮只反映传输连接，轮询异常只在底栏提示。
+    const bool connecting = !source && connectingSource();
+    if (m_brand->property("connected").isValid() && m_brand->property("connected").toBool() == bool(source)
         && m_brand->property("connecting").toBool() == connecting
-        && m_brand->property("unresponsive").toBool() == offline
-        && m_brand->property("problem").toBool() == problem && m_stateLabel->property("waiting").toBool() == waiting)
+        && m_stateLabel->property("unresponsive").toBool() == offline
+        && m_stateLabel->property("problem").toBool() == problem && m_stateLabel->property("waiting").toBool() == waiting)
         return;
-    m_brand->setProperty("problem", problem);
     m_stateLabel->setProperty("problem", problem);
-    m_brand->setProperty("connected", ready);
+    m_brand->setProperty("connected", bool(source));
     m_brand->setProperty("connecting", connecting);
-    m_brand->setProperty("unresponsive", offline);
     m_stateLabel->setProperty("connected", ready);
     m_stateLabel->setProperty("waiting", waiting);
     m_stateLabel->setProperty("unresponsive", offline);
@@ -301,11 +298,7 @@ void MainWindow::updateBrandGlow()
     const bool connecting = m_brand->property("connecting").toBool();
 
     QString key;
-    if (m_brand->property("unresponsive").toBool())
-        key = QStringLiteral("danger");
-    else if (m_brand->property("problem").toBool())
-        key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("diagnostic");
-    else if (connected)
+    if (connected)
         key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("success");
     else if (connecting)
         key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("warning");

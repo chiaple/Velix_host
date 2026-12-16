@@ -27,6 +27,7 @@ class QUndoStack;
 class QTimer;
 class QToolButton;
 class ChannelStore;
+struct ModbusConfig;
 class QMenu;
 class FileStore;
 class FileBrowserTile;
@@ -177,7 +178,7 @@ signals:
     void presentRequested(bool on);  // 右键「全屏显示这一页」/「退出全屏」，主窗口去做
     void connectionStateChanged(const QJsonObject &state);
     // 设备发来的文字行、原始字节：主窗口发，插件控件收(见 PluginTile)
-    void manualCommandSent(const QByteArray &data);
+    void manualCommandSent(const QByteArray &data, const ModbusConfig *modbus = nullptr);
     void staticValueReceived(const QString &name, float value);
     void deviceTextReceived(const QString &line);
     void deviceBytesReceived(const QByteArray &data);

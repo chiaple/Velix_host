@@ -191,9 +191,9 @@ void SliderTile::clearMissingVariable()
     refreshToolTip();
 }
 
-void SliderTile::syncCommand(const QByteArray &data)
+void SliderTile::syncCommand(const QByteArray &data, const ModbusConfig *modbus)
 {
-    syncValue(ControlFeedback::commandValue(data, m_commands, m_commandId, m_command));
+    syncValue(ControlFeedback::commandValue(data, m_commands, m_commandId, m_command, modbus));
 }
 
 void SliderTile::syncValue(const QString &text)

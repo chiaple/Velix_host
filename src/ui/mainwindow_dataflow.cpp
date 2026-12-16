@@ -886,8 +886,9 @@ void MainWindow::connectSending()
                 m_console->countSent(written);
             if (written == bytes.size()) {
                 const auto lines = ControlFeedback::terminalLines(m_terminalLine, bytes);
+                const auto *modbus = qobject_cast<ModbusSource *>(source);
                 for (const auto &line : lines)
-                    emit m_workspace->manualCommandSent(line);
+                    emit m_workspace->manualCommandSent(line, modbus ? &modbus->config() : nullptr);
             } else {
                 m_terminalLine.clear();
             }

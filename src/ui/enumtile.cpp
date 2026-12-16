@@ -103,7 +103,7 @@ void EnumTile::refresh()
     QString raw;
     QString color;
     if (m_channel < m_store->count() && !m_store->channel(m_channel).samples.isEmpty()) {
-        const float value = m_store->valueBefore(m_channel, displayLag(), 1);
+        const float value = m_store->displayValue(m_channel, displayLag(), 1);
         if (std::isfinite(value)) {
             // 设备发的 2 传过来可能是 1.99999，先四舍五入再查表
             const qint64 key = std::llround(value);

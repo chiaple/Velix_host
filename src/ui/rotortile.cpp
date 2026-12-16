@@ -572,7 +572,7 @@ double RotorTile::electricalAngle(int channel) const
 {
     if (channel < 0 || channel >= m_store->count())
         return std::nan("");
-    const float value = m_store->valueBefore(channel, displayLag());
+    const float value = m_store->displayValue(channel, displayLag());
     if (!std::isfinite(value))
         return std::nan("");
     const double degrees = RotorAngle::toDegrees(double(value), m_settings.unit, m_settings.fullScale);
@@ -583,7 +583,7 @@ double RotorTile::displayedAngle(int channel) const
 {
     if (channel < 0 || channel >= m_store->count())
         return std::nan("");
-    const float value = m_store->valueBefore(channel, displayLag());
+    const float value = m_store->displayValue(channel, displayLag());
     if (!std::isfinite(value))
         return std::nan("");
     const double degrees = RotorAngle::toDegrees(double(value), m_settings.unit, m_settings.fullScale);

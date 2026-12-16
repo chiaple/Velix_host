@@ -508,21 +508,18 @@ void TestModbus::sourceWritesAndReportsErrors()
     source.write("hello");
     QVERIFY(notices.last().at(0).toString().contains(QStringLiteral("无法识别")));
 
-    // 设备不回：提示一次超时，值是空的
+    // 轮询异常由底栏诊断展示，采样仍为空，终端不刷屏。
     device.silent = true;
     const int before = int(bytes.size());
+    const auto noticeCount = notices.size();
     QTRY_VERIFY_WITH_TIMEOUT(bytes.size() >= before + 2, 3000);
     QVERIFY(std::isnan(floatsOf(bytes.last().at(0).toByteArray()).at(0)));
-    int timeouts = 0;
-    for (const QList<QVariant> &n : std::as_const(notices))
-        timeouts += n.at(0).toString().contains(QStringLiteral("超时")) ? 1 : 0;
-    QCOMPARE(timeouts, 2);  // 两段各一次，不重复刷
-    // 恢复：提示恢复正常
+    QVERIFY(source.pointErrors().value(0).contains(QStringLiteral("超时")));
     device.silent = false;
-    QTRY_VERIFY_WITH_TIMEOUT(notices.last().at(0).toString().contains(QStringLiteral("恢复正常")), 3000);
-    // 异常码
+    QTRY_COMPARE_WITH_TIMEOUT(source.failedPoints(), 0, 3000);
     device.exception = 2;
-    QTRY_VERIFY_WITH_TIMEOUT(notices.last().at(0).toString().contains(QStringLiteral("地址不存在")), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(source.pointErrors().value(0).contains(QStringLiteral("地址不存在")), 3000);
+    QCOMPARE(notices.size(), noticeCount);
     // 写的时候设备回异常码：给自动化 MODBUS FAIL，带上原因
     source.write("W 40101 8\n");
     QTRY_VERIFY_WITH_TIMEOUT(results.last().at(0).toString().startsWith(QStringLiteral("MODBUS FAIL 40101 8 ")), 3000);

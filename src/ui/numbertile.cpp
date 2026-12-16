@@ -51,9 +51,9 @@ NumberTile::NumberTile(const QString &title, Automation::AutomationStore *store,
     refresh();
 }
 
-void NumberTile::syncCommand(const QByteArray &data)
+void NumberTile::syncCommand(const QByteArray &data, const ModbusConfig *modbus)
 {
-    syncValue(ControlFeedback::commandValue(data, m_commands, m_commandId));
+    syncValue(ControlFeedback::commandValue(data, m_commands, m_commandId, {}, modbus));
 }
 
 void NumberTile::syncValue(const QString &text)

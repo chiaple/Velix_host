@@ -973,9 +973,9 @@ Tile *Workspace::createTile(const QString &typeName)
     // 同步所有打开页面上的绑定控件，跳过仍在撤销历史里的页面和控件。
     auto wireFeedback = [this](auto *control) {
         control->setFeedbackStore(m_store);
-        connect(this, &Workspace::manualCommandSent, control, [this, control](const QByteArray &data) {
+        connect(this, &Workspace::manualCommandSent, control, [this, control](const QByteArray &data, const ModbusConfig *modbus) {
             if (isOpenTile(control))
-                control->syncCommand(data);
+                control->syncCommand(data, modbus);
         });
         connect(this, &Workspace::staticValueReceived, control, [this, control](const QString &name, float value) {
             if (control->feedbackChannel() == name && isOpenTile(control))

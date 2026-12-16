@@ -47,6 +47,7 @@ public:
         // 静态通道(设备发「#VAL 模式=2」)：不在每帧里，变了才发一次，上位机记住这个值，每来一帧都补上。
         // 也算 virtualChannel(不占设备帧里的位置)
         bool staticChannel = false;
+        float lastDisplayValue = std::numeric_limits<float>::quiet_NaN();  // 仅设备通道实时显示，不写回采样
         float heldValue = std::numeric_limits<float>::quiet_NaN();
         bool stale = false;  // 上次连接 / 上次运行留下的值，这次设备还没发过
         qint64 updatedMs = 0;  // 设备最后一次发这个值的时刻(QDateTime 毫秒)；0 = 这次还没发过
@@ -107,9 +108,10 @@ public:
     float valueAt(int index, qint64 frameNumber) const;
     // 第 index 个通道最近一个有效值(往回最多找 lookback 帧)，都是空的返回 NaN。
     // 持续生成的 function 会在两帧设备数据之间自己补帧，设备通道在这些帧里是空的，只看最后一帧大多数时候是空值。
-    // 通道列表、参数表显示「当前值」用它
     float latestValue(int index, qsizetype lookback = 20000) const { return valueBefore(index, 0, lookback); }
-    // 去掉最新的 skipNewest 帧之后最近的一个有效值(暂停、往回翻看时数值类控件显示那一刻的值，见 TimeWindow::displayLag)
+    // 仅供显示：实时设备通道保持最后有效读数，回看时使用历史采样。
+    float displayValue(int index, qsizetype skipNewest = 0, qsizetype lookback = 20000) const;
+    // 去掉最新的 skipNewest 帧之后最近的一个有效值。
     float valueBefore(int index, qsizetype skipNewest, qsizetype lookback = 20000) const;
     // 按名字找通道，自动化(条件、算式 ch())用：先找显示的名字(改过名就是改的名字)，
     // 再找地址(Modbus 40001 这种)，最后找设备给的名字。所以写地址的流程，侧边栏改了名也照样找得到。找不到返回 -1

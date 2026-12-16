@@ -165,7 +165,7 @@ public:
 
 protected:
     // 读数值时最新的多少帧不算：实时是 0；暂停、往回翻看时跟示波器停在同一刻(TimeWindow::displayLag)。
-    // 读最新值的控件用 ChannelStore::valueBefore(通道, displayLag()) 代替 latestValue
+    // 读最新值的控件用 ChannelStore::displayValue(通道, displayLag()) 代替 latestValue
     qsizetype displayLag() const;
     bool isTimeFrozen() const;  // 示波器暂停了(或正滑回最新)：动画类控件(粒子)跟着停
 

@@ -264,18 +264,18 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
             });
             restoreUnit->setEnabled(store->channel(row).unit != store->channel(row).deviceUnit);
         }
-        // 设备现在发的路数后面、最近没有数据(数值那一列是「—」)的旧通道：一次去掉。
+        // 设备现在发的路数后面、最近没有新数据的旧通道：一次去掉。
         // 只去掉最后一个有数据的设备通道后面的，中间的空通道留着(去掉会让设备发的第几路对不上)
         menu.addSeparator();
         int keep = 0;
         for (int n = store->actualChannelCount() - 1; n >= 0 && keep == 0; --n) {
-            if (std::isfinite(store->latestValue(store->actualChannelIndex(n))))  // 跟数值那一列一样看最近 2 万帧
+            if (std::isfinite(store->latestValue(store->actualChannelIndex(n))))  // 只看最近 2 万帧的真实采样
                 keep = n + 1;
         }
         const int empty = store->actualChannelCount() - keep;
         QAction *trim = menu.addAction(tr("清理无数据的旧通道(%1 个)").arg(empty), store, [store, keep] { store->trimEmptyActualChannels(keep, 20000); });
         trim->setEnabled(empty > 0 && keep > 0);
-        trim->setToolTip(keep > 0 ? tr("设备发的最后一路(第 %1 路)后面、最近没有数据(数值是「—」)的通道；连上设备、收到数据后再用")
+        trim->setToolTip(keep > 0 ? tr("设备发的最后一路(第 %1 路)后面、最近 2 万帧没有有效采样的通道；连上设备、收到数据后再用")
                                         .arg(keep)
                                   : tr("尚未收到数据：请连接设备并收到数据后再使用"));
         // 通道方案：设备发「#ID 代号」时按代号记通道名(见 ChannelProfiles)

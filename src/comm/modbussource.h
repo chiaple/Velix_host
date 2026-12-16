@@ -66,6 +66,7 @@ public:
     const QStringList &pointErrors() const { return m_pointErrors; }
     const QString &commandError() const { return m_commandError; }
     QString diagnosticDetails() const;
+    const ModbusConfig &config() const { return m_config; }
     int station() const { return m_config.slave; }
 
     explicit ModbusSource(QObject *parent = nullptr);

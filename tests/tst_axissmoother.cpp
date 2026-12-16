@@ -4,12 +4,14 @@
 #include <cmath>
 
 #include "analysis/axissmoother.h"
+#include "ui/gaugearc.h"
 
 class TestAxisSmoother : public QObject
 {
     Q_OBJECT
 
 private slots:
+    void gaugeArc();
     void firstStepJumpsToTarget();
     void growsFasterThanShrinks();
     void sameResultAtAnyFrameRate();
@@ -20,6 +22,26 @@ private slots:
     void zoomSmootherAccumulatesAndSettles();
     void autoRangeTargetHysteresis();
 };
+
+void TestAxisSmoother::gaugeArc()
+{
+    GaugeArc arc;
+    arc.advance(0.2, 16, false);
+    QCOMPARE(arc.position(), 0.2);
+    QVERIFY(arc.advance(1, 16, false));
+    QVERIFY(arc.position() > 0.2 && arc.position() < 0.4);
+    const auto middle = arc.position();
+    arc.advance(0, 16, false);
+    QVERIFY(arc.position() > 0 && arc.position() < middle);
+    arc.advance(0, 224, false);
+    QCOMPARE(arc.position(), 0.0);
+    QVERIFY(!arc.advance(0, 16, false));
+    arc.advance(0.8, 16, true);
+    QCOMPARE(arc.position(), 0.8);
+    arc.reset();
+    arc.advance(2, 16, false);
+    QCOMPARE(arc.position(), 1.0);
+}
 
 void TestAxisSmoother::firstStepJumpsToTarget()
 {

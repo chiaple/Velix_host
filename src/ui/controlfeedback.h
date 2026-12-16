@@ -1,6 +1,7 @@
 #pragma once
 
 #include "automation/bytepattern.h"
+#include "comm/modbussource.h"
 #include "data/channelstore.h"
 #include "data/commandstore.h"
 
@@ -38,10 +39,37 @@ inline QString hexValue(const QByteArray &data, const Command &command)
     return ok && std::isfinite(value) ? fields.first().second : QString();
 }
 
+// 用同一份连接配置解析实际命令和填值后的模板。比较完整 PDU，避免跨站、跨地址或倍率不同的误同步。
+inline QString modbusValue(const QString &line, QString pattern, const ModbusConfig &config)
+{
+    using namespace Modbus;
+    const auto fields = pattern.split(QLatin1Char(' '));
+    const int valueIndex = fields.value(1).startsWith(QLatin1Char('@')) ? 3 : 2;
+    if (fields.value(valueIndex) != QLatin1String("${value}"))
+        return {};
+    QString error;
+    CommandRequest sent, bound;
+    if (!parseCommand(line, config.points, &sent, &error, config.addressBase)
+        || sent.kind != CommandRequest::Kind::Write || sent.value.contains(QLatin1Char(',')))
+        return {};
+    pattern.replace(QStringLiteral("${value}"), sent.value);
+    if (!parseCommand(pattern, config.points, &bound, &error, config.addressBase)
+        || bound.kind != CommandRequest::Kind::Write || bound.pdu != sent.pdu)
+        return {};
+    const auto station = [&](int id) { return id < 0 ? int(config.slave) : id; };
+    if (station(sent.slave) != station(bound.slave))
+        return {};
+    const QString value = sent.value.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)
+                              ? QString::number(sent.value.mid(2).toLongLong(nullptr, 16)) : sent.value;
+    if (sent.point.isBit())
+        return value.toDouble() != 0 ? QStringLiteral("1") : QStringLiteral("0");
+    return value;
+}
+
 // 只接受含一个数值占位符的完整文本指令。允许空格和制表符数量不同，
 // 不把另一条命令里的子串、二进制数据或非有限值当成设定值。
 inline QString commandValue(const QByteArray &data, const CommandStore *commands,
-                            const QString &id, const QString &custom = {})
+                            const QString &id, const QString &custom = {}, const ModbusConfig *modbus = nullptr)
 {
     QString pattern = custom;
     if (!id.isEmpty()) {
@@ -61,6 +89,8 @@ inline QString commandValue(const QByteArray &data, const CommandStore *commands
         return {};
     line = line.simplified();
     pattern = pattern.simplified();
+    if (modbus)
+        return modbusValue(line, pattern, *modbus);
     const auto pos = pattern.indexOf(token);
     const QString prefix = pattern.left(pos);
     const QString suffix = pattern.mid(pos + token.size());

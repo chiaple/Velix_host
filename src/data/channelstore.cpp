@@ -55,7 +55,11 @@ void ChannelStore::appendFrames(const QList<QList<float>> &frames)
     for (const QList<float> &frame : frames) {
         // 实际通道直接 push 真实值(缺路补 NaN)，不再先 push NaN 再 setAt 写两遍
         for (int i = 0; i < actualCount; ++i) {
-            m_channels[size_t(m_actualIndices[size_t(i)])].samples.push(i < frame.size() ? frame[i] : kNaN);
+            auto &channel = m_channels[size_t(m_actualIndices[size_t(i)])];
+            const float value = i < frame.size() ? frame[i] : kNaN;
+            channel.samples.push(value);
+            if (std::isfinite(value))
+                channel.lastDisplayValue = value;
         }
         if (hasVirtual) {
             for (Channel &channel : m_channels) {
@@ -75,8 +79,17 @@ void ChannelStore::appendFlatFrames(const float *data, int frameCount, int chann
     ensureChannels(int(qMin<qsizetype>(channels, kMaxChannels)));
     const int actualCount = actualChannelCount();
     const int copyCols = qMin(actualCount, channels);
-    for (int i = 0; i < copyCols; ++i)
-        m_channels[size_t(m_actualIndices[size_t(i)])].samples.pushStrided(data + i, frameCount, channels);
+    for (int i = 0; i < copyCols; ++i) {
+        auto &channel = m_channels[size_t(m_actualIndices[size_t(i)])];
+        channel.samples.pushStrided(data + i, frameCount, channels);
+        for (int row = frameCount - 1; row >= 0; --row) {
+            const float value = data[qsizetype(row) * channels + i];
+            if (std::isfinite(value)) {
+                channel.lastDisplayValue = value;
+                break;
+            }
+        }
+    }
     for (int i = copyCols; i < actualCount; ++i)
         m_channels[size_t(m_actualIndices[size_t(i)])].samples.pushConstant(kNaN, frameCount);
     if (int(m_channels.size()) > actualCount) {
@@ -421,8 +434,10 @@ void ChannelStore::setCapacity(qsizetype capacity)
 
 void ChannelStore::clear()
 {
-    for (Channel &channel : m_channels)
+    for (Channel &channel : m_channels) {
         channel.samples.clear();
+        channel.lastDisplayValue = kNaN;
+    }
     m_totalFrames = 0;
     emit dataCleared();
     emit channelsChanged();
@@ -543,6 +558,7 @@ void ChannelStore::setAddresses(const QStringList &addresses)
     m_addresses = addresses;
     for (int n = 0; n < actualChannelCount(); ++n) {
         const int slot = actualChannelIndex(n);
+        m_channels[size_t(slot)].lastDisplayValue = kNaN;
         m_channels[size_t(slot)].generatedName.clear();
         m_channels[size_t(slot)].addressLabel.clear();
         m_channels[size_t(slot)].address = m_addresses.value(n, defaultAddress(n));
@@ -592,6 +608,17 @@ int ChannelStore::findChannel(const QString &key) const
         m_nameIndexValid = true;
     }
     return m_nameIndex.value(key, -1);
+}
+
+float ChannelStore::displayValue(int index, qsizetype skipNewest, qsizetype lookback) const
+{
+    // 只对实时设备通道保持读数。历史回看和计算仍使用真实采样。
+    if (skipNewest == 0 && index >= 0 && index < count()) {
+        const auto &channel = m_channels[size_t(index)];
+        if (!channel.virtualChannel && std::isfinite(channel.lastDisplayValue))
+            return channel.lastDisplayValue;
+    }
+    return valueBefore(index, skipNewest, lookback);
 }
 
 float ChannelStore::valueBefore(int index, qsizetype skipNewest, qsizetype lookback) const

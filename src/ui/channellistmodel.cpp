@@ -324,7 +324,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
                 return tr("已停用");
             if (m_previewCount && !channel.virtualChannel)
                 return QStringLiteral("—");
-            const float value = m_store->latestValue(channelRow);
+            const float value = m_store->displayValue(channelRow);
             if (!std::isfinite(value))
                 return QStringLiteral("—");
             return QString::number(value, 'g', 6);

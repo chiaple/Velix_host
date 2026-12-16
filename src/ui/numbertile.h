@@ -5,6 +5,7 @@
 class QLineEdit;
 class CommandStore;
 class ChannelStore;
+struct ModbusConfig;
 class FileStore;
 namespace Automation { class AutomationStore; class ProfileStore; }
 
@@ -22,7 +23,7 @@ public:
     void setFileStore(const FileStore *files);
     void setFeedbackStore(const ChannelStore *store) { m_feedbackStore = store; }
     const QString &feedbackChannel() const { return m_feedbackChannel; }
-    void syncCommand(const QByteArray &data);
+    void syncCommand(const QByteArray &data, const ModbusConfig *modbus = nullptr);
     void syncValue(const QString &text);
 
     QString typeName() const override { return QStringLiteral("number"); }

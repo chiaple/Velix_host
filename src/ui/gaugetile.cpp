@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -17,6 +18,7 @@
 #include <cmath>
 
 #include "data/channelstore.h"
+#include "ui/gaugearc.h"
 #include "ui/plotstyle.h"
 #include "ui/theme.h"
 
@@ -55,6 +57,8 @@ public:
 
     // 现在显示的内容(每次刷新更新)
     bool hasValue = false;
+    GaugeArc arc;
+    QElapsedTimer clock;
     double value = 0.0;
     QString name;
     QString unit;
@@ -111,7 +115,7 @@ protected:
         const bool alarm = hasValue && warnEnabled && value >= warn;
         const QColor fill = alarm ? dangerColor() : color;
         if (hasValue) {
-            const double f = fraction(value);
+            const double f = arc.position();
             if (f > 0.001) {
                 painter.setPen(QPen(fill, ring, Qt::SolidLine, Qt::RoundCap));
                 painter.drawArc(arcRect, int(kStartDeg * 16), int(-f * kSweepDeg * 16));
@@ -229,6 +233,8 @@ GaugeTile::GaugeTile(const QString &title, ChannelStore *store, QWidget *parent)
     setContent(m_view);
 
     m_timer = new QTimer(this);
+    m_timer->setTimerType(Qt::PreciseTimer);
+    connect(store, &ChannelStore::dataCleared, this, [this] { m_view->arc.reset(); });
     m_timer->setInterval(16);  // 约 60 次 / 秒，跟屏幕刷新一样快；仅可见时运行，值没变就不重画
     connect(m_timer, &QTimer::timeout, this, &GaugeTile::refresh);
     refresh();
@@ -237,6 +243,7 @@ GaugeTile::GaugeTile(const QString &title, ChannelStore *store, QWidget *parent)
 void GaugeTile::showEvent(QShowEvent *event)
 {
     Tile::showEvent(event);
+    m_view->arc.reset();
     refresh();
     if (m_timer)
         m_timer->start();
@@ -254,12 +261,19 @@ void GaugeTile::refresh()
     const int channel = m_view->channel;
     if (channel < m_store->count() && !m_store->channel(channel).samples.isEmpty()) {
         const ChannelStore::Channel &data = m_store->channel(channel);
-        const double value = m_store->valueBefore(channel, displayLag(), 1);
+        const double value = m_store->displayValue(channel, displayLag(), 1);
         const bool finite = std::isfinite(value);
         const QColor color = data.color.isValid() ? data.color : m_view->color;
-        // 数据没变(断开、暂停或持续 NaN)就不重画，避免每秒 60 次空刷
+        const auto elapsed = m_view->clock.isValid() ? m_view->clock.restart() : 0;
+        if (!m_view->clock.isValid())
+            m_view->clock.start();
+        if (!finite)
+            m_view->arc.reset();
+        const double span = m_view->maximum - m_view->minimum;
+        const bool moving = finite && m_view->arc.advance(span > 0 ? (value - m_view->minimum) / span : 0,
+                                                          qMin<qint64>(elapsed, 48), isTimeFrozen());
         const bool sameValue = finite ? (m_view->hasValue && value == m_view->value) : !m_view->hasValue;
-        if (sameValue && m_view->name == data.name && m_view->unit == data.unit && m_view->color == color)
+        if (!moving && sameValue && m_view->name == data.name && m_view->unit == data.unit && m_view->color == color)
             return;
         m_view->hasValue = finite;
         m_view->value = finite ? value : 0.0;
@@ -267,6 +281,7 @@ void GaugeTile::refresh()
         m_view->unit = data.unit;
         m_view->color = color;
     } else {
+        m_view->arc.reset();
         const QString name = channel < m_store->count() ? m_store->channel(channel).name
                                                         : QStringLiteral("CH%1").arg(channel);
         if (!m_view->hasValue && m_view->name == name && m_view->unit.isEmpty())
@@ -353,6 +368,7 @@ void GaugeTile::openSettings()
     m_view->warnEnabled = warnEnabled->isChecked();
     m_view->warn = warn->value();
     m_view->decimals = decimals->value();
+    m_view->arc.reset();
     refresh();
     m_view->update();  // 量程、警戒值变了：值没变也要重画
 }
@@ -374,6 +390,7 @@ void GaugeTile::loadSettings(const QJsonObject &settings)
     m_view->warnEnabled = settings.value("warnEnabled").toBool(false);
     m_view->warn = settings.value("warn").toDouble(0.8);
     m_view->decimals = qBound(0, settings.value("decimals").toInt(3), 6);
+    m_view->arc.reset();
     refresh();
     m_view->update();
 }
@@ -381,6 +398,8 @@ void GaugeTile::loadSettings(const QJsonObject &settings)
 // 删了 / 插了一个 function 通道：记着的编号跟着挪。正好删的是自己的通道时编号不动(这类控件总得指着一个通道)
 void GaugeTile::channelRemoved(int index)
 {
+    if (index == m_view->channel)
+        m_view->arc.reset();
     m_view->channel = afterRemoval(m_view->channel, index, m_view->channel);
     update();
 }

@@ -5,6 +5,7 @@
 struct Command;
 class CommandStore;
 class ChannelStore;
+struct ModbusConfig;
 class QDoubleSpinBox;
 class QAbstractSlider;
 class QBoxLayout;
@@ -33,7 +34,7 @@ public:
 
     void setFeedbackStore(const ChannelStore *store) { m_feedbackStore = store; }
     const QString &feedbackChannel() const { return m_feedbackChannel; }
-    void syncCommand(const QByteArray &data);
+    void syncCommand(const QByteArray &data, const ModbusConfig *modbus = nullptr);
     void syncValue(const QString &text);
 
     QString typeName() const override { return QStringLiteral("slider"); }

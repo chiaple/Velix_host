@@ -374,21 +374,9 @@ void ParameterTile::refresh()
     const QSignalBlocker blocker(m_table);  // 这里是程序改文字，不是用户填了要写入的值
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
-        const float value = m_store->valueBefore(m_listed.at(row), displayLag());  // 暂停时跟示波器停在同一刻
+        const float value = m_store->displayValue(m_listed.at(row), displayLag());  // 暂停时跟示波器停在同一刻
         QTableWidgetItem *item = m_table->item(row, ValueColumn);
-        // 历史回看保留当时的值。实时读失败时不能把上一次成功的数值当成当前值。
-        const auto error = displayLag() == 0 ? m_store->readError(m_listed.at(row)) : QString();
-        const QString text = error.isEmpty() ? formatValue(double(value), m_format, m_decimals) : QStringLiteral("--");
-        if (item && item->data(Qt::UserRole).toString() != error) {
-            item->setData(Qt::UserRole, error);
-            if (error.isEmpty()) {
-                item->setData(Qt::ForegroundRole, QVariant());
-                item->setToolTip(m_readOnly ? QString() : tr("双击这一格填要写入的值，按回车发送"));
-            } else {
-                item->setForeground(Theme::color(QStringLiteral("danger")));
-                item->setToolTip(error);
-            }
-        }
+        const QString text = formatValue(double(value), m_format, m_decimals);
         if (item && item->text() != text)
             item->setText(text);
         if (QTableWidgetItem *name = m_table->item(row, NameColumn)) {

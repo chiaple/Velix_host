@@ -2002,7 +2002,7 @@ void AttitudeTile::refresh()
             *ok = false;
             return 0.0;
         }
-        const float value = m_store->valueBefore(channel, displayLag(), 1);
+        const float value = m_store->displayValue(channel, displayLag(), 1);
         if (!std::isfinite(value)) {
             *ok = false;
             return 0.0;

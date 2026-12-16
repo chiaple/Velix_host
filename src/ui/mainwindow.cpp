@@ -1511,8 +1511,10 @@ void MainWindow::sendToDevice(const QByteArray &data)
 
 void MainWindow::sendManual(const QByteArray &data, const QString &shown)
 {
-    if (confirmManualSend(shown) && sendBytes(data, shown))
-        emit m_workspace->manualCommandSent(data);
+    if (confirmManualSend(shown) && sendBytes(data, shown)) {
+        const auto *modbus = qobject_cast<ModbusSource *>(activeSource());
+        emit m_workspace->manualCommandSent(data, modbus ? &modbus->config() : nullptr);
+    }
 }
 
 // 流程正在等设备回复时，手动插一条命令可能让设备回别的东西，流程就等不到了。

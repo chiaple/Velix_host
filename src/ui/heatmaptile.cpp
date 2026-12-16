@@ -272,7 +272,7 @@ void HeatmapView::paintEvent(QPaintEvent *)
         painter.setPen(pal.text);
         painter.drawText(QRectF(4, line.top(), std::max(0.0, nameWidth - 8), line.height()), Qt::AlignLeft | Qt::AlignVCenter,
                          metrics.elidedText(ch.name, Qt::ElideRight, nameWidth - 8));
-        const float latest = m_store->valueBefore(shown[r], m_window->displayLag());
+        const float latest = m_store->displayValue(shown[r], m_window->displayLag());
         const bool high = std::isfinite(latest) && row.valid && levelOf(ratio(latest)) >= 3;
         painter.setPen(high ? pal.accent : pal.text);
         painter.drawText(QRectF(gridRight + 4, line.top(), std::max(0.0, width() - gridRight - 4), line.height()),
@@ -298,7 +298,7 @@ void HeatmapView::mouseMoveEvent(QMouseEvent *event)
     const auto &channel = m_store->channel(shown[row]);
     QToolTip::showText(event->globalPosition().toPoint(),
         QStringLiteral("%1 · CH%2\n%3 %4").arg(channel.name).arg(shown[row])
-            .arg(m_store->valueBefore(shown[row], m_window->displayLag()), 0, 'g', 6).arg(channel.unit), this);
+            .arg(m_store->displayValue(shown[row], m_window->displayLag()), 0, 'g', 6).arg(channel.unit), this);
 }
 
 // ---------- 控件 ----------
