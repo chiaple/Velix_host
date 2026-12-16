@@ -39,6 +39,8 @@ public:
     void refreshConfig();
     bool autoApprove() const;
     void setAutoApprove(bool enabled);
+    // 根据本地小时（0-23）返回欢迎页问候语
+    static QString greetingForHour(int hour);
 
 signals:
     void configureRequested();
@@ -54,6 +56,7 @@ private:
     void executePendingTool(const Ai::ToolCall &call, Ai::ToolDone done);
     void finishPendingTool(const Ai::ToolCall &call, const QString &resultText, bool ok);
     void clearConversation();       // 清掉界面上的卡片和进行中的状态(不删除记录)
+    void updateWelcomeGreeting();
     void newConversation();
     void openConversation(const QString &id);
     void renameConversation();
@@ -111,6 +114,7 @@ private:
     QWidget *m_chatBody = nullptr;
     QVBoxLayout *m_chatLayout = nullptr;
     QWidget *m_welcome = nullptr;
+    QLabel *m_welcomeTitle = nullptr;
     QWidget *m_streamingBody = nullptr;  // 这一轮回复正在写入的正文容器(回复结束后置空)
     // 正在逐字显示的正文容器(回复结束后可能还没显示完)
     QWidget *m_revealBody = nullptr;

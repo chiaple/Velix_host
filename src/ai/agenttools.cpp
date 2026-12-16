@@ -29,6 +29,7 @@
 #include "automation/profilestore.h"
 #include "automation/rule.h"
 #include "automation/variables.h"
+#include "comm/checksum.h"
 #include "comm/customprotocol.h"
 #include "comm/customprotocolstore.h"
 #include "data/channelprofiles.h"
@@ -188,6 +189,46 @@ QString describeAction(const ToolCall &call)
     if (call.name == QLatin1String("run_flow")) {
         return QObject::tr("启动自动化流程「%1」").arg(call.arguments.value(QStringLiteral("flow_id")).toString());
     }
+    if (call.name == QLatin1String("manage_channels")) {
+        const QString action = call.arguments.value(QStringLiteral("action")).toString();
+        const QString profileId = call.arguments.value(QStringLiteral("profile_id")).toString();
+        if (action == QLatin1String("select_channel_profile_auto"))
+            return QObject::tr("切换通道模板为自动模式（按设备 #ID 匹配）");
+        if (action == QLatin1String("save_channel_profile"))
+            return QObject::tr("将当前通道保存为模板「%1」").arg(profileId);
+        if (action == QLatin1String("set_channel_profile_device_id"))
+            return QObject::tr("设置通道模板「%1」的匹配 #ID 为「%2」")
+                .arg(profileId, call.arguments.value(QStringLiteral("device_id")).toString());
+        if (action == QLatin1String("copy_channel_profile"))
+            return QObject::tr("复制通道模板「%1」为「%2」")
+                .arg(profileId, call.arguments.value(QStringLiteral("new_name")).toString());
+        if (action == QLatin1String("export_channel_profile"))
+            return QObject::tr("导出通道模板「%1」").arg(profileId);
+        if (action == QLatin1String("import_channel_profile"))
+            return QObject::tr("导入通道模板");
+    }
+    if (call.name == QLatin1String("control_connection")
+        && call.arguments.value(QStringLiteral("action")).toString() == QLatin1String("reset_modbus_stats")) {
+        return QObject::tr("清零 Modbus 通信统计");
+    }
+    if (call.name == QLatin1String("control_ui_and_settings")) {
+        const QString action = call.arguments.value(QStringLiteral("action")).toString();
+        if (action == QLatin1String("check_updates")) return QObject::tr("检查软件更新");
+        if (action == QLatin1String("list_plugins")) return QObject::tr("查看已加载插件与状态");
+        if (action == QLatin1String("set_plugin_disabled"))
+            return QObject::tr("%1插件：%2")
+                .arg(call.arguments.value(QStringLiteral("enabled")).toBool(true) ? QObject::tr("停用") : QObject::tr("启用"),
+                     call.arguments.value(QStringLiteral("path")).toString());
+        if (action == QLatin1String("list_shortcuts")) return QObject::tr("查看全局快捷键设置");
+        if (action == QLatin1String("set_shortcut"))
+            return QObject::tr("设置快捷键「%1」为「%2」")
+                .arg(call.arguments.value(QStringLiteral("id")).toString(),
+                     call.arguments.value(QStringLiteral("key")).toString());
+        if (action == QLatin1String("reset_shortcuts")) return QObject::tr("恢复全部默认快捷键");
+        if (action == QLatin1String("list_languages")) return QObject::tr("查看界面语言列表");
+        if (action == QLatin1String("set_language"))
+            return QObject::tr("设置界面语言为「%1」（重启后生效）").arg(call.arguments.value(QStringLiteral("code")).toString());
+    }
     if (call.name == QLatin1String("http_request")) {
         const QString method = call.arguments.value(QStringLiteral("method")).toString(QStringLiteral("GET")).toUpper();
         const QString url = call.arguments.value(QStringLiteral("url")).toString();
@@ -265,6 +306,22 @@ QList<ToolSpec> defaultTools()
             makeSchema({}),
             false,
         },
+        {
+            QStringLiteral("compute_checksum"),
+            QStringLiteral("Compute CRC/checksum (1-64 bit, 21 presets or custom CrcSpec) on hex bytes, UTF-8 text, or a local/file-area file, and optionally compare against an expected value."),
+            makeSchema({
+                {QStringLiteral("preset"), stringProp(QStringLiteral("Preset name such as CRC-32, CRC-16/MODBUS, CRC-8 (default CRC-32)"))},
+                {QStringLiteral("spec"), objProp(QStringLiteral("Optional custom CrcSpec JSON {width, poly, init, xorOut, refIn, refOut} (used when preset is omitted/empty)"))},
+                {QStringLiteral("hex"), stringProp(QStringLiteral("Hex bytes string (e.g. 'AA 55 01 02')"))},
+                {QStringLiteral("text"), stringProp(QStringLiteral("UTF-8 text input"))},
+                {QStringLiteral("file_path"), stringProp(QStringLiteral("Local file path on disk"))},
+                {QStringLiteral("file_id"), stringProp(QStringLiteral("File area ID, name, or tag"))},
+                {QStringLiteral("range"), objProp(QStringLiteral("Optional ByteRange JSON {start, end, excludeTail}"))},
+                {QStringLiteral("output"), objProp(QStringLiteral("Optional OutputFormat JSON {base:'hex'|'dec'|'bin', bigEndian, prefix, uppercase}"))},
+                {QStringLiteral("expected"), stringProp(QStringLiteral("Optional expected checksum text to compare against"))},
+            }),
+            false,
+        },
 
         // ---- 工作台页面与控件操控 ----
         {
@@ -301,7 +358,7 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("y"), intProp(QStringLiteral("Grid row y (>=0)"))},
                 {QStringLiteral("w"), intProp(QStringLiteral("Grid width w (columns)"))},
                 {QStringLiteral("h"), intProp(QStringLiteral("Grid height h (rows of 5px)"))},
-                {QStringLiteral("settings"), objProp(QStringLiteral("Tile settings JSON object (for add/update; merged into existing settings unless merge=false)"))},
+                {QStringLiteral("settings"), objProp(QStringLiteral("Tile settings JSON object (for add/update; merged into existing settings unless merge=false). For video tiles, settings.subtitle supports {path, track, offsetMs, resetOffset}."))},
                 {QStringLiteral("merge"), boolProp(QStringLiteral("For update: true to merge settings keys (default true), false to replace"))},
                 {QStringLiteral("placements"), arrProp(QStringLiteral("For arrange: array of {tile: indexOrTitle, x, y, w, h}"))},
                 {QStringLiteral("preset"), stringProp(QStringLiteral("For arrange without placements: grid | left_right | top_bottom | focus_first"))},
@@ -312,9 +369,9 @@ QList<ToolSpec> defaultTools()
         // ---- 连接、协议与指令发送 ----
         {
             QStringLiteral("control_connection"),
-            QStringLiteral("Control device connection and data protocol. action: connect | disconnect | configure | set_protocol."),
+            QStringLiteral("Control device connection and data protocol. action: connect | disconnect | configure | set_protocol | reset_modbus_stats."),
             makeSchema({
-                {QStringLiteral("action"), stringProp(QStringLiteral("One of: connect, disconnect, configure, set_protocol"))},
+                {QStringLiteral("action"), stringProp(QStringLiteral("One of: connect, disconnect, configure, set_protocol, reset_modbus_stats"))},
                 {QStringLiteral("kind"), stringProp(QStringLiteral("Connection kind (e.g. serial, simulated, tcpClient, tcpServer, udp, websocket, mqtt, modbus, rtt, memory, can, canbus, ssh, csv, replay)"))},
                 {QStringLiteral("settings"), objProp(QStringLiteral("Connection panel settings JSON patch (merged into target panel). Modbus addressBase is 0 or 1 for decimal command targets. Stored points[].address always uses zero-based protocol offsets."))},
                 {QStringLiteral("protocol"), stringProp(QStringLiteral("Protocol key: auto | justfloat | text | custom:<name> | plugin:<type>"))},
@@ -431,7 +488,7 @@ QList<ToolSpec> defaultTools()
         {
             QStringLiteral("manage_channels"),
             QStringLiteral("Manage channels, aliases, units, static channels, data clearing, and channel profiles. "
-                           "action: rename | set_unit | clear_data | trim_empty | remove_virtual | remove_all_static | set_static | switch_channel_profile | remove_channel_profile."),
+                           "action: rename | set_unit | clear_data | trim_empty | remove_virtual | remove_all_static | set_static | switch_channel_profile | select_channel_profile_auto | save_channel_profile | set_channel_profile_device_id | copy_channel_profile | export_channel_profile | import_channel_profile | remove_channel_profile."),
             makeSchema({
                 {QStringLiteral("action"), stringProp(QStringLiteral("Action name"))},
                 {QStringLiteral("channel"), stringProp(QStringLiteral("Channel index or name/address"))},
@@ -439,7 +496,11 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("unit"), stringProp(QStringLiteral("New unit (empty restores default)"))},
                 {QStringLiteral("value"), numProp(QStringLiteral("Numeric value for set_static"))},
                 {QStringLiteral("keep"), intProp(QStringLiteral("For trim_empty: keep first N actual channels"))},
-                {QStringLiteral("profile_id"), stringProp(QStringLiteral("Channel profile ID"))},
+                {QStringLiteral("profile_id"), stringProp(QStringLiteral("Channel profile name or #ID"))},
+                {QStringLiteral("device_id"), stringProp(QStringLiteral("Optional #ID matched by channel profile"))},
+                {QStringLiteral("new_name"), stringProp(QStringLiteral("Target name for copy_channel_profile"))},
+                {QStringLiteral("path"), stringProp(QStringLiteral("Optional JSON file path for export_channel_profile / import_channel_profile"))},
+                {QStringLiteral("template_json"), objProp(QStringLiteral("Inline template JSON for import_channel_profile"))},
             }, {QStringLiteral("action")}),
             true,
         },
@@ -541,20 +602,23 @@ QList<ToolSpec> defaultTools()
         },
         {
             QStringLiteral("control_ui_and_settings"),
-            QStringLiteral("Control UI layout/appearance and application settings. "
-                           "action: set_theme | switch_sidebar_tab | set_sidebar_collapsed | set_workspace_collapsed | set_presenting | reveal_console | set_buffer_frames | set_smoothing | set_help_text | set_server_bridge | export_config | import_config."),
+            QStringLiteral("Control UI layout/appearance and application settings (excluding sensitive credentials/API keys). "
+                           "action: set_theme | switch_sidebar_tab | set_sidebar_collapsed | set_workspace_collapsed | set_presenting | reveal_console | set_buffer_frames | set_smoothing | set_help_text | set_server_bridge | export_config | import_config | check_updates | list_plugins | set_plugin_disabled | list_shortcuts | set_shortcut | reset_shortcuts | list_languages | set_language."),
             makeSchema({
                 {QStringLiteral("action"), stringProp(QStringLiteral("Action name"))},
                 {QStringLiteral("mode"), stringProp(QStringLiteral("Theme mode: dark | light | system"))},
                 {QStringLiteral("settings"), objProp(QStringLiteral("JSON settings patch for set_theme or set_server_bridge"))},
                 {QStringLiteral("tab"), stringProp(QStringLiteral("Sidebar tab: channels | commands | automation | files | ai (or 0-4)"))},
-                {QStringLiteral("enabled"), boolProp(QStringLiteral("Boolean flag for collapse / presenting / help_text / enabled"))},
+                {QStringLiteral("enabled"), boolProp(QStringLiteral("Boolean flag for collapse / presenting / help_text / enabled / set_plugin_disabled"))},
                 {QStringLiteral("frames"), intProp(QStringLiteral("For set_buffer_frames (1000-10000000)"))},
                 {QStringLiteral("timeline"), boolProp(QStringLiteral("For set_smoothing"))},
                 {QStringLiteral("axis"), boolProp(QStringLiteral("For set_smoothing"))},
                 {QStringLiteral("max_fps"), intProp(QStringLiteral("For set_smoothing waveform max FPS"))},
-                {QStringLiteral("path"), stringProp(QStringLiteral("File path for export_config / import_config"))},
+                {QStringLiteral("path"), stringProp(QStringLiteral("File path for export_config / import_config / set_plugin_disabled"))},
                 {QStringLiteral("parts"), arrProp(QStringLiteral("Optional parts: appearance, workspace, pageTemplates, channels, channelSend, functions, commands, flows, protocols, connection, console, fileArea, assistant, preferences. Import fileArea only when explicitly listed. Credentials and terminal history are excluded."))},
+                {QStringLiteral("id"), stringProp(QStringLiteral("Shortcut action ID for set_shortcut"))},
+                {QStringLiteral("key"), stringProp(QStringLiteral("Key sequence string for set_shortcut (empty clears shortcut)"))},
+                {QStringLiteral("code"), stringProp(QStringLiteral("Language code for set_language (e.g. 'zh', 'en')"))},
             }, {QStringLiteral("action")}),
             true,
         },
@@ -606,6 +670,7 @@ QString toolDisplayTitle(const QString &name)
     if (name == QLatin1String("get_automation_overview")) return QObject::tr("读取自动化方案");
     if (name == QLatin1String("validate_flow_code")) return QObject::tr("校验流程代码");
     if (name == QLatin1String("get_functions_and_protocols")) return QObject::tr("读取函数与协议");
+    if (name == QLatin1String("compute_checksum")) return QObject::tr("计算校验值");
     if (name == QLatin1String("manage_workspace_page")) return QObject::tr("管理工作台页面");
     if (name == QLatin1String("manage_workspace_tile")) return QObject::tr("调整工作台控件");
     if (name == QLatin1String("control_connection")) return QObject::tr("控制设备连接与协议");
@@ -943,6 +1008,81 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
             out.insert(QStringLiteral("channelSendProfiles"), host.listChannelSendProfiles());
         if (host.channelProfiles)
             out.insert(QStringLiteral("channelProfiles"), host.channelProfiles->toJson());
+        return {true, prettyJson(out)};
+    }
+
+    // 8b. CRC / 校验计算与期望值比对
+    if (name == QLatin1String("compute_checksum")) {
+        Checksum::Settings cfg;
+        const QString preset = args.contains(QStringLiteral("preset"))
+                                   ? args.value(QStringLiteral("preset")).toString().trimmed()
+                                   : QStringLiteral("CRC-32");
+        if (!preset.isEmpty()) {
+            Checksum::CrcSpec spec;
+            if (!Checksum::findPreset(preset, &spec))
+                return {false, QStringLiteral("Unknown checksum preset: %1").arg(preset)};
+            cfg.preset = preset;
+            cfg.spec = spec;
+        } else if (args.value(QStringLiteral("spec")).isObject()) {
+            QString err;
+            if (!Checksum::specFromJson(args.value(QStringLiteral("spec")).toObject(), &cfg.spec, &err))
+                return {false, err.isEmpty() ? QStringLiteral("Invalid custom CrcSpec.") : err};
+            cfg.preset.clear();
+        }
+        if (args.value(QStringLiteral("range")).isObject())
+            cfg.range = Checksum::ByteRange::fromJson(args.value(QStringLiteral("range")).toObject());
+        if (args.value(QStringLiteral("output")).isObject())
+            cfg.output = Checksum::OutputFormat::fromJson(args.value(QStringLiteral("output")).toObject());
+        const Checksum::CrcSpec spec = cfg.effectiveSpec();
+
+        QString sourcePath = args.value(QStringLiteral("file_path")).toString().trimmed();
+        const QString fileId = args.value(QStringLiteral("file_id")).toString().trimmed();
+        if (sourcePath.isEmpty() && !fileId.isEmpty()) {
+            if (!host.files)
+                return {false, QStringLiteral("FileStore is unavailable.")};
+            QString err;
+            const int idx = host.files->find(fileId, FileStore::Match::Any, &err);
+            if (idx < 0)
+                return {false, err};
+            sourcePath = host.files->at(idx).path;
+            if (sourcePath.isEmpty())
+                return {false, QStringLiteral("File has no local path.")};
+        }
+
+        Checksum::Result res;
+        QString err;
+        if (!sourcePath.isEmpty()) {
+            if (!Checksum::computeFile(sourcePath, spec, cfg.range, &res, &err))
+                return {false, err};
+        } else if (args.contains(QStringLiteral("hex"))) {
+            QByteArray bytes;
+            if (!Checksum::parseHexBytes(args.value(QStringLiteral("hex")).toString(), &bytes, &err))
+                return {false, err};
+            if (!Checksum::computeData(bytes, spec, cfg.range, &res, &err))
+                return {false, err};
+        } else if (args.contains(QStringLiteral("text"))) {
+            const QByteArray bytes = args.value(QStringLiteral("text")).toString().toUtf8();
+            if (!Checksum::computeData(bytes, spec, cfg.range, &res, &err))
+                return {false, err};
+        } else {
+            return {false, QStringLiteral("Provide hex, text, file_path, or file_id.")};
+        }
+
+        const QString formatted = Checksum::format(res.value, spec, cfg.output);
+        QJsonObject out{
+            {QStringLiteral("preset"), Checksum::presetName(spec)},
+            {QStringLiteral("value"), formatted},
+            {QStringLiteral("raw"), QString::number(res.value)},
+            {QStringLiteral("bytes"), res.bytes},
+        };
+        if (args.contains(QStringLiteral("expected"))) {
+            const QString expected = args.value(QStringLiteral("expected")).toString().trimmed();
+            quint64 expVal = 0;
+            const bool parsed = Checksum::parseValue(expected, spec, cfg.output, &expVal);
+            out.insert(QStringLiteral("expected"), expected);
+            out.insert(QStringLiteral("expectedValid"), parsed);
+            out.insert(QStringLiteral("matched"), parsed && expVal == res.value);
+        }
         return {true, prettyJson(out)};
     }
 
@@ -1401,8 +1541,101 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         if (action == QLatin1String("switch_channel_profile")) {
             if (!host.channelProfiles)
                 return {false, QStringLiteral("ChannelProfiles is unavailable.")};
-            host.channelProfiles->switchTo(args.value(QStringLiteral("profile_id")).toString().trimmed(), host.channels);
-            return {true, QStringLiteral("Switched channel profile.")};
+            const QString pid = args.value(QStringLiteral("profile_id")).toString().trimmed();
+            if (pid.isEmpty())
+                return {false, QStringLiteral("profile_id is required.")};
+            host.channelProfiles->switchTo(pid, host.channels);
+            return {true, QStringLiteral("Switched channel profile to '%1'.").arg(host.channelProfiles->current())};
+        }
+        if (action == QLatin1String("select_channel_profile_auto")) {
+            if (!host.channelProfiles)
+                return {false, QStringLiteral("ChannelProfiles is unavailable.")};
+            host.channelProfiles->selectAutomatic(host.channels);
+            return {true, QStringLiteral("Switched channel profile to automatic mode.")};
+        }
+        if (action == QLatin1String("save_channel_profile")) {
+            if (!host.channelProfiles)
+                return {false, QStringLiteral("ChannelProfiles is unavailable.")};
+            const QString pid = args.value(QStringLiteral("profile_id")).toString().trimmed();
+            if (pid.isEmpty())
+                return {false, QStringLiteral("profile_id is required.")};
+            host.channelProfiles->capture(*host.channels);
+            auto all = host.channelProfiles->all();
+            ChannelProfiles::Profile snap = ChannelProfiles::snapshot(*host.channels);
+            if (args.contains(QStringLiteral("device_id")))
+                snap.deviceId = args.value(QStringLiteral("device_id")).toString().trimmed();
+            else if (all.contains(pid))
+                snap.deviceId = all.value(pid).deviceId;
+            all.insert(pid, snap);
+            host.channelProfiles->setAll(all, pid, host.channels);
+            return {true, QStringLiteral("Saved channel profile '%1'.").arg(pid)};
+        }
+        if (action == QLatin1String("set_channel_profile_device_id")) {
+            if (!host.channelProfiles)
+                return {false, QStringLiteral("ChannelProfiles is unavailable.")};
+            const QString pid = args.value(QStringLiteral("profile_id")).toString().trimmed();
+            auto all = host.channelProfiles->all();
+            if (!all.contains(pid))
+                return {false, QStringLiteral("Channel profile not found.")};
+            all[pid].deviceId = args.value(QStringLiteral("device_id")).toString().trimmed();
+            host.channelProfiles->setAll(all, host.channelProfiles->current(), host.channels);
+            return {true, QStringLiteral("Updated deviceId for channel profile '%1'.").arg(pid)};
+        }
+        if (action == QLatin1String("copy_channel_profile")) {
+            if (!host.channelProfiles)
+                return {false, QStringLiteral("ChannelProfiles is unavailable.")};
+            const QString src = args.value(QStringLiteral("profile_id")).toString().trimmed();
+            const QString dst = args.value(QStringLiteral("new_name")).toString().trimmed();
+            auto all = host.channelProfiles->all();
+            if (!all.contains(src))
+                return {false, QStringLiteral("Source channel profile not found.")};
+            if (dst.isEmpty() || all.contains(dst))
+                return {false, QStringLiteral("Target name is empty or already exists.")};
+            ChannelProfiles::Profile copy = all.value(src);
+            copy.deviceId.clear();
+            all.insert(dst, copy);
+            host.channelProfiles->setAll(all, host.channelProfiles->current(), host.channels);
+            return {true, QStringLiteral("Copied channel profile '%1' to '%2'.").arg(src, dst)};
+        }
+        if (action == QLatin1String("export_channel_profile")) {
+            if (!host.channelProfiles)
+                return {false, QStringLiteral("ChannelProfiles is unavailable.")};
+            const QString pid = args.value(QStringLiteral("profile_id")).toString().trimmed();
+            const auto *p = host.channelProfiles->profile(pid);
+            if (!p)
+                return {false, QStringLiteral("Channel profile not found.")};
+            const QJsonObject exported = ChannelProfiles::exportTemplate(pid, *p);
+            const QString path = args.value(QStringLiteral("path")).toString().trimmed();
+            if (!path.isEmpty()) {
+                QDir().mkpath(QFileInfo(path).absolutePath());
+                QSaveFile f(path);
+                if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(exported).toJson()) < 0 || !f.commit())
+                    return {false, f.errorString()};
+                return {true, QStringLiteral("Exported channel profile '%1' to %2.").arg(pid, path)};
+            }
+            return {true, prettyJson(exported)};
+        }
+        if (action == QLatin1String("import_channel_profile")) {
+            if (!host.channelProfiles)
+                return {false, QStringLiteral("ChannelProfiles is unavailable.")};
+            QJsonObject json = args.value(QStringLiteral("template_json")).toObject();
+            const QString path = args.value(QStringLiteral("path")).toString().trimmed();
+            if (json.isEmpty() && !path.isEmpty()) {
+                QFile f(path);
+                if (!f.open(QIODevice::ReadOnly))
+                    return {false, f.errorString()};
+                json = QJsonDocument::fromJson(f.readAll()).object();
+            }
+            QString importedName;
+            ChannelProfiles::Profile importedProfile;
+            if (!ChannelProfiles::importTemplate(json, &importedName, &importedProfile))
+                return {false, QStringLiteral("Invalid channel template JSON.")};
+            auto all = host.channelProfiles->all();
+            if (args.contains(QStringLiteral("new_name")) && !args.value(QStringLiteral("new_name")).toString().trimmed().isEmpty())
+                importedName = args.value(QStringLiteral("new_name")).toString().trimmed();
+            all.insert(importedName, importedProfile);
+            host.channelProfiles->setAll(all, host.channelProfiles->current(), host.channels);
+            return {true, QStringLiteral("Imported channel profile '%1'.").arg(importedName)};
         }
         if (action == QLatin1String("remove_channel_profile")) {
             if (!host.channelProfiles)
@@ -2000,8 +2233,8 @@ QString defaultSystemPrompt()
         "connecting/configuring any data source & protocol, dragging/resizing/rearranging/adding/configuring workspace pages and tiles (240 columns x 5px rows), "
         "fetching HTTP/HTTPS APIs and downloading files/images to disk (http_request), reading/writing local files (manage_local_files), "
         "applying downloaded background images (control_ui_and_settings action='set_theme'), "
-        "managing commands & loops, channels/aliases/units/functions (built-in operations or C++ plugins)/custom protocols/channel-send, oscilloscope TimeWindow & triggers, "
-        "recording/file transfers/CSV export, automation flows/rules/variables/profiles, and UI theme/layout/settings.\n"
+        "managing commands & loops, channels/aliases/units/channel-profiles/functions (built-in operations or C++ plugins)/custom protocols/channel-send, oscilloscope TimeWindow & triggers, "
+        "computing CRC/checksums (compute_checksum), recording/file transfers/CSV export, automation flows/rules/variables/profiles, Modbus statistics, and UI theme/layout/plugins/shortcuts/languages/updates/settings (no credential/API key access).\n"
         "Best practices:\n"
         "- Call get_workspace_layout before editing or arranging tiles so you know page indices, visibleRows, tile indices, and tile types.\n"
         "- Call get_app_state or get_channels / get_automation_overview before changing connections, channels, or automation configs.\n"

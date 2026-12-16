@@ -124,12 +124,13 @@ void TestFrameTime::idleTimeline()
     TimeWindow window(&store);
     window.setFrameIntervalUs(20000);
     store.beginLiveSession({});
-    QTRY_VERIFY_WITH_TIMEOUT(store.totalFrames() >= 5, 1500);
+    window.noteLiveFrames();  // 没有写入采样的通知不能启动补帧
+    QTest::qWait(220);
+    QCOMPARE(store.totalFrames(), 0);
     const auto first = store.totalFrames();
     store.appendFrames({{42}});
     window.noteLiveFrames();
     QTRY_VERIFY_WITH_TIMEOUT(store.totalFrames() > first + 1, 1500);
-    QVERIFY(std::isnan(store.valueAt(0, first - 1)));
     QCOMPARE(store.valueAt(0, first), 42.f);
     QVERIFY(std::isnan(store.valueAt(0, first + 1)));
     QCOMPARE(store.displayValue(0), 42.f);
@@ -137,6 +138,12 @@ void TestFrameTime::idleTimeline()
     QCOMPARE(store.sampledFrames(), 1);
     const auto stopped = store.totalFrames();
     QTest::qWait(180);
+    QCOMPARE(store.totalFrames(), stopped);
+    store.beginLiveSession({});
+    QTest::qWait(220);
+    QCOMPARE(store.totalFrames(), stopped);
+    QCOMPARE(store.valueAt(0, first), 42.f);
+    window.stopLiveSession();
     QCOMPARE(store.totalFrames(), stopped);
     store.beginLiveSession({});
     store.appendFrames({{43}});

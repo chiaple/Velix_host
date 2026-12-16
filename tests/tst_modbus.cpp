@@ -143,6 +143,7 @@ private slots:
     void decodesAndEncodes();
     void configRoundTrip();
     void sourcePollsAndEmitsFrames();
+    void waitForFirstSample();
     void sourceWritesAndReportsErrors();
 };
 
@@ -450,6 +451,39 @@ void TestModbus::configRoundTrip()
     QCOMPARE(loaded.points[1].scale, 0.1);
     QCOMPARE(loaded.points[2].function, Function::Coils);
     QCOMPARE(loaded.points[0].order, WordOrder::CDAB);
+}
+
+void TestModbus::waitForFirstSample()
+{
+    FakeDevice device;
+    device.silent = true;
+    ModbusSource source;
+    QSignalSpy bytes(&source, &DataSource::bytesReceived);
+    source.openWithTransport(config(), &device);
+    QTRY_VERIFY_WITH_TIMEOUT(source.statistics().timeouts >= 3, 2000);
+    QCOMPARE(bytes.size(), 1); // 只有 #CH / #DT，尚未采集
+
+    device.silent = false;
+    device.exception = 2;
+    QTRY_VERIFY_WITH_TIMEOUT(source.statistics().exceptions >= 3, 2000);
+    QCOMPARE(bytes.size(), 1);
+    // 仅线圈读到有效的 0，保持寄存器仍然异常，也应启动采集。
+    device.exceptionFunction = 3;
+    QTRY_VERIFY_WITH_TIMEOUT(bytes.size() >= 2, 2000);
+    const auto first = floatsOf(bytes.at(1).first().toByteArray());
+    QCOMPARE(first.size(), 3);
+    QVERIFY(std::isnan(first.at(0)));
+    QCOMPARE(first.at(2), 0.f);
+
+    device.silent = true;
+    const auto count = bytes.size();
+    QTRY_VERIFY_WITH_TIMEOUT(bytes.size() >= count + 2, 2000);
+    QVERIFY(std::isnan(floatsOf(bytes.last().first().toByteArray()).at(2)));
+    source.close();
+    bytes.clear();
+    source.openWithTransport(config(), &device);
+    QTRY_VERIFY_WITH_TIMEOUT(source.statistics().timeouts >= 3, 2000);
+    QCOMPARE(bytes.size(), 1);
 }
 
 void TestModbus::sourcePollsAndEmitsFrames()

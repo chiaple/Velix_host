@@ -550,6 +550,9 @@ void TimeWindow::stopLiveSession()
 
 void TimeWindow::advanceGap()
 {
+    // 首帧之前的等待不属于采集时间，也不能把上次连接的波形挤出窗口。
+    if (!m_receivedBatch)
+        return;
     const auto total = m_store->totalFrames();
     if (total != m_lastDataFrame + m_gapFrames) {
         // 持续生成的计算通道已在推进时间，避免重复补帧。
@@ -581,6 +584,8 @@ void TimeWindow::noteLiveFrames()
 {
     if (m_gapTimer.isActive()) {
         const auto count = m_store->totalFrames() - m_lastDataFrame - m_gapFrames;
+        if (!m_receivedBatch && count <= 0)
+            return;
         if (!m_timestampChannel.isEmpty() && hasTimestamp()) {
             m_lastStepUs = frameIntervalUs();
             if (!m_segments.isEmpty()) {

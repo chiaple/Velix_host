@@ -1544,6 +1544,82 @@ private slots:
                                 host).ok);
         QCOMPARE(uiLog, QStringLiteral("set_theme"));
 
+        // 按本地时间切换 AI 欢迎页问候语
+        QCOMPARE(AgentPanel::greetingForHour(6), QStringLiteral("早上好，今天想做什么？"));
+        QCOMPARE(AgentPanel::greetingForHour(10), QStringLiteral("上午好，今天想做什么？"));
+        QCOMPARE(AgentPanel::greetingForHour(12), QStringLiteral("中午好，需要协助什么？"));
+        QCOMPARE(AgentPanel::greetingForHour(15), QStringLiteral("下午好，现在想做什么？"));
+        QCOMPARE(AgentPanel::greetingForHour(20), QStringLiteral("晚上好，今晚想做什么？"));
+        QCOMPARE(AgentPanel::greetingForHour(1), QStringLiteral("夜深了，还在忙什么？"));
+
+        // 只读工具 compute_checksum：CRC-32 校验与期望值比对
+        QVERIFY(!Ai::toolRequiresApproval(QStringLiteral("compute_checksum")));
+        const auto crcOk = Ai::executeTool(
+            {QStringLiteral("15"), QStringLiteral("compute_checksum"),
+             QJsonObject{{QStringLiteral("preset"), QStringLiteral("CRC-32")},
+                         {QStringLiteral("text"), QStringLiteral("123456789")},
+                         {QStringLiteral("expected"), QStringLiteral("CBF43926")}}},
+            host);
+        QVERIFY2(crcOk.ok, qPrintable(crcOk.output));
+        QVERIFY(crcOk.output.contains(QStringLiteral("\"matched\": true")));
+        const auto crcHexFail = Ai::executeTool(
+            {QStringLiteral("16"), QStringLiteral("compute_checksum"),
+             QJsonObject{{QStringLiteral("preset"), QStringLiteral("CRC-16/MODBUS")},
+                         {QStringLiteral("hex"), QStringLiteral("31 32 33 34 35 36 37 38 39")},
+                         {QStringLiteral("expected"), QStringLiteral("0000")}}},
+            host);
+        QVERIFY2(crcHexFail.ok, qPrintable(crcHexFail.output));
+        QVERIFY(crcHexFail.output.contains(QStringLiteral("\"value\": \"4B37\"")));
+        QVERIFY(crcHexFail.output.contains(QStringLiteral("\"matched\": false")));
+
+        // manage_channels 通道模板扩展（保存、独立 #ID、复制、导出/导入、自动模式）
+        QVERIFY(Ai::executeTool({QStringLiteral("17"), QStringLiteral("manage_channels"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("save_channel_profile")},
+                                             {QStringLiteral("profile_id"), QStringLiteral("模板A")},
+                                             {QStringLiteral("device_id"), QStringLiteral("dev-a")}}},
+                                host).ok);
+        QCOMPARE(channelProfiles.current(), QStringLiteral("模板A"));
+        QCOMPARE(channelProfiles.profile(QStringLiteral("模板A"))->deviceId, QStringLiteral("dev-a"));
+        QVERIFY(Ai::executeTool({QStringLiteral("18"), QStringLiteral("manage_channels"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("copy_channel_profile")},
+                                             {QStringLiteral("profile_id"), QStringLiteral("模板A")},
+                                             {QStringLiteral("new_name"), QStringLiteral("模板B")}}},
+                                host).ok);
+        QVERIFY(channelProfiles.profile(QStringLiteral("模板B")) != nullptr);
+        QVERIFY(channelProfiles.profile(QStringLiteral("模板B"))->deviceId.isEmpty());
+        QVERIFY(Ai::executeTool({QStringLiteral("19"), QStringLiteral("manage_channels"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("set_channel_profile_device_id")},
+                                             {QStringLiteral("profile_id"), QStringLiteral("模板B")},
+                                             {QStringLiteral("device_id"), QStringLiteral("dev-b")}}},
+                                host).ok);
+        QCOMPARE(channelProfiles.profile(QStringLiteral("模板B"))->deviceId, QStringLiteral("dev-b"));
+        const auto expRes = Ai::executeTool({QStringLiteral("20"), QStringLiteral("manage_channels"),
+                                             QJsonObject{{QStringLiteral("action"), QStringLiteral("export_channel_profile")},
+                                                         {QStringLiteral("profile_id"), QStringLiteral("模板B")}}},
+                                            host);
+        QVERIFY2(expRes.ok && expRes.output.contains(QStringLiteral("dev-b")), qPrintable(expRes.output));
+        const QJsonObject importedJson = QJsonDocument::fromJson(expRes.output.toUtf8()).object();
+        QVERIFY(Ai::executeTool({QStringLiteral("21"), QStringLiteral("manage_channels"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("import_channel_profile")},
+                                             {QStringLiteral("template_json"), importedJson},
+                                             {QStringLiteral("new_name"), QStringLiteral("模板C")}}},
+                                host).ok);
+        QCOMPARE(channelProfiles.profile(QStringLiteral("模板C"))->deviceId, QStringLiteral("dev-b"));
+        QVERIFY(Ai::executeTool({QStringLiteral("22"), QStringLiteral("manage_channels"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("select_channel_profile_auto")}}},
+                                host).ok);
+        QVERIFY(channelProfiles.autoFollow());
+
+        // control_connection & control_ui_and_settings 新增动作转发
+        QVERIFY(Ai::executeTool({QStringLiteral("23"), QStringLiteral("control_connection"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("reset_modbus_stats")}}},
+                                host).ok);
+        QCOMPARE(uiLog, QStringLiteral("reset_modbus_stats//"));
+        QVERIFY(Ai::executeTool({QStringLiteral("24"), QStringLiteral("control_ui_and_settings"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("list_shortcuts")}}},
+                                host).ok);
+        QCOMPARE(uiLog, QStringLiteral("list_shortcuts"));
+
         // 文件区三种文件不混放：不能往在线文件夹里加导入的文件、建子文件夹
         files.addFolder(QStringLiteral("云"));
         files.setFolderRemote(QStringLiteral("云"), QStringLiteral("c1:/"));

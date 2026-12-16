@@ -664,6 +664,7 @@ qt_add_executable(appVelixHost
     src/ui/connection/mqttpanel.cpp
     src/ui/connection/modbuspanel.h
     src/ui/connection/modbuspanel.cpp
+    src/ui/connection/modbusregisters.cpp
     src/ui/connection/canpanel.h
     src/ui/connection/canpanel.cpp
 )
@@ -1464,6 +1465,8 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     add_test(NAME tst_filepanel COMMAND tst_filepanel)
 
 qt_add_executable(tst_serialassistant tests/tst_serialassistant.cpp
+    src/ui/connection/modbuspanel.cpp src/ui/connection/modbuspanel.h
+    src/ui/connection/modbusregisters.cpp
     src/ui/connection/connectionpanel.h
     src/ui/connection/networkpanels.cpp src/ui/connection/networkpanels.h
     src/ui/connection/serialpanel.cpp src/ui/connection/serialpanel.h
@@ -1582,3 +1585,13 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_checksum tst_checksumwindow tst_modbus tst_rtt
                       tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile tst_serialassistant tst_model3d tst_renderperf
                       PROPERTIES WIN32_EXECUTABLE FALSE)
+
+# 启动动画独立循环预览工具（仅用于界面调试，不加入 ctest）
+qt_add_executable(splash_preview
+    tools/splash_preview.cpp
+    src/ui/splashscreen.cpp src/ui/splashscreen.h
+    src/ui/theme.cpp src/ui/theme.h)
+target_include_directories(splash_preview PRIVATE src)
+target_compile_definitions(splash_preview PRIVATE VELIX_VERSION="${PROJECT_VERSION}")
+target_link_libraries(splash_preview PRIVATE velixcore Qt6::Widgets)
+qt_add_resources(splash_preview "splash_preview_style" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)

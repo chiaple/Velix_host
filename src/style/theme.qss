@@ -1228,8 +1228,10 @@ QTableView::item {
     border: none;
 }
 
-/* 双击格子改名时的输入框：盖在格子上面，底色必须不透明，不然面板透明时原来的名字会透出来 */
-QAbstractItemView QLineEdit {
+/* 表格/列表格子内编辑控件：盖在格子上面，底色必须不透明，不然下面的原内容会透出来产生重影 */
+QAbstractItemView QLineEdit,
+QAbstractItemView QAbstractSpinBox,
+QAbstractItemView QComboBox {
     background: @inputSolidBg;
 }
 
@@ -1249,8 +1251,17 @@ QHeaderView::section {
     font-weight: 600;
 }
 
+QTableView#registerTable {
+    background: @popupBg;
+    alternate-background-color: @rowHoverBg;
+}
+QTableView#registerTable::item:hover:!selected {
+    background: @rowHoverBg;
+}
+
 /* 通道列表：表头文字跟下面的数据上下对齐。格子的字离边 9px(QTableView::item 的 6px + 格子自己留的 3px 焦点框边)，
  * 表头左右也留 9px */
+QTableView#registerTable QHeaderView::section,
 QTableView#channelTable QHeaderView::section,
 QTableView#channelTemplateTable QHeaderView::section {
     padding: 6px 9px;

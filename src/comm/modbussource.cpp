@@ -158,6 +158,7 @@ void ModbusSource::onOpened()
 {
     resetStatistics();
     m_open = true;
+    m_hasSample = false;
     m_blocks = Modbus::planBlocks(m_config.points);
     m_blockErrors.clear();
     m_checkedPoints = 0;
@@ -246,12 +247,16 @@ void ModbusSource::next()
     frame.reserve(m_values.size() * 4 + 4);
     for (double value : std::as_const(m_values)) {
         const float f = float(value);
+        if (!m_hasSample && std::isfinite(f))
+            m_hasSample = true;
         char bytes[4];
         std::memcpy(bytes, &f, 4);
         frame.append(bytes, 4);  // x86 / ARM 都是小端
     }
     frame.append("\x00\x00\x80\x7f", 4);
-    emit bytesReceived(frame);
+    // 首次有效采样之前只更新通信诊断。采集开始后整轮失败仍要保留空白帧。
+    if (m_hasSample)
+        emit bytesReceived(frame);
     m_pollTimer->start(int(qMax<qint64>(0, m_config.intervalMs - m_cycleTime.elapsed())));
 }
 

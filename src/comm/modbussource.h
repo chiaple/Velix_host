@@ -126,6 +126,7 @@ private:
     ModbusConfig m_config;
     QList<Modbus::Block> m_blocks;
     QList<double> m_values;
+    bool m_hasSample = false;  // 本次连接至少有一个轮询测点读到有效值
     DataSource *m_transport = nullptr;
     QTimer *m_timeout;
     QTimer *m_pollTimer;

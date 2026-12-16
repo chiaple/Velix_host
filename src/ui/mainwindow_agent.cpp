@@ -23,6 +23,7 @@
 #include "automation/profilestore.h"
 #include "comm/csvsource.h"
 #include "comm/customprotocolstore.h"
+#include "comm/modbussource.h"
 #include "comm/datasource.h"
 #include "comm/filetransfer.h"
 #include "comm/recording.h"
@@ -39,6 +40,7 @@
 #include "data/filestore.h"
 #include "data/framelog.h"
 #include "data/functionmanager.h"
+#include "data/language.h"
 #include "data/mdfexport.h"
 #include "data/safeconfigfile.h"
 #include "data/timewindow.h"
@@ -47,6 +49,8 @@
 #include "ui/consolepanel.h"
 #include "ui/filepanel.h"
 #include "ui/helptext.h"
+#include "ui/pluginmanager.h"
+#include "ui/shortcuts.h"
 #include "ui/sidebar.h"
 #include "ui/smoothing.h"
 #include "ui/theme.h"
@@ -440,6 +444,27 @@ Ai::ToolHost MainWindow::makeAgentHost()
         }
         const QStringList tabIds = {QStringLiteral("channels"), QStringLiteral("commands"),
                                     QStringLiteral("automation"), QStringLiteral("files"), QStringLiteral("ai")};
+        QJsonObject modbusStats;
+        for (ConnectionPanel *panel : std::as_const(m_panels)) {
+            if (auto *modbus = qobject_cast<ModbusPanel *>(panel)) {
+                if (auto *ms = qobject_cast<ModbusSource *>(modbus->source())) {
+                    const auto st = ms->statistics();
+                    modbusStats = QJsonObject{
+                        {QStringLiteral("tx"), qint64(st.tx)},
+                        {QStringLiteral("rx"), qint64(st.rx)},
+                        {QStringLiteral("broadcasts"), qint64(st.broadcasts)},
+                        {QStringLiteral("exceptions"), qint64(st.exceptions)},
+                        {QStringLiteral("timeouts"), qint64(st.timeouts)},
+                        {QStringLiteral("txBytes"), qint64(st.txBytes)},
+                        {QStringLiteral("rxBytes"), qint64(st.rxBytes)},
+                        {QStringLiteral("successPercent"), st.successPercent()},
+                        {QStringLiteral("averageResponseMs"), st.averageResponseMs()},
+                        {QStringLiteral("maxResponseMs"), st.maxResponseMs},
+                    };
+                }
+                break;
+            }
+        }
         QJsonObject state{
             {QStringLiteral("connection"), QJsonObject{
                 {QStringLiteral("status"), active ? QStringLiteral("connected")
@@ -488,6 +513,7 @@ Ai::ToolHost MainWindow::makeAgentHost()
                 {QStringLiteral("quietMs"), m_console ? m_console->quietMs() : 0},
                 {QStringLiteral("idleFlushMs"), m_console ? m_console->idleFlushMs() : 0},
             }},
+            {QStringLiteral("modbusStatistics"), modbusStats},
             {QStringLiteral("theme"), Theme::settings().toJson()},
             {QStringLiteral("bufferCapacity"), m_store ? qint64(m_store->capacity()) : 0},
             {QStringLiteral("helpTextShown"), HelpText::shown()},
@@ -587,6 +613,18 @@ Ai::ToolHost MainWindow::makeAgentHost()
         }
         if (action == QLatin1String("set_protocol"))
             return applyProtocolKey(protocol);
+        if (action == QLatin1String("reset_modbus_stats")) {
+            for (ConnectionPanel *panel : std::as_const(m_panels)) {
+                if (auto *modbus = qobject_cast<ModbusPanel *>(panel)) {
+                    if (auto *ms = qobject_cast<ModbusSource *>(modbus->source())) {
+                        ms->resetStatistics();
+                        return true;
+                    }
+                }
+            }
+            if (error) *error = tr("Modbus 数据源不可用");
+            return false;
+        }
 
         if (action == QLatin1String("configure") || action == QLatin1String("connect")) {
             if (!kind.isEmpty()) {
@@ -1186,6 +1224,119 @@ Ai::ToolHost MainWindow::makeAgentHost()
             if (requested.isEmpty())
                 parts.removeAll(ConfigBundle::Part::FileArea);
             return importConfigNonInteractive(args.value(QStringLiteral("path")).toString(), parts, error);
+        }
+        if (action == QLatin1String("check_updates")) {
+            checkForUpdates(false);
+            if (result) result->insert(QStringLiteral("message"), tr("已发起检查更新"));
+            return true;
+        }
+        if (action == QLatin1String("list_plugins")) {
+            QJsonObject out{
+                {QStringLiteral("developerMode"), PluginManager::developerMode()},
+                {QStringLiteral("disabled"), QJsonArray::fromStringList(PluginManager::disabledPlugins())},
+            };
+            if (m_plugins) {
+                out.insert(QStringLiteral("loaded"), QJsonArray::fromStringList(m_plugins->loaded()));
+                out.insert(QStringLiteral("errors"), QJsonArray::fromStringList(m_plugins->errors()));
+                out.insert(QStringLiteral("skipped"), QJsonArray::fromStringList(m_plugins->skipped()));
+            }
+            if (result) *result = out;
+            return true;
+        }
+        if (action == QLatin1String("set_plugin_disabled")) {
+            const QString path = args.value(QStringLiteral("path")).toString().trimmed();
+            if (path.isEmpty()) {
+                if (error) *error = tr("请提供插件路径");
+                return false;
+            }
+            const bool disable = args.value(QStringLiteral("enabled")).toBool(true);
+            QStringList disabled = PluginManager::disabledPlugins();
+            if (disable && !disabled.contains(path))
+                disabled.append(path);
+            else if (!disable)
+                disabled.removeAll(path);
+            PluginManager::setDisabledPlugins(disabled);
+            if (result) {
+                *result = QJsonObject{
+                    {QStringLiteral("disabled"), QJsonArray::fromStringList(disabled)},
+                    {QStringLiteral("message"), tr("插件状态已保存，重启软件后生效")},
+                };
+            }
+            return true;
+        }
+        if (action == QLatin1String("list_shortcuts")) {
+            const QHash<QString, QKeySequence> current = Shortcuts::load();
+            QJsonArray list;
+            for (const Shortcuts::Action &act : Shortcuts::actions()) {
+                list.append(QJsonObject{
+                    {QStringLiteral("id"), act.id},
+                    {QStringLiteral("title"), act.title},
+                    {QStringLiteral("key"), current.value(act.id).toString()},
+                    {QStringLiteral("defaultKey"), act.defaultKey.toString()},
+                });
+            }
+            if (result) *result = QJsonObject{{QStringLiteral("shortcuts"), list}};
+            return true;
+        }
+        if (action == QLatin1String("set_shortcut")) {
+            const QString id = args.value(QStringLiteral("id")).toString().trimmed();
+            bool validId = false;
+            for (const Shortcuts::Action &act : Shortcuts::actions()) {
+                if (act.id == id) { validId = true; break; }
+            }
+            if (!validId) {
+                if (error) *error = tr("未知快捷键 ID：%1").arg(id);
+                return false;
+            }
+            QHash<QString, QKeySequence> current = Shortcuts::load();
+            const QString keyText = args.value(QStringLiteral("key")).toString().trimmed();
+            current.insert(id, keyText.isEmpty() ? QKeySequence() : QKeySequence(keyText));
+            Shortcuts::save(current);
+            if (result) *result = QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("key"), current.value(id).toString()}};
+            return true;
+        }
+        if (action == QLatin1String("reset_shortcuts")) {
+            QHash<QString, QKeySequence> defaults;
+            for (const Shortcuts::Action &act : Shortcuts::actions())
+                defaults.insert(act.id, act.defaultKey);
+            Shortcuts::save(defaults);
+            if (result) *result = QJsonObject{{QStringLiteral("reset"), true}};
+            return true;
+        }
+        if (action == QLatin1String("list_languages")) {
+            QJsonArray langs;
+            for (const Language::Entry &entry : Language::available()) {
+                langs.append(QJsonObject{
+                    {QStringLiteral("code"), entry.code},
+                    {QStringLiteral("name"), entry.name},
+                });
+            }
+            if (result) {
+                *result = QJsonObject{
+                    {QStringLiteral("current"), Language::current()},
+                    {QStringLiteral("available"), langs},
+                };
+            }
+            return true;
+        }
+        if (action == QLatin1String("set_language")) {
+            const QString code = args.value(QStringLiteral("code")).toString().trimmed();
+            bool found = false;
+            for (const Language::Entry &entry : Language::available()) {
+                if (entry.code == code) { found = true; break; }
+            }
+            if (!found) {
+                if (error) *error = tr("未知语言代码：%1").arg(code);
+                return false;
+            }
+            Language::setCurrent(code);
+            if (result) {
+                *result = QJsonObject{
+                    {QStringLiteral("current"), code},
+                    {QStringLiteral("message"), tr("界面语言已保存，重启软件后生效")},
+                };
+            }
+            return true;
         }
         if (error) *error = tr("未知界面或设置操作：%1").arg(action);
         return false;

@@ -10,6 +10,11 @@
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
 #include "ui/connection/serialpanel.h"
+#include "ui/connection/modbuspanel.h"
+#include <QDialog>
+#include <QCheckBox>
+#include <QTableView>
+#include <QScopeGuard>
 #include "ui/connection/networkpanels.h"
 #include "../examples/device/static_sync.h"
 #include <QClipboard>
@@ -65,6 +70,117 @@ private:
     }
 
 private slots:
+    void registerEditor()
+    {
+        ModbusPanel panel;
+        ModbusConfig cfg;
+        cfg.addressBase = 1;
+        cfg.points = Modbus::rangePoints(Modbus::Function::HoldingRegisters, 0, 3, Modbus::ValueType::UInt16);
+        cfg.points[0].name = "转速";
+        cfg.points[0].unit = "rpm";
+        cfg.points[2].unit = "V";
+        panel.loadSettings(cfg.toJson());
+        auto *open = button(&panel, QStringLiteral("寄存器…"));
+        QVERIFY(open);
+        QTimer::singleShot(0, &panel, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
+            auto *view = dialog->findChild<QTableView *>("registerTable");
+            auto *advanced = dialog->findChild<QCheckBox *>("registerAdvanced");
+            auto *search = dialog->findChild<QLineEdit *>("registerSearch");
+            QVERIFY(view && advanced && search);
+            auto *model = view->model();
+            QCOMPARE(model->columnCount(), 6);
+            QVERIFY(view->isColumnHidden(4));
+            QVERIFY(view->isColumnHidden(5));
+            QCOMPARE(model->index(0, 1).data().toInt(), 1);
+            QCOMPARE(model->index(0, 0).data().toString(), QString("保持寄存器"));
+            QCOMPARE(model->index(0, 2).data().toString(), QString("uint16"));
+            QCOMPARE(model->index(0, 3).data().toString(), QString("—"));
+            search->setText("1");
+            QVERIFY(!view->isRowHidden(0));
+            QVERIFY(view->isRowHidden(1));
+            search->clear();
+            view->selectRow(1);
+            button(dialog, "删除选中")->click();
+            QCOMPARE(model->rowCount(), 2);
+            QVERIFY(model->setData(model->index(1, 2), int(Modbus::ValueType::Float32)));
+            QCOMPARE(model->index(1, 3).data().toString(), QString("ABCD"));
+            QVERIFY(model->setData(model->index(1, 1), 65536));
+            QVERIFY(!button(dialog, "保存")->isEnabled());
+            QVERIFY(model->setData(model->index(1, 1), 1));
+            QVERIFY(model->index(1, 1).data(Qt::ToolTipRole).toString().contains("重叠"));
+            QVERIFY(model->setData(model->index(1, 1), 3));
+            QVERIFY(model->setData(model->index(1, 0), int(Modbus::Function::InputRegisters)));
+            QCOMPARE(model->index(1, 0).data().toString(), QString("输入寄存器"));
+            advanced->click();
+            QVERIFY(model->setData(model->index(1, 4), 0.125));
+            QCOMPARE(model->index(1, 4).data().toString(), QString("0.125"));
+            button(dialog, "保存")->click();
+        });
+        open->click();
+        QCOMPARE(panel.points().size(), 2);
+        QCOMPARE(panel.points()[0].unit, QString("rpm"));
+        QCOMPARE(panel.points()[0].name, QString("转速"));
+        QCOMPARE(panel.points()[1].unit, QString("V"));
+        QCOMPARE(panel.points()[1].address, 2);
+        QCOMPARE(panel.points()[1].scale, 0.125);
+        QTimer::singleShot(0, &panel, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog] { dialog->reject(); });
+            QVERIFY(dialog->findChild<QCheckBox *>("registerAdvanced")->isChecked());
+            auto *view = dialog->findChild<QTableView *>("registerTable");
+            view->selectAll();
+            button(dialog, "删除选中")->click();
+            QCOMPARE(view->model()->rowCount(), 0);
+        });
+        open->click();
+        QCOMPARE(panel.points().size(), 2);
+    }
+
+    void registerEditorPreservesCommands()
+    {
+        ModbusPanel panel;
+        ModbusConfig cfg;
+        cfg.points = Modbus::rangePoints(Modbus::Function::HoldingRegisters, 5403, 2, Modbus::ValueType::UInt16);
+        cfg.points[0].name = "5403";  // 纯数字的旧名称也可能被指令引用
+        cfg.points[0].scale = 0.5;
+        cfg.points[1].name = "转速";
+        cfg.points[1].type = Modbus::ValueType::Float32;
+        cfg.points[1].order = Modbus::WordOrder::CDAB;
+        Modbus::Point coil;
+        coil.function = Modbus::Function::Coils;
+        coil.address = 5402;
+        cfg.points.append(coil);
+        panel.loadSettings(cfg.toJson());
+        auto *open = button(&panel, QStringLiteral("寄存器…"));
+        QVERIFY(open);
+        for (int base : {0, 1}) {
+            panel.setAddressBase(base);
+            QTimer::singleShot(0, &panel, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
+                auto *model = dialog->findChild<QTableView *>("registerTable")->model();
+                QCOMPARE(model->index(0, 1).data().toInt(), 5403 + base);
+                QCOMPARE(model->index(2, 1).data().toInt(), 5402 + base);
+                button(dialog, "保存")->click();
+            });
+            open->click();
+            const auto saved = ModbusConfig::fromJson(panel.saveSettings());
+            QCOMPARE(Modbus::pointsToJson(saved.points), Modbus::pointsToJson(cfg.points));
+            for (const auto &line : QStringList{"W 5403 300", "W 转速 123.5", "R 转速", "R 45404", "W 05403 1"}) {
+                Modbus::CommandRequest oldRequest, newRequest;
+                QString error;
+                QVERIFY2(Modbus::parseCommand(line, cfg.points, &oldRequest, &error, 0), qPrintable(error));
+                QVERIFY2(Modbus::parseCommand(line, saved.points, &newRequest, &error, base), qPrintable(error));
+                QCOMPARE(newRequest.pdu, oldRequest.pdu);
+            }
+        }
+    }
+
     void staticQuerySettings()
     {
         SerialPanel serial;

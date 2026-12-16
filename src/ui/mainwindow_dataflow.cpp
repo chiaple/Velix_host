@@ -309,7 +309,7 @@ void MainWindow::connectSources()
                                                 metadata.value(QStringLiteral("virtualChannels")).toArray());
             }
             m_lastOpened = source;
-            m_functions->setIdleGenerationEnabled(true);
+            m_functions->setIdleGenerationEnabled(!live);  // 实时连接等首批数据到达后再允许空闲补帧
             if (!csvFile)
                 m_store->beginStaticSession(endpoint);
             if (live)
@@ -469,6 +469,7 @@ void MainWindow::connectDecoder()
                 window->notePlaybackFrames(replay->timestampSeconds() * 1000.0, replay->playbackSpeed());
         } else if (source && !qobject_cast<CsvSource *>(source)) {
             window->noteLiveFrames();
+            m_functions->setIdleGenerationEnabled(true);
         }
     };
     connect(m_decoder, &StreamDecoder::framesDecoded, this, noteFrames);

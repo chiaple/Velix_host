@@ -36,6 +36,7 @@
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QTextOption>
+#include <QTime>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -665,11 +666,12 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     mark->setObjectName("aiMark");
     mark->setAlignment(Qt::AlignCenter);
     welcomeLayout->addWidget(mark);
-    auto *welcomeTitle = new QLabel(tr("今天想做什么？"), m_welcome);
-    welcomeTitle->setObjectName("aiWelcomeTitle");
-    welcomeTitle->setAlignment(Qt::AlignCenter);
-    welcomeTitle->setWordWrap(true);
-    welcomeLayout->addWidget(welcomeTitle);
+    m_welcomeTitle = new QLabel(m_welcome);
+    m_welcomeTitle->setObjectName("aiWelcomeTitle");
+    m_welcomeTitle->setAlignment(Qt::AlignCenter);
+    m_welcomeTitle->setWordWrap(true);
+    updateWelcomeGreeting();
+    welcomeLayout->addWidget(m_welcomeTitle);
     welcomeLayout->addSpacing(10);
 
     const QList<QPair<QString, QString>> quickPrompts = {
@@ -987,6 +989,30 @@ void AgentPanel::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
     updateAnimInterval();
+    if (m_welcome && m_welcome->isVisible())
+        updateWelcomeGreeting();
+}
+
+QString AgentPanel::greetingForHour(int hour)
+{
+    const int h = ((hour % 24) + 24) % 24;
+    if (h >= 5 && h <= 8)
+        return tr("早上好，今天想做什么？");
+    if (h >= 9 && h <= 11)
+        return tr("上午好，今天想做什么？");
+    if (h >= 12 && h <= 13)
+        return tr("中午好，需要协助什么？");
+    if (h >= 14 && h <= 17)
+        return tr("下午好，现在想做什么？");
+    if (h >= 18 && h <= 22)
+        return tr("晚上好，今晚想做什么？");
+    return tr("夜深了，还在忙什么？");
+}
+
+void AgentPanel::updateWelcomeGreeting()
+{
+    if (m_welcomeTitle)
+        m_welcomeTitle->setText(greetingForHour(QTime::currentTime().hour()));
 }
 
 bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
@@ -1186,6 +1212,7 @@ void AgentPanel::clearConversation()
             w->deleteLater();
         delete item;
     }
+    updateWelcomeGreeting();
     m_welcome->show();
 }
 
@@ -1763,6 +1790,8 @@ void AgentPanel::renderHistory()
             appendToolPill(Ai::toolDisplayTitle(m.toolName), m.toolOk, m.content.left(240));
         }
     }
+    if (!any)
+        updateWelcomeGreeting();
     m_welcome->setVisible(!any);
     // 打开时停在最下面
     m_stickToBottom = true;

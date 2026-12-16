@@ -1261,6 +1261,25 @@ void VideoTile::loadSettings(const QJsonObject &settings)
     if (settings.contains("positions"))
         m_positions = settings.value("positions").toObject();
 
+    if (settings.value("subtitle").isObject()) {
+        const QJsonObject sub = settings.value("subtitle").toObject();
+        if (sub.contains("path")) {
+            const QString subPath = sub.value("path").toString().trimmed();
+            if (subPath.isEmpty())
+                selectSubtitle(-1);
+            else
+                loadSubtitle(subPath);
+        } else if (sub.contains("track")) {
+            selectSubtitle(sub.value("track").toInt(-1));
+        }
+        if (sub.value("resetOffset").toBool(false)) {
+            resetSubtitleTiming();
+        } else if (sub.contains("offsetMs")) {
+            m_subtitleOffsetMs = qBound(qint64(-600000), sub.value("offsetMs").toInteger(0), qint64(600000));
+            updateSubtitle();
+        }
+    }
+
     if (settings.value("play").isObject()) {
         handlePlayRequest(settings.value("play").toObject());
     }
