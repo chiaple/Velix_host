@@ -107,15 +107,17 @@ FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     // 通道名 / 地址 / 数量变化时让名字→列号映射缓存失效
     connect(store, &ChannelStore::channelsChanged, this, [this] { m_columnsDirty = true; });
 
-    // 重连或手动清空后帧号从零开始，旧任务不能写入新一轮的同号帧。
-    connect(store, &ChannelStore::dataCleared, this, [this] {
+    // 重连保留已有采样，但旧连接未完成的后台任务不能继续回写。
+    const auto restartInput = [this] {
         ++m_generation;
-        m_readyFrames = 0;
+        m_readyFrames = m_store->totalFrames();
         m_inFlight = 0;
         m_idleInFlight = false;
         m_lastActualTime = -1.0;
         resetIdle();
-    });
+    };
+    connect(store, &ChannelStore::dataCleared, this, restartInput);
+    connect(store, &ChannelStore::liveSessionStarted, this, restartInput);
 
     // 数据中心删了一个(虚拟)通道：它后面的通道编号都往前挪了一位，这边记着的输出编号跟着减一
     connect(store, &ChannelStore::virtualChannelRemoved, this, [this](int index) {
@@ -579,6 +581,16 @@ void FunctionManager::resetIdle()
     m_idleRemainder = 0.0;
 }
 
+void FunctionManager::setIdleGenerationEnabled(bool enabled)
+{
+    if (!enabled) {
+        m_idleTimer.stop();
+    } else if (!m_idleTimer.isActive()) {
+        resetIdle();
+        m_idleTimer.start();
+    }
+}
+
 void FunctionManager::onIdle()
 {
     if (m_inputTimestamp >= 0)
@@ -1027,6 +1039,8 @@ void FunctionManager::applyResult(const Result &result)
         }
     };
     if (result.idle) {
+        if (!m_idleTimer.isActive())
+            return;
         for (int fi = 0; fi < result.count; ++fi) {
             const qint64 frame = m_store->totalFrames();
             QHash<int, float> values;

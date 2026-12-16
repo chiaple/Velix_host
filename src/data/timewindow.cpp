@@ -21,6 +21,22 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     m_triggerTimer.setInterval(16);
     connect(&m_triggerTimer, &QTimer::timeout, this, &TimeWindow::pollSingleTrigger);
 
+    // 仅在实时连接打开期间补空白，文件回放、暂停查看和断开均不依赖墙钟推进视图。
+    m_gapTimer.setInterval(20);
+    connect(&m_gapTimer, &QTimer::timeout, this, &TimeWindow::advanceGap);
+    connect(store, &ChannelStore::liveSessionStarted, this, [this] {
+        const qint64 start = m_store->totalFrames();
+        if (start > 0 && !m_segments.isEmpty() && m_segments.lastKey() < start) {
+            const double step = m_segments.last().step;
+            const double origin = segmentTime(start - 1) + step;
+            m_segments.insert(start, {origin, step});
+            while (m_segments.size() > 1 && std::next(m_segments.cbegin()).key() <= start - m_store->bufferedFrames())
+                m_segments.erase(m_segments.begin());
+        }
+        resetGapClock();
+        m_gapTimer.start();
+    });
+
     // 缓冲区改小了：显示的点数不能比它多。改大了「显示多少」下拉框里能选的也变多，发 changed 让它重新列
     connect(m_store, &ChannelStore::capacityChanged, this, [this] {
         m_size = qBound(kMinSize, m_size, qMax(kMinSize, m_store->capacity()));
@@ -29,6 +45,9 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     // 接收帧号重新从零开始：旧暂停锚点与单次触发的等待起点不能沿用。
     // 保持用户的暂停状态；新数据照常接收，点「继续」后才能重新显示和触发。
     connect(m_store, &ChannelStore::dataCleared, this, [this] {
+        m_segments.clear();
+        m_lastStepUs = 0;
+        resetGapClock();
         m_presentationTimeCached = false;
         m_liveScroll = {};
         m_scrollPresentation.reset(m_store->totalFrames(), m_presentationClock.isValid()
@@ -175,6 +194,8 @@ void TimeWindow::setFrameIntervalUs(double microseconds)
     if (value == m_frameIntervalUs)
         return;
     m_frameIntervalUs = value;
+    if (!m_segments.isEmpty() && m_gapTimer.isActive() && value > 0)
+        m_segments.last().step = value * 1e-6;
     emit changed();
 }
 
@@ -184,6 +205,8 @@ void TimeWindow::setTimestampChannel(const QString &channel, double unitUs)
     const double unit = std::isfinite(unitUs) && unitUs > 0.0 ? unitUs : 1000.0;
     if (name == m_timestampChannel && unit == m_timestampUnitUs)
         return;
+    m_segments.clear();
+    m_lastStepUs = 0;
     m_timestampChannel = name;
     m_timestampUnitUs = unit;
     emit changed();
@@ -206,24 +229,42 @@ bool TimeWindow::hasTimestamp() const
 double TimeWindow::frameIntervalUs() const
 {
     if (!hasTimestamp())
-        return m_frameIntervalUs;
+        return !m_timestampChannel.isEmpty() && m_lastStepUs > 0 ? m_lastStepUs : m_frameIntervalUs;
     // 最近约 1000 帧的头尾时间戳：平均每帧多久。头上那一帧可能没值(NaN)，往后找一个有值的
     const int index = timestampIndex();
     const qint64 last = m_store->totalFrames() - 1;
     const qint64 oldest = last + 1 - m_store->bufferedFrames();
     const float end = m_store->valueAt(index, last);
-    for (qint64 first = std::max(oldest, last - 1000); first < last; ++first) {
+    for (qint64 first = std::max({oldest, last - 1000, m_store->sessionStart()}); first < last; ++first) {
         const float start = m_store->valueAt(index, first);
         if (std::isfinite(start)) {
             const double us = (double(end) - double(start)) * m_timestampUnitUs / double(last - first);
             return us > 0.0 ? std::min(us, kMaxFrameIntervalUs) : m_frameIntervalUs;
         }
     }
-    return m_frameIntervalUs;
+    return m_lastStepUs > 0 ? m_lastStepUs : m_frameIntervalUs;
+}
+
+double TimeWindow::segmentTime(qint64 frame) const
+{
+    auto it = m_segments.upperBound(frame);
+    if (it != m_segments.cbegin())
+        --it;
+    if (it->stampIndex >= 0) {
+        const float stamp = m_store->valueAt(it->stampIndex, frame);
+        if (std::isfinite(stamp))
+            return double(stamp) * m_timestampUnitUs * 1e-6 + it->stampOffset;
+    }
+    return it->origin + (frame - it.key()) * it->step;
 }
 
 double TimeWindow::timeOfFrame(double frame) const
 {
+    if (!m_segments.isEmpty()) {
+        const auto f = qint64(std::floor(frame));
+        const double a = segmentTime(f);
+        return frame == f ? a : a + (frame - f) * (segmentTime(f + 1) - a);
+    }
     if (!hasTimestamp())
         return frame * m_frameIntervalUs * 1e-6;
     const int index = timestampIndex();
@@ -253,7 +294,7 @@ double TimeWindow::timeOfFrame(double frame) const
 
 double TimeWindow::frameOfTime(double seconds, qint64 firstFrame, qint64 lastFrame) const
 {
-    if (!hasTimestamp()) {
+    if (m_segments.isEmpty() && !hasTimestamp()) {
         const double step = m_frameIntervalUs * 1e-6;
         return step > 0.0 ? seconds / step : 0.0;
     }
@@ -483,8 +524,89 @@ void TimeWindow::setPlaybackScrollEnabled(bool enabled)
     emit changed();
 }
 
+void TimeWindow::resetGapClock()
+{
+    m_lastDataFrame = m_store->totalFrames();
+    m_gapFrames = 0;
+    m_batchMs = m_observedMs = 0;
+    m_sinceData.start();
+    m_receivedBatch = false;
+}
+
+void TimeWindow::stopLiveSession()
+{
+    if (!m_gapTimer.isActive())
+        return;
+    advanceGap();
+    m_gapTimer.stop();
+    if (m_store->totalFrames() > 0 && m_segments.isEmpty()) {
+        const double step = frameIntervalUs() * 1e-6;
+        if (step > 0)
+            m_segments.insert(0, {0, step, 0, hasTimestamp() ? timestampIndex() : -1});
+    }
+    m_liveScroll = {};
+    emit changed();
+}
+
+void TimeWindow::advanceGap()
+{
+    const auto total = m_store->totalFrames();
+    if (total != m_lastDataFrame + m_gapFrames) {
+        // 持续生成的计算通道已在推进时间，避免重复补帧。
+        m_lastDataFrame = total;
+        m_gapFrames = 0;
+        m_sinceData.start();
+        return;
+    }
+    const double ms = m_sinceData.nsecsElapsed() / 1e6;
+    const double interval = m_lastStepUs > 0 ? m_lastStepUs : m_frameIntervalUs;
+    const double fallback = m_observedMs > 0 ? m_observedMs : 1000.0;
+    const double step = qMax(0.001, interval > 0 ? interval / 1000.0 : fallback);
+    // 给低频和成批数据留出到达余量，超出后补齐缺失的时间，不按定时器次数累加。
+    if (ms < qMax(120.0, 1.5 * qMax(step, m_batchMs)))
+        return;
+    const qint64 missing = qint64(ms / step) - m_gapFrames;
+    if (missing <= 0)
+        return;
+    if (m_segments.isEmpty() && hasTimestamp()) {
+        const auto last = total - 1;
+        m_segments.insert(0, {timeOfFrame(last) - last * step / 1000.0, step / 1000.0, 0, timestampIndex()});
+    }
+    m_store->appendGap(missing);
+    m_gapFrames += missing;
+    m_liveScroll = {};
+}
+
 void TimeWindow::noteLiveFrames()
 {
+    if (m_gapTimer.isActive()) {
+        const auto count = m_store->totalFrames() - m_lastDataFrame - m_gapFrames;
+        if (!m_timestampChannel.isEmpty() && hasTimestamp()) {
+            m_lastStepUs = frameIntervalUs();
+            if (!m_segments.isEmpty()) {
+                auto &segment = m_segments.last();
+                if (m_lastStepUs > 0)
+                    segment.step = m_lastStepUs * 1e-6;
+                if (segment.stampIndex < 0) {
+                    const auto last = m_store->totalFrames() - 1;
+                    const auto index = timestampIndex();
+                    segment.stampOffset = segmentTime(last) - m_store->valueAt(index, last) * m_timestampUnitUs * 1e-6;
+                    segment.stampIndex = index;
+                }
+            }
+        }
+        if (m_receivedBatch && count > 0 && !m_gapFrames) {
+            const double ms = m_sinceData.nsecsElapsed() / 1e6;
+            if (ms >= 1.0) {
+                m_batchMs = ms;
+                m_observedMs = ms / count;
+            }
+        }
+        m_receivedBatch = true;
+        m_sinceData.start();
+        m_lastDataFrame = m_store->totalFrames();
+        m_gapFrames = 0;
+    }
     if (m_playbackScroll || m_trigger.enabled) return;
     if (!m_presentationClock.isValid()) m_presentationClock.start();
     m_presentationTimeCached = false;

@@ -2,6 +2,7 @@
 
 #include <QElapsedTimer>
 #include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QTimer>
 
@@ -98,6 +99,7 @@ public:
     // 定时回放按录制时间推进，实时设备按收包间隔推进，触发和最快回放保持原位置。
     void setPlaybackScrollEnabled(bool enabled);
     void noteLiveFrames();
+    void stopLiveSession();
     void notePlaybackFrames(double recordedMs, double speed);
     void beginPresentationFrame(quint64 serial);
     double presentationEnd() const; // 未启用、暂停或触发时为 NaN，绘图器据此在包间继续刷新。
@@ -201,6 +203,25 @@ private:
     QElapsedTimer m_presentationClock;
     ScrollClock m_scrollPresentation;
     LiveScrollClock m_liveScroll;
+    QTimer m_gapTimer;
+    QElapsedTimer m_sinceData;
+    bool m_receivedBatch = false;
+    // 已结束的采集段保留原来的采样间隔和时间原点。键为该段起始帧。
+    struct Segment {
+        double origin = 0;
+        double step = 0;
+        double stampOffset = 0;
+        int stampIndex = -1;
+    };
+    QMap<qint64, Segment> m_segments;
+    double m_lastStepUs = 0;
+    double segmentTime(qint64 frame) const;
+    qint64 m_lastDataFrame = 0;
+    qint64 m_gapFrames = 0;
+    double m_observedMs = 0;
+    double m_batchMs = 0;
+    void resetGapClock();
+    void advanceGap();
     ChannelStore *m_store;
     qsizetype m_size = 5000;
     bool m_paused = false;

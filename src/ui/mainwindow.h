@@ -249,8 +249,8 @@ private:
     qint64 m_scaledKey = 0;
     QRectF m_scaledCrop;
     int m_scaledBlur = 0;
-    DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
-    QString m_lastLayout;                // 上次连接时面板说的通道布局(ConnectionPanel::channelLayout)，变了也清
+    DataSource *m_lastOpened = nullptr;  // 上次成功打开的数据源，区分实时采集和文件回放
+    QString m_lastLayout;                // 上次连接时的通道布局，用于核对寻址方式变化
     QJsonArray m_pendingCsvFunctions;  // CSV 通道建好后再恢复 function，才能按文件通道名计算
     bool m_csvDataLoaded = false;
     // 打开 CSV 前用户在通道列表里改的名字 / 单位：CSV 用文件自己的通道名，离开 CSV(换别的数据源)时还原；

@@ -23,6 +23,9 @@ class TestFrameTime : public QObject
 private slots:
     void pausedDisplayLag();
     void liveScrollCadence();
+    void liveReconnect();
+    void reconnectClock();
+    void idleTimeline();
     void liveScrollPauseAndClear();
     void formatPicksUnit();
     void timestampChannel();
@@ -47,6 +50,100 @@ private slots:
     void trimEmptyChannels();
     void findChannelByAddress();
 };
+
+void TestFrameTime::liveReconnect()
+{
+    ChannelStore store(512);
+    TimeWindow window(&store);
+    window.setFrameIntervalUs(10000);
+    QSignalSpy cleared(&store, &ChannelStore::dataCleared);
+    store.beginLiveSession({"45404", "45405"});
+    store.appendFrames({{100, 20}, {110, 21}});
+    window.noteLiveFrames();
+    window.stopLiveSession();
+    store.beginLiveSession({"45405", "45404"});
+    QCOMPARE(store.totalFrames(), 2);
+    QCOMPARE(store.actualChannelIndex(0), 1);
+    QCOMPARE(store.actualChannelIndex(1), 0);
+    QVERIFY(std::isnan(store.latestValue(0)));
+    store.appendFrames({{22, 120}});
+    window.noteLiveFrames();
+    QCOMPARE(store.valueAt(0, 0), 100.f);
+    QCOMPARE(store.valueAt(0, 2), 120.f);
+    QCOMPARE(store.valueAt(1, 2), 22.f);
+    QCOMPARE(window.timeOfFrame(2), 0.02);
+    window.stopLiveSession();
+    store.beginLiveSession({});
+    store.appendFrames({{130}});
+    window.noteLiveFrames();
+    QCOMPARE(store.valueAt(0, 3), 130.f);
+    QCOMPARE(store.valueAt(1, 1), 21.f);
+    QCOMPARE(store.bufferedFrames(), 4);
+    QCOMPARE(cleared.count(), 0);
+    store.clear();
+    QCOMPARE(store.totalFrames(), 0);
+    QCOMPARE(store.sessionStart(), 0);
+}
+
+void TestFrameTime::reconnectClock()
+{
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    window.setFrameIntervalUs(10000);
+    store.beginLiveSession({});
+    store.appendFrames({{1}, {2}, {3}});
+    window.noteLiveFrames();
+    window.stopLiveSession();
+    store.beginLiveSession({});
+    window.setFrameIntervalUs(20000);
+    store.appendFrames({{4}, {5}});
+    window.noteLiveFrames();
+    QCOMPARE(window.timeOfFrame(2), 0.02);
+    QCOMPARE(window.timeOfFrame(3), 0.03);
+    QCOMPARE(window.timeOfFrame(4), 0.05);
+    QCOMPARE(window.frameOfTime(0.04, 0, 4), 3.5);
+    window.stopLiveSession();
+    store.clear();
+    window.setTimestampChannel("CH0", 1000);
+    store.beginLiveSession({});
+    store.appendFrames({{1000}, {1010}, {1020}});
+    window.noteLiveFrames();
+    window.stopLiveSession();
+    store.beginLiveSession({});
+    store.appendFrames({{0}, {10}});
+    window.noteLiveFrames();
+    QCOMPARE(window.timeOfFrame(2), 1.02);
+    QCOMPARE(window.timeOfFrame(3), 1.03);
+    QCOMPARE(window.timeOfFrame(4), 1.04);
+    QCOMPARE(store.valueAt(0, 3), 0.f);
+}
+
+void TestFrameTime::idleTimeline()
+{
+    ChannelStore store(1024);
+    TimeWindow window(&store);
+    window.setFrameIntervalUs(20000);
+    store.beginLiveSession({});
+    QTRY_VERIFY_WITH_TIMEOUT(store.totalFrames() >= 5, 1500);
+    const auto first = store.totalFrames();
+    store.appendFrames({{42}});
+    window.noteLiveFrames();
+    QTRY_VERIFY_WITH_TIMEOUT(store.totalFrames() > first + 1, 1500);
+    QVERIFY(std::isnan(store.valueAt(0, first - 1)));
+    QCOMPARE(store.valueAt(0, first), 42.f);
+    QVERIFY(std::isnan(store.valueAt(0, first + 1)));
+    QCOMPARE(store.displayValue(0), 42.f);
+    window.stopLiveSession();
+    QCOMPARE(store.sampledFrames(), 1);
+    const auto stopped = store.totalFrames();
+    QTest::qWait(180);
+    QCOMPARE(store.totalFrames(), stopped);
+    store.beginLiveSession({});
+    store.appendFrames({{43}});
+    window.noteLiveFrames();
+    QCOMPARE(store.valueAt(0, stopped), 43.f);
+    QCOMPARE(store.totalFrames(), stopped + 1);
+}
 
 void TestFrameTime::liveScrollCadence()
 {

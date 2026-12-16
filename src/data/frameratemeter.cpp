@@ -19,7 +19,7 @@ FrameRateMeter::FrameRateMeter(ChannelStore *store, QObject *parent)
 {
     m_clock.start();
     auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, [this] { addSample(m_clock.elapsed(), m_store->totalFrames()); });
+    connect(timer, &QTimer::timeout, this, [this] { addSample(m_clock.elapsed(), m_store->sampledFrames()); });
     timer->start(kSampleIntervalMs);
 }
 

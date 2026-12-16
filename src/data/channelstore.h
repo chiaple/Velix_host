@@ -82,6 +82,10 @@ public:
     QString readError(int channel) const;
     void setAddressLabels(const QHash<QString, QString> &labels, const QStringList &generatedNames = {});
     void setAddresses(const QStringList &addresses);
+    void beginLiveSession(const QStringList &addresses);
+    void appendGap(qint64 frames);
+    qint64 sampledFrames() const { return m_totalFrames - m_gapCount; }
+    qint64 sessionStart() const { return m_sessionStart; }
     // 这次连接给了自己的地址(Modbus)：参数表的提示文字用
     bool hasAddresses() const { return !m_addresses.isEmpty(); }
     static QString defaultAddress(int number) { return QStringLiteral("CH%1").arg(number); }
@@ -156,6 +160,7 @@ public:
     void setUnits(const QHash<int, QString> &units);
 
 signals:
+    void liveSessionStarted();
     void actualInputStarting();
     void dataCleared();  // clear/reset 后帧号从零开始；区别于改通道名称等元数据变化
     void capacityChanged();  // 缓冲区大小改了(setCapacity)
@@ -192,6 +197,8 @@ private:
     mutable QHash<QString, int> m_nameIndex;  // 名字 / 地址 / 设备名 → 通道下标(惰性构建，channelsChanged 时失效)
     mutable bool m_nameIndexValid = false;
     qsizetype m_capacity;
+    qint64 m_gapCount = 0;
+    qint64 m_sessionStart = 0;
     qint64 m_totalFrames = 0;
     quint64 m_rewriteRevision = 0;
 };

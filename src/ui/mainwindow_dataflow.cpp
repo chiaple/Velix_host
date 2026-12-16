@@ -256,13 +256,13 @@ void MainWindow::connectSources()
             m_lastReceive.invalidate();
             const bool csvFile = qobject_cast<CsvSource *>(source);
             m_csvDataLoaded = false;
-            // 同一种连接方式，但事先定好的通道变了(Modbus 改了寄存器表)：也当成换了数据源
+            // 实时设备共用时间轴，CSV 和录制回放有各自的时间原点。
             const auto endpoint = staticEndpoint(*panel);
             const auto layout = panel->channelLayout();
             const auto addresses = panel->channelAddresses();
-            const bool layoutChanged = layout != m_lastLayout;
             m_lastLayout = layout;
-            if (source != m_lastOpened || csvFile || qobject_cast<ReplaySource *>(source) || layoutChanged) {
+            const bool live = !csvFile && !qobject_cast<ReplaySource *>(source);
+            if (!live || m_csvNamesSaved || qobject_cast<ReplaySource *>(m_lastOpened)) {
                 const QJsonArray functionDefinitions = m_functions->functions();
                 if (csvFile) m_pendingCsvFunctions = functionDefinitions;
                 // 静态通道：重连后放回原位，值标成「上次的」，等设备发新的(CSV 文件不带)
@@ -298,9 +298,6 @@ void MainWindow::connectSources()
                         m_functions->setDefinitions(functionDefinitions);
                     }
                 }
-            } else {
-                // 同一设备成功重连后才清空历史采样，保留通道槽位和静态值。
-                m_store->clear();
             }
             // 回放文件可能带着录制时的 function 定义(老录制是 virtualChannels)：用它替换当前定义并放回原位
             if (auto *replay = qobject_cast<ReplaySource *>(source)) {
@@ -312,9 +309,13 @@ void MainWindow::connectSources()
                                                 metadata.value(QStringLiteral("virtualChannels")).toArray());
             }
             m_lastOpened = source;
+            m_functions->setIdleGenerationEnabled(true);
             if (!csvFile)
                 m_store->beginStaticSession(endpoint);
-            m_store->setAddresses(addresses);
+            if (live)
+                m_store->beginLiveSession(addresses);
+            else
+                m_store->setAddresses(addresses);
             if (auto *modbus = qobject_cast<ModbusPanel *>(panel))
                 m_store->setAddressLabels(modbus->addressLabels(), modbus->generatedNames());
             m_workspace->channelProfiles()->beginConnection(m_store);
@@ -371,6 +372,9 @@ void MainWindow::connectSources()
             }
             m_terminalLine.clear();
             // 保留断开前的显示。下次打开时 beginStaticSession 会标记上次的静态值。
+            if (!qobject_cast<CsvSource *>(source) && !qobject_cast<ReplaySource *>(source))
+                m_functions->setIdleGenerationEnabled(false);
+            m_workspace->timeWindow()->stopLiveSession();
             m_workspace->channelProfiles()->endConnection();
             m_console->appendInfo(tr("已断开"));
             updateConnectionState();
@@ -442,7 +446,7 @@ void MainWindow::connectDecoder()
         if (m_framesSinceOpen < kStartupFrames + kCheckFrames)
             return;
         m_emptyChannelsChecked = true;
-        const int removed = m_store->trimEmptyActualChannels(m_widestFrame, m_framesSinceOpen - kStartupFrames);
+        const int removed = m_store->trimEmptyActualChannels(m_widestFrame, m_store->sessionStart() ? 0 : m_framesSinceOpen - kStartupFrames);
         if (removed > 0)
             m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在发 %2 路)").arg(removed).arg(m_widestFrame));
     };

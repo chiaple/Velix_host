@@ -205,7 +205,7 @@ MainWindow::MainWindow(QWidget *parent)
             return std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
         }
         const qint64 newest = m_store->totalFrames() - 1;
-        const qint64 oldest = qMax(m_store->totalFrames() - m_store->bufferedFrames(), newest - 10000);
+        const qint64 oldest = qMax(m_store->sessionStart(), qMax(m_store->totalFrames() - m_store->bufferedFrames(), newest - 10000));
         for (qint64 f = newest; f >= oldest; --f) {
             const float value = m_store->valueAt(index, f);
             if (std::isfinite(value))

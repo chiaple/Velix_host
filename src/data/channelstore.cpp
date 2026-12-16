@@ -27,7 +27,7 @@ ChannelStore::ChannelStore(qsizetype capacity, QObject *parent)
 
 qsizetype ChannelStore::bufferedFrames() const
 {
-    return m_channels.empty() ? 0 : m_channels.front().samples.size();
+    return m_channels.empty() ? qsizetype(qMin<qint64>(m_totalFrames, m_capacity)) : m_channels.front().samples.size();
 }
 
 float ChannelStore::valueAt(int index, qint64 frameNumber) const
@@ -438,6 +438,8 @@ void ChannelStore::clear()
         channel.samples.clear();
         channel.lastDisplayValue = kNaN;
     }
+    m_gapCount = 0;
+    m_sessionStart = 0;
     m_totalFrames = 0;
     emit dataCleared();
     emit channelsChanged();
@@ -531,6 +533,8 @@ void ChannelStore::reset()
     m_addresses.clear();  // 换了数据源：地址由新的连接方式重新给
     m_channels.clear();
     m_actualIndices.clear();
+    m_gapCount = 0;
+    m_sessionStart = 0;
     m_totalFrames = 0;
     invalidateNameIndex();
     emit dataCleared();
@@ -548,6 +552,46 @@ QString ChannelStore::readError(int channel) const
         return {};
     const auto it = std::find(m_actualIndices.begin(), m_actualIndices.end(), channel);
     return it == m_actualIndices.end() ? QString() : m_readErrors.value(int(it - m_actualIndices.begin()));
+}
+
+// 只推进时间网格，不触发解码、自动化或实际收包统计。
+void ChannelStore::appendGap(qint64 frames)
+{
+    if (frames <= 0)
+        return;
+    for (auto &channel : m_channels)
+        channel.samples.pushConstant(kNaN, qsizetype(qMin<qint64>(frames, m_capacity)));
+    m_totalFrames += frames;
+    m_gapCount += frames;
+}
+
+void ChannelStore::beginLiveSession(const QStringList &addresses)
+{
+    m_sessionStart = m_totalFrames;
+    // 保持控件绑定的槽位不动，仅更换输入列到槽位的映射。优先匹配仍存在的寄存器。
+    if (!m_addresses.isEmpty() && !addresses.isEmpty() && addresses != m_addresses) {
+        ensureActualChannels(addresses.size());
+        auto remaining = m_actualIndices;
+        std::vector<int> order(remaining.size(), -1);
+        for (int i = 0; i < qMin(actualChannelCount(), int(addresses.size())); ++i) {
+            auto it = std::find_if(remaining.begin(), remaining.end(), [&](int slot) {
+                return channel(slot).address == addresses.at(i);
+            });
+            if (it != remaining.end()) {
+                order[i] = *it;
+                remaining.erase(it);
+            }
+        }
+        auto next = remaining.begin();
+        for (int &slot : order)
+            if (slot < 0)
+                slot = *next++;
+        m_actualIndices = std::move(order);
+    } else if (addresses.isEmpty()) {
+        std::sort(m_actualIndices.begin(), m_actualIndices.end());
+    }
+    setAddresses(addresses);
+    emit liveSessionStarted();
 }
 
 void ChannelStore::setAddresses(const QStringList &addresses)
@@ -628,6 +672,8 @@ float ChannelStore::valueBefore(int index, qsizetype skipNewest, qsizetype lookb
     if (m_channels[size_t(index)].staticChannel)  // 静态通道：记住的值(设备没发波形、缓冲区是空的也有)
         return m_channels[size_t(index)].heldValue;
     const RingBuffer<float> &samples = m_channels[size_t(index)].samples;
+    if (skipNewest == 0)
+        lookback = qMin<qint64>(lookback, m_totalFrames - m_sessionStart);
     const qsizetype size = samples.size() - qMax<qsizetype>(0, skipNewest);
     for (qsizetype i = size - 1; i >= 0 && i >= size - lookback; --i) {
         const float value = samples.at(i);

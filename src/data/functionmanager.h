@@ -72,6 +72,7 @@ public:
     void processFramesAt(const QList<QList<float>> &frames, double seconds, qint64 firstFrame = -1);
     // 没有设备数据时补帧到这个时间(定时器每 20 ms 调一次；测试直接调)
     void advanceIdleTo(double seconds);
+    void setIdleGenerationEnabled(bool enabled);
     // 负数切回实时；非负数为当前回放段的录制时间，禁止用墙上时间补帧
     void setInputTimestamp(double seconds) { m_inputTimestamp = seconds; }
     double currentTime() const;
