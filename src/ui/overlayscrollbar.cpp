@@ -85,6 +85,10 @@ void OverlayScrollBar::showTemporarily()
 {
     if (!m_area || maximum() <= minimum())
         return;
+    if (!parentWidget())
+        place();
+    if (!parentWidget())
+        return;
     m_temporary = true;
     setVisible(true);
     raise();

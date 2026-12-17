@@ -185,8 +185,8 @@ void CommandPanel::rebuild()
         const bool collapsed = showHeaders && m_collapsed.contains(group);
         for (int index : std::as_const(members)) {
             QWidget *row = createRow(index);
-            row->setVisible(!collapsed);
             m_rows->insertWidget(m_rows->count() - 1, row);
+            row->setVisible(!collapsed);
             m_entries.append({row, group, m_store->at(index).id});
         }
     }
@@ -252,7 +252,7 @@ bool CommandPanel::reorderRows()
 // 组标题：▾ 电机  3          点一下折叠 / 展开，右键改名、解散
 QWidget *CommandPanel::createGroupHeader(const QString &group, int count)
 {
-    auto *header = new QFrame;
+    auto *header = new QFrame(m_list);
     header->setProperty("role", "commandGroup");
     RevealHover::attach(header);
     header->setProperty("group", group);
@@ -286,7 +286,7 @@ QWidget *CommandPanel::createRow(int index)
     const bool hex = command.format == Command::Format::Hex;
     const bool modbus = command.format == Command::Format::Modbus;
 
-    auto *row = new QFrame;
+    auto *row = new QFrame(m_list);
     row->setProperty("role", "commandRow");
     RevealHover::attach(row);
 
