@@ -331,7 +331,8 @@ OpacityGroup opacityGroup(const QString &key)
 {
     if (key == QLatin1String("tileBg") || key == QLatin1String("plotBg"))
         return OpacityGroup::Tile;
-    if (key == QLatin1String("toolbarBg") || key == QLatin1String("surfaceBg") || key == QLatin1String("inputBg"))
+    if (key == QLatin1String("toolbarBg") || key == QLatin1String("surfaceBg")
+        || key == QLatin1String("inputBg") || key == QLatin1String("aiCanvas"))
         return OpacityGroup::Panel;
     return OpacityGroup::None;
 }

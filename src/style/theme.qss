@@ -1498,6 +1498,7 @@ QPushButton#recordButton {
 
 QWidget#aiPanel {
     background: @aiCanvas;
+    border-radius: 10px;
 }
 
 QLabel#aiWelcomeTitle {

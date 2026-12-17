@@ -914,6 +914,9 @@ void MainWindow::setupTitleBar(QToolBar *bar)
 #elif defined(Q_OS_WIN)
     WinWindow::enableCustomTitleBar(this);
     bar->setProperty("winTitleBar", true);
+    // 工具栏在 addToolBar 时已经按默认样式初始化过，设完动态属性后重新 polish 才会生效右侧留空
+    bar->style()->unpolish(bar);
+    bar->style()->polish(bar);
 
     m_winControls = new QWidget(bar);
     auto *layout = new QHBoxLayout(m_winControls);
