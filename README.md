@@ -850,6 +850,7 @@ src/
 │   ├── slidertile.*          滑条控件：滑条 + 数值框，把值填进命令或侧边栏的指令(${value})发出去
 │   ├── valuetile.*           数值显示控件
 │   ├── gaugetile.*           仪表控件(圆弧表盘)
+│   ├── gaugearc.h            仪表圆弧平滑动画辅助
 │   ├── attitudetile.*        3D 姿态控件(飞机模型、可旋转视角)
 │   ├── rotortile.*           转子角度控件(2D 转子截面，实测角和估计角对比)
 │   ├── plugintile.*          插件控件的外壳：放进控件卡片、存进布局
@@ -896,7 +897,8 @@ src/
 │   │   ├── websocketpanel.*    WebSocket：地址、发文本 / 二进制
 │   │   ├── mqttpanel.*         MQTT：服务器、主题，⚙ 里客户端 ID、用户名密码
 │   │   ├── sshpanel.*          SSH：用户名、地址、端口，⚙ 里登录方式
-│   │   ├── modbuspanel.*       Modbus：RTU / TCP、站号、轮询间隔、寄存器表
+│   │   ├── modbuspanel.*       Modbus：RTU / TCP、站号、轮询间隔
+│   │   ├── modbusregisters.cpp Modbus 寄存器点位表编辑器
 │   │   ├── rttpanel.*          J-Link RTT：芯片、接口、速度、J-Link 库
 │   │   ├── canpanel.*          CAN(SLCAN 适配器)：串口、CAN 波特率、只听、.dbc
 │   │   ├── canbuspanel.*       CAN 卡：驱动、通道、波特率、CAN FD、只听、.dbc、解读
@@ -942,9 +944,9 @@ src/
 tests/                      单元测试(71 个，`tools/build.sh test` 全跑)：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数、界面卡住时串口不丢字节)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(function 编辑、错误显示、通道列表、控件绑定跟着挪)；testfunctions.h 是测试里建一路输出 function 的小工具、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)、tst_commands(指令分组、排序、循环发送)、tst_commandpanel(指令列表拖动排序)、tst_frametime(横轴按时间显示、时间轴平滑滚动)、tst_channelsender(通道发送)、tst_numbertile(数值输入控件)、tst_axissmoother(纵轴平滑)、tst_modbus、tst_rtt、tst_imageframe、tst_trigger、tst_computation(测量)、tst_threephase、tst_binning、tst_arraygrid、tst_harmonicdecomposition、tst_measuredresponse、tst_bode、tst_plotexport、tst_reference(参考波形、按列画波形和滚动复用)、tst_waterfall、tst_frameinspector、tst_selecttile、tst_knobtile、tst_joystick、tst_parametertile、tst_imagetile、tst_templates、tst_theme、tst_logging、tst_recordingui、tst_stallwatch、tst_language(翻译表)、tst_performance(主线程耗时)、tst_functionasync(function 后台计算)、tst_can(SLCAN、CAN 卡、.dbc、CANopen / J1939 解读)、tst_rotor(转子角度、3D 视图)、tst_plugins(加载控件、协议、信号处理例子插件)；fakeprogrammer 是测外部烧录工具用的假工具；test_update_install.py 测更新安装脚本
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
-assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
+assets/defaults/            默认配置：default.velix(默认外观)、airchico.json(内置自动化方案)
 assets/sounds/              内置提示音(gen_sounds.py 用 Python 标准库合成的 .wav)
-assets/templates/           「从模板新建页面」的示例页面(写法跟布局文件里的一页一样)
+assets/templates/           「从模板新建页面」的示例页面(含「控制台」「固件更新」等，写法跟布局文件里的一页一样)
 assets/i18n/                界面翻译表(en.json：中文原文 → 英文)
 assets/updater/             软件内更新的安装助手脚本(macOS / Windows)
 examples/commands/          指令的导入例子
@@ -956,6 +958,7 @@ sdk/include/velix/          插件 SDK：velixplugin.h(控件)、velixprotocol.h
 examples/csv/               CSV 导入的例子(周期信号、阶跃与响应、噪声与空值)
 tools/
 ├── fake_device.py          模拟设备：配合虚拟串口(socat)发 #CH、#DT 和 JustFloat 波形，不接板子测串口
+├── splash_preview.cpp      启动动画独立循环预览工具
 ├── i18n.py                 用 lupdate 从源码找出界面文字，更新各个翻译表、列出没翻的
 ├── cloud-setup.sh          云端容器装 Qt 6.12.0 和编译工具到 /opt/velix-qt(conda-forge)
 └── build.sh                云端容器编译 + 跑测试，只输出警告、错误和测试结果
