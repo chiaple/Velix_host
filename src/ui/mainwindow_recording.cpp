@@ -22,6 +22,17 @@
 
 void MainWindow::toggleRecording()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) {
+        if (m_webRecordingPending) return;
+        m_webRecordingPending = true;
+        m_recordButton->setEnabled(false);
+        const bool recording = m_webRecording.value("active").toBool();
+        webTool("manage_files_and_recording", {{"action", recording ? "stop_recording" : "start_recording"}},
+                [this] { m_webRecordingPending = false; refreshWebControls(); });
+        return;
+    }
+#endif
     if (m_recorder->isRecording()) {
         m_recorder->stop();
         m_console->appendInfo(tr("录制结束，存在 %1(%L2 字节)").arg(m_recorder->path()).arg(m_recorder->bytesRecorded()));
@@ -128,9 +139,15 @@ void MainWindow::flushCsvStream()
 
 void MainWindow::updateRecordButton()
 {
-    const bool recording = m_recorder->isRecording();
+    bool recording = m_recorder->isRecording();
+    qint64 seconds = m_recorder->elapsedMs() / 1000;
+#ifdef __EMSCRIPTEN__
+    if (m_web) {
+        recording = m_webRecording.value("active").toBool();
+        seconds = m_webRecording.value("elapsedMs").toInteger() / 1000;
+    }
+#endif
     m_recordButton->setChecked(recording);
-    const qint64 seconds = m_recorder->elapsedMs() / 1000;
     const qreal ratio = m_recordButton->devicePixelRatioF();
     QPixmap icon(QSize(qRound(20 * ratio), qRound(20 * ratio)));
     icon.setDevicePixelRatio(ratio);
@@ -150,6 +167,13 @@ void MainWindow::updateRecordButton()
         ? tr("正在录制 %1:%2，点击停止录制").arg(seconds / 60, 2, 10, QLatin1Char('0'))
                                                .arg(seconds % 60, 2, 10, QLatin1Char('0'))
         : tr("开始录制：保存收到的原始数据为 .vxrec，可通过「回放文件」重放");
+#ifdef __EMSCRIPTEN__
+    if (m_web) {
+        m_recordButton->setToolTip(tr("桌面端 · %1").arg(tip));
+        m_recordButton->setAccessibleDescription(tip);
+        return;
+    }
+#endif
     m_recordButton->setToolTip(tip + tr("\n右键可添加事件标记、设置自动标记警告和错误"));
     m_recordButton->setAccessibleDescription(tip);
 }

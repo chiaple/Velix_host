@@ -164,6 +164,11 @@ void SwitchTile::press()
         m_switch->setToolTip(error);
 }
 
+bool SwitchTile::isOn() const
+{
+    return m_switch && m_switch->isOn();
+}
+
 bool SwitchTile::operate(const QJsonValue &value, QString *error)
 {
     bool on = false;

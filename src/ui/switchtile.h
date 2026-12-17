@@ -29,6 +29,7 @@ class SwitchTile : public Tile
 
 public:
     bool operate(const QJsonValue &value, QString *error) override;
+    bool isOn() const;
     SwitchTile(const QString &title, ChannelStore *store, QWidget *parent = nullptr);
     void setAutomationStore(Automation::AutomationStore *store);
     void setRunningFlowId(const QString &id);  // 正在运行的最外层流程编号，空 = 没有流程在运行

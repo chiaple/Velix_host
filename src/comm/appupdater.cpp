@@ -112,6 +112,10 @@ void AppUpdater::cancel()
 
 bool AppUpdater::install(QString *error)
 {
+#if !QT_CONFIG(process)
+    if (error) *error = tr("网页版不支持本地安装更新");
+    return false;
+#else
     if (!m_ready) { *error = tr("更新包尚未校验完成"); return false; }
     const QString target = installationTarget(error);
     if (target.isEmpty()) return false;
@@ -133,4 +137,5 @@ bool AppUpdater::install(QString *error)
     if (!helper.startDetached()) { *error = tr("安装助手启动失败"); return false; }
     m_work->setAutoRemove(false);
     return true;
+#endif
 }

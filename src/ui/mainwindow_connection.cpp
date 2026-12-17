@@ -2,6 +2,21 @@
 #include "ui/mainwindow.h"
 
 #include <QComboBox>
+#ifdef __EMSCRIPTEN__
+#include <QTimer>
+#include <QStackedWidget>
+#include <QStandardItemModel>
+#include <QListWidget>
+#include <QVBoxLayout>
+#include "ui/filepanel.h"
+#include "data/timewindow.h"
+#include <QScopedValueRollback>
+#include "comm/remotevelixsource.h"
+#include "ui/connection/serialpanel.h"
+#include "automation/automationstore.h"
+#include "automation/profilestore.h"
+#include "ui/flowpanel.h"
+#endif
 #include <QLabel>
 #include <QMessageBox>
 #include <QStatusBar>
@@ -47,6 +62,9 @@ DataSource *MainWindow::connectingSource() const
 
 void MainWindow::toggleConnection()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) { submitWebConnection(true); return; }
+#endif
     // 连着就断开(不管是哪种)；正在连就取消；没连就按下拉框选的方式打开。
     // 正在连的时候不能再开别的：不然两个都连上，数据混在一起，后连上的还会把通道名清掉
     if (DataSource *source = activeSource()) {
@@ -97,6 +115,9 @@ void MainWindow::loadPanelSettings(const QJsonObject &panels, const QString &kin
 
 void MainWindow::updateConnectionChip()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) { refreshWebControls(); return; }
+#endif
     const ConnectionPanel *panel = currentPanel();
     const QString brief = panel->brief();
     m_connectionChip->setFullText(brief.isEmpty() ? panel->title() : tr("%1 · %2").arg(panel->title(), brief));
@@ -109,6 +130,9 @@ void MainWindow::updateConnectionChip()
 
 void MainWindow::updateConnectionState()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) { refreshWebControls(); return; }
+#endif
     const DataSource *source = activeSource();
     const DataSource *pending = source ? nullptr : connectingSource();
     const bool open = source != nullptr;
@@ -149,6 +173,9 @@ void MainWindow::updateConnectionState()
 // 重建时保留当前选择；如果选中的自定义协议被删了，退回自动识别
 void MainWindow::refreshProtocolBox()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) return;
+#endif
     if (!m_protocolBox || !m_customProtocols)
         return;
 
@@ -178,6 +205,9 @@ void MainWindow::refreshProtocolBox()
 
 void MainWindow::applyProtocol()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) return;
+#endif
     if (!m_protocolBox || !m_decoder)
         return;
 
@@ -214,6 +244,9 @@ void MainWindow::applyProtocol()
 // 自定义协议的通道名 / 单位。连接时 ChannelStore 会 reset，所以连上之后要再套一次
 void MainWindow::applyCustomChannels()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) return;
+#endif
     if (!m_protocolBox || !m_customProtocols || !m_store)
         return;
     const QString key = m_protocolBox->currentData().toString();
@@ -270,7 +303,10 @@ void MainWindow::updateConnectionIndicators()
         m_brand->setToolTip(tr("已连接 %1，单击断开").arg(source->description()));
     }
     // 顶部连接按钮只反映传输连接，轮询异常只在底栏提示。
-    const bool connecting = !source && connectingSource();
+    bool connecting = !source && connectingSource();
+#ifdef __EMSCRIPTEN__
+    if (m_web) connecting = m_web->online() && m_webConnection.value("status") == "connecting";
+#endif
     if (m_brand->property("connected").isValid() && m_brand->property("connected").toBool() == bool(source)
         && m_brand->property("connecting").toBool() == connecting
         && m_stateLabel->property("unresponsive").toBool() == offline
@@ -354,6 +390,9 @@ void MainWindow::showModbusStats(const ModbusSource *source)
 // 状态栏右侧：这一秒收到多少帧、多少行文字、多少认不出的字节、多少数据量
 void MainWindow::updateLinkStats()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) return;  // 网页轮询的速率和现场采集速率不同
+#endif
     updateReceiveStatus();
     const StreamDecoder::Stats now = m_decoder->stats();
     const StreamDecoder::Stats &last = m_lastStats;
@@ -409,6 +448,9 @@ void MainWindow::updateLinkStats()
 
 void MainWindow::updateReceiveStatus()
 {
+#ifdef __EMSCRIPTEN__
+    if (m_web) return;
+#endif
     const DataSource *source = activeSource();
     if (!source)
         return; // 未连接/正在连接由 updateConnectionState 处理
@@ -445,3 +487,291 @@ void MainWindow::updateReceiveStatus()
     m_stateLabel->setText(tr("● 已连接 %1 · %2").arg(source->description(), state));
     m_stateLabel->setToolTip(tr("连接状态与图表暂停互不影响；暂无新数据不代表连接已断开"));
 }
+
+#ifdef __EMSCRIPTEN__
+void MainWindow::webTool(const QString &name, const QJsonObject &args, std::function<void()> done)
+{
+    m_web->callTool(name, args, [this, done = std::move(done)](bool ok, const QString &message) {
+        if (!ok) {
+            statusBar()->showMessage(message, 6000);
+            m_console->appendInfo(message);
+        }
+        if (done) done();
+    });
+}
+
+// 快速拖动滑条时，同一变量只保留最后一个待提交值，避免请求乱序覆盖。
+void MainWindow::submitWebVariable(const QString &name, const QString &value)
+{
+    if (m_webApplying || !m_web->writable() || m_webProfilePending) return;
+    const bool pending = m_webVariablesPending.contains(name);
+    m_webVariablesPending.insert(name, value);
+    if (pending) return;
+    const auto profile = m_webProfile;
+    webTool("set_global_variable", {{"name", name}, {"value", value}}, [this, name, value, profile] {
+        const auto latest = m_webVariablesPending.take(name);
+        if (profile == m_webProfile && value != latest) submitWebVariable(name, latest);
+    });
+}
+
+void MainWindow::setupWebControls(RemoteVelixSource *source)
+{
+    // 浏览器收到的是已经解码的快照，协议选择只作用于现场设备。
+    m_protocolBox->setCurrentIndex(m_protocolBox->findData("auto"));
+    m_web = source;
+    m_web->setMirrorMode(true);
+    m_workspace->timeWindow()->setExternalFrameClock(true);
+    connect(source, &RemoteVelixSource::mirrorSamples, this,
+            [this](qint64 first, const QJsonArray &channels, const QList<float> &samples, double intervalUs) {
+        auto *window = m_workspace->timeWindow();
+        window->setFrameIntervalUs(intervalUs);
+        m_store->appendMirrorBatch(first, channels, samples);
+        if (!samples.isEmpty()) {
+            m_lastReceive.start();
+            m_workspace->channelProfiles()->noteFrameWidth(m_store->actualChannelCount());
+            window->noteLiveFrames();
+        }
+    });
+    connect(source, &RemoteVelixSource::mirrorTerminal, this, [this](const QByteArray &text) {
+        m_console->appendReceivedBytes(text);
+        if (m_console->terminalMode()) m_console->feedTerminal(text);
+        else m_console->appendReceivedText(QString::fromUtf8(text).trimmed(), true);
+    });
+    m_webStatus = new QLabel(this);
+    m_recordButton->setContextMenuPolicy(Qt::NoContextMenu);
+    m_flowPanel->setDesktopFileChecks();
+    // 不把桌面文件路径装进浏览器的本地文件系统。只取目录索引，发送沿用现场确认窗口。
+    if (auto *tabs = qobject_cast<QStackedWidget *>(m_filePanel->parentWidget())) {
+        const int index = tabs->indexOf(m_filePanel);
+        const bool current = tabs->currentWidget() == m_filePanel;
+        auto *files = new QWidget(tabs);
+        auto *layout = new QVBoxLayout(files);
+        auto *note = new QLabel(tr("文件由桌面端管理。发送时请在桌面端确认文件和传输方式。"), files);
+        note->setWordWrap(true);
+        layout->addWidget(note);
+        m_webFiles = new QListWidget(files);
+        layout->addWidget(m_webFiles);
+        auto *send = new QPushButton(tr("在桌面端打开发送窗口…"), files);
+        layout->addWidget(send);
+        connect(send, &QPushButton::clicked, this, [this] {
+            if (auto *item = m_webFiles->currentItem())
+                webTool("manage_files_and_recording", {{"action", "show_send_dialog"},
+                                                        {"id", item->data(Qt::UserRole).toString()}});
+        });
+        send->setEnabled(false);
+        connect(m_webFiles, &QListWidget::currentRowChanged, send, [this, send](int row) {
+            send->setEnabled(row >= 0 && m_web->writable());
+        });
+        tabs->insertWidget(index, files);
+        tabs->removeWidget(m_filePanel);
+        if (current) tabs->setCurrentWidget(files);
+    }
+    statusBar()->insertPermanentWidget(0, m_webStatus);
+    connect(source, &RemoteVelixSource::sessionClosed, this, &MainWindow::refreshWebControls);
+    connect(m_connectionPopover, &ConnectionPopover::hidden, this, [this] {
+        if (!m_webApplying && !m_webPending) submitWebConnection(false);
+    });
+    connect(m_protocolBox, &QComboBox::activated, this, [this] {
+        if (m_webPending || !m_web->writable()) return;
+        m_webPending = true;
+        refreshWebControls();
+        webTool("control_connection", {{"action", "set_protocol"}, {"protocol", m_protocolBox->currentData().toString()}},
+                [this] { m_webPending = false; m_webProtocol = {}; refreshWebControls(); });
+    });
+    connect(m_automation, &Automation::AutomationStore::keptValueChanged, this, &MainWindow::submitWebVariable);
+    connect(m_profiles, &Automation::ProfileStore::changed, this, [this] {
+        if (m_webApplying || m_webProfilePending || !m_web->writable() || m_profiles->currentName() == m_webProfile)
+            return;
+        m_webProfilePending = true;
+        webTool("control_automation", {{"action", "switch_profile"}, {"name", m_profiles->currentName()}},
+                [this] { m_webProfilePending = false; });
+    });
+    m_flowPanel->setMonitorSource([this] { return m_webRunner.value("monitor").toString(); });
+    m_workspace->setFlowMonitorSource([this] { return m_webRunner.value("monitor").toString(); });
+    refreshWebControls();
+}
+
+void MainWindow::submitWebConnection(bool toggle)
+{
+    if (!m_web->writable() || m_webPending || m_webConnection.isEmpty()) return;
+    const bool idle = m_webConnection.value("status") == "disconnected";
+    QJsonObject args;
+    if (!idle) {
+        if (!toggle) return;
+        args.insert("action", "disconnect");
+    } else {
+        const auto kind = m_connectionBox->currentData().toString();
+        const auto before = m_webBaseline.value(kind).toObject();
+        QJsonObject patch;
+        if (auto *panel = m_panels.value(m_connectionBox->currentIndex()); panel && panel->source() != m_web) {
+            const auto now = panel->saveSettings();
+            for (auto it = now.begin(); it != now.end(); ++it)
+                if (it.value() != before.value(it.key())) patch.insert(it.key(), it.value());
+        }
+        if (!toggle && kind == m_webKind && patch.isEmpty()) return;
+        args = {{"action", toggle ? "connect" : "configure"}, {"kind", kind}, {"settings", patch}};
+    }
+    QJsonObject expected;
+    for (const auto key : {"session", "currentKind", "status"})
+        expected.insert(key, m_webConnection.value(key));
+    args.insert("expected", expected);
+    m_webPending = true;
+    refreshWebControls();
+    webTool("control_connection", args, [this] {
+        m_webPending = false;
+        m_webBaseline = {};
+        refreshWebControls();
+    });
+}
+
+void MainWindow::refreshWebControls()
+{
+    const bool online = m_web->online();
+    const bool ready = online && !m_webConnection.isEmpty();
+    const bool editable = ready && m_web->writable() && !m_webPending;
+    const bool connected = ready && m_web->isOpen();
+    const bool pending = ready && m_webConnection.value("status") == "connecting";
+    const bool idle = !connected && !pending;
+    m_webStatus->setText(!online ? (m_web->isConnecting() ? tr("远程连接中") : tr("远程离线"))
+                                 : m_web->writable() ? tr("远程在线") : tr("远程在线 · 只读"));
+    m_brand->setEnabled(editable);
+    m_recordButton->setEnabled(editable && !m_webRecordingPending);
+    if (m_webFiles) m_webFiles->parentWidget()->setEnabled(online);
+    m_connectionChip->setEnabled(ready && !m_webPending);
+    m_connectionBox->setEnabled(editable && idle);
+    m_connectionStack->setEnabled(editable && idle && m_connectionBox->currentData().toString() != "remoteVelix");
+    m_protocolBox->setEnabled(editable);
+    m_popoverConnect->setEnabled(editable);
+    m_popoverConnect->setText(connected ? tr("断开") : pending ? tr("取消连接") : tr("连接"));
+    m_popoverConnect->setProperty("state", connected ? "connected" : pending ? "connecting" : "idle");
+    Theme::repolish(m_popoverConnect);
+    const auto kind = m_connectionBox->currentData().toString();
+    auto *panel = m_panels.value(m_connectionBox->currentIndex());
+    const QString brief = kind == m_webKind ? m_webConnection.value("brief").toString()
+                                            : panel ? panel->brief() : QString();
+    const QString title = m_connectionBox->currentText();
+    m_connectionChip->setFullText(!ready ? tr("等待桌面连接") : brief.isEmpty() ? title : title + " · " + brief);
+    updateConnectionIndicators();
+    const auto desc = m_webConnection.value("description").toString();
+    m_brand->setToolTip(connected ? tr("断开现场设备") : pending ? tr("取消连接") : tr("连接现场设备"));
+    m_stateLabel->setText(!online ? tr("● 远程服务未连接") : connected ? tr("● 已连接 %1").arg(desc)
+                          : pending ? tr("● 正在连接 %1").arg(desc) : tr("● 设备未连接"));
+    m_workspace->setConnectionState(connected, pending, idle ? QString() : desc);
+    if (idle) m_commandPanel->stopAllLoops();
+}
+
+void MainWindow::receiveWebState(const QJsonObject &snapshot)
+{
+    const QScopedValueRollback<bool> guard(m_webApplying, true);
+    const auto state = snapshot.value("state").toObject();
+    if (m_webFiles && m_webFiles->isVisible() && (!m_webFileScan.isValid() || m_webFileScan.elapsed() > 1500)) {
+        m_web->requestFileList();
+        m_webFileScan.start();
+    }
+    if (m_webFiles && state.contains("files") && state.value("files").toArray() != m_webFileIndex) {
+        m_webFiles->clear();
+        m_webFileIndex = state.value("files").toArray();
+        for (const auto &v : m_webFileIndex) {
+            const auto f = v.toObject();
+            const QString folder = f.value("folder").toString();
+            const QString tags = f.value("tags").toVariant().toStringList().join(", ");
+            auto *item = new QListWidgetItem((folder.isEmpty() ? QString() : folder + "/") + f.value("name").toString()
+                                             + (tags.isEmpty() ? QString() : "  ·  " + tags), m_webFiles);
+            item->setData(Qt::UserRole, f.value("id").toString());
+        }
+    }
+    const auto recording = state.value("recording").toObject();
+    const bool recordingChanged = recording.value("active") != m_webRecording.value("active");
+    m_webRecording = recording;
+    if (recordingChanged) updateRecordButton();
+    const auto connection = state.value("connection").toObject();
+    const auto protocol = state.value("protocol").toObject();
+    const auto remoteKind = connection.value("currentKind").toString();
+    const bool permissionChanged = m_webWritable != m_web->writable();
+    m_webWritable = m_web->writable();
+    const bool editing = m_connectionPopover->isVisible() && connection.value("status") == "disconnected"
+                         && !permissionChanged && m_webConnection.value("status") == "disconnected";
+    // 热插拔时即使卡片开着也更新端口列表，保留正在编辑的路径和查询选项。
+    const auto ports = connection.value("serialPorts").toArray();
+    if (ports != m_serialPorts || m_webConnection.isEmpty()) {
+        m_serialPorts = ports;
+        for (auto *box : m_connectionStack->findChildren<QComboBox *>()) {
+            if (!box->property("serialPortSelector").toBool() || box->property("desktopPorts").toJsonArray() == ports)
+                continue;
+            const QSignalBlocker blocker(box);
+            box->setProperty("desktopPorts", ports);
+            SerialPanel::fillPorts(box, SerialPanel::portOf(box));
+        }
+    }
+    if (!m_webPending && !editing && !remoteKind.isEmpty()
+        && (connection != m_webConnection || m_webBaseline.isEmpty() || permissionChanged)) {
+        const auto kinds = connection.value("availableKinds").toArray();
+        if (kinds != m_webConnection.value("availableKinds").toArray()) {
+            QSet<QString> supported;
+            for (const auto &v : kinds) {
+                const auto item = v.toObject();
+                const auto key = item.value("kind").toString();
+                supported.insert(key);
+                if (m_connectionBox->findData(key) < 0) {
+                    // 桌面专用驱动仍可使用现场已保存的参数连接。
+                    m_connectionStack->addWidget(new QLabel(tr("使用桌面端已保存的参数")));
+                    m_connectionBox->addItem(item.value("title").toString(), key);
+                }
+            }
+            if (auto *model = qobject_cast<QStandardItemModel *>(m_connectionBox->model())) {
+                for (int i = 0; i < m_connectionBox->count(); ++i) {
+                    const auto key = m_connectionBox->itemData(i).toString();
+                    model->item(i)->setEnabled(supported.contains(key) && key != "remoteVelix");
+                }
+            }
+        }
+        const auto settings = connection.value("panelSettings").toObject();
+        for (auto *panel : m_panels) {
+            if (panel->source() == m_web || !settings.contains(panel->key())) continue;
+            panel->loadSettings(settings.value(panel->key()).toObject());
+        }
+        m_webConnection = connection;
+        m_webKind = remoteKind;
+        m_webBaseline = panelSettings();
+        const int index = m_connectionBox->findData(remoteKind);
+        if (index >= 0) m_connectionBox->setCurrentIndex(index);
+        refreshWebControls();
+    }
+    if (state.contains("deviceStateText")) m_stateLabel->setText(state.value("deviceStateText").toString());
+    if (state.contains("deviceStatsText")) m_statsLabel->setText(state.value("deviceStatsText").toString());
+    if (!m_webPending && protocol != m_webProtocol) {
+        const QSignalBlocker blocker(m_protocolBox);
+        m_protocolBox->clear();
+        for (const auto &v : protocol.value("available").toArray()) {
+            auto item = v.toObject();
+            m_protocolBox->addItem(item.value("label").toString(), item.value("key").toString());
+        }
+        m_protocolBox->setCurrentIndex(m_protocolBox->findData(protocol.value("current").toString()));
+        m_webProtocol = protocol;
+    }
+    if (m_webProfilePending) return;
+    const auto profile = snapshot.value("currentProfile").toString();
+    if (!profile.isEmpty() && profile != m_profiles->currentName()) {
+        for (int i = 0; i < m_profiles->count(); ++i)
+            if (m_profiles->at(i).name == profile) { m_profiles->switchTo(i); break; }
+    }
+    m_webProfile = profile;
+    for (const auto &v : snapshot.value("variables").toArray()) {
+        const auto var = v.toObject();
+        const auto name = var.value("name").toString();
+        if (!m_webVariablesPending.contains(name))
+            m_automation->setSharedValue(name, var.value("value").toString());
+    }
+    const auto runner = state.value("flowRunner").toObject();
+    if (runner != m_webRunner) {
+        m_webRunner = runner;
+        const bool running = runner.value("running").toBool();
+        const QString id = running ? runner.value("flowId").toString() : QString();
+        const QString path = running ? runner.value("path").toString() : QString();
+        m_flowPanel->setRunState(running, path, id);
+        m_workspace->setRunningFlowId(id);
+        m_workspace->setRunningFlow(path.section(QStringLiteral(" › "), 0, 0));
+        m_workspace->setFlowPath(path);
+    }
+}
+#endif

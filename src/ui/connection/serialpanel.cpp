@@ -5,6 +5,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QJsonArray>
 #include <QPushButton>
 #include <QSerialPortInfo>
 #include <QSignalBlocker>
@@ -267,10 +268,9 @@ void SerialPanel::refreshPorts()
     m_staticQuery->setChecked(query && !previous.isEmpty() && previous == selectedPort());
 }
 
-void SerialPanel::fillPorts(QComboBox *box, const QString &previous)
+QJsonArray SerialPanel::availablePorts()
 {
-    box->clear();
-
+    QJsonArray result;
     QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
     // stable_sort：同一类里保持系统原来的顺序；比较规则用 lambda 现写
     std::stable_sort(ports.begin(), ports.end(), [](const QSerialPortInfo &a, const QSerialPortInfo &b) {
@@ -288,7 +288,20 @@ void SerialPanel::fillPorts(QComboBox *box, const QString &previous)
             text += QStringLiteral("  (%1)").arg(info.description());
 
         // 下拉框每一项存两样东西：显示的文字，和背后的数据(真正的端口名)
-        box->addItem(text, info.portName());
+        result.append(QJsonObject{{"label", text}, {"port", info.portName()}});
+    }
+    return result;
+}
+
+void SerialPanel::fillPorts(QComboBox *box, const QString &previous)
+{
+    box->setProperty("serialPortSelector", true);
+    const QVariant remote = box->property("desktopPorts");
+    const auto ports = remote.isValid() ? remote.toJsonArray() : availablePorts();
+    box->clear();
+    for (const auto &v : ports) {
+        const auto port = v.toObject();
+        box->addItem(port.value("label").toString(), port.value("port").toString());
     }
 
     // 刷新前选中的串口还在的话，保持选中它；手动输入的(列表里没有)保留输入的文字；都没有就选排在最前面的

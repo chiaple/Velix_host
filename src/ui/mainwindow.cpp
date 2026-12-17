@@ -496,7 +496,12 @@ MainWindow::MainWindow(QWidget *parent)
     // 本地 MCP 服务：让外部 AI(Antigravity、Claude Code、Cursor 等)通过 127.0.0.1 直接调用 Velix 工具
     m_mcpBridge = new Ai::McpBridgeServer(this);
     m_mcpBridge->setHostProvider([this] { return makeAgentHost(); });
+#ifndef __EMSCRIPTEN__
     m_mcpBridge->setConfig(Ai::McpBridgeServer::Config::load());
+#else
+    // 网页版(Qt WebAssembly)：自动连回提供本页面的桌面 Velix，同步布局/主题/实时数据并支持双向拖动控制
+    QTimer::singleShot(0, this, &MainWindow::initWasmRemoteMode);
+#endif
 
     // 检查更新：启动后等几秒再悄悄查(不跟启动抢网络和时间)，有新版本状态栏右边会出现提示
     m_updates = new UpdateChecker(this);
@@ -507,8 +512,10 @@ MainWindow::MainWindow(QWidget *parent)
         connect(m_updateButton, &QToolButton::clicked, this, [this, release] { showUpdate(release); });
         m_updateButton->show();
     });
+#ifndef __EMSCRIPTEN__
     if (QSettings().value(QStringLiteral("checkUpdates"), true).toBool())
         QTimer::singleShot(5000, this, [this] { checkForUpdates(true); });
+#endif
     updateConnectionState();
 
     // 程序退出前保存(关窗口、Cmd+Q 都会走到这里)
@@ -707,6 +714,13 @@ void MainWindow::setupToolBar()
     m_popoverConnect = new QPushButton(tr("连接"), m_connectionPopover);
     m_popoverConnect->setObjectName(QStringLiteral("popoverConnect"));
     connect(m_popoverConnect, &QPushButton::clicked, this, [this] {
+#ifdef __EMSCRIPTEN__
+        if (m_web) {
+            submitWebConnection(true);
+            m_connectionPopover->hide();
+            return;
+        }
+#endif
         m_connectionPopover->hide();
         toggleConnection();
     });
@@ -1821,6 +1835,12 @@ bool MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
             *error = message;
         return false;
     };
+#ifdef __EMSCRIPTEN__
+    if (m_web) {
+        webTool("run_flow", {{"flow_id", flowId}, {"from_step", fromStep}});
+        return true;
+    }
+#endif
     const Automation::Flow *flow = m_automation->findFlow(flowId);
     if (!flow)
         return fail(tr("找不到指定流程"));
@@ -1862,6 +1882,15 @@ bool MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
         Automation::transferProblems(m_automation->runtimeFlows(), flowId, *m_files, m_automation->variables());
     if (!problems.isEmpty()) {
         m_console->appendAutomation(tr("流程「%1」要传的文件对不上：%2").arg(flowName, problems.join(QStringLiteral("；"))));
+#ifdef __EMSCRIPTEN__
+        // 浏览器没有桌面文件区。不要在网络回调里进入嵌套事件循环，也不要带着缺失文件开始刷写。
+        const QString message = tr("未运行流程「%1」。请在桌面端检查文件并运行流程。\n\n%2")
+                                    .arg(flowName, problems.join('\n'));
+        auto *warning = new QMessageBox(QMessageBox::Warning, tr("要传的文件对不上"), message, QMessageBox::Ok, this);
+        warning->setAttribute(Qt::WA_DeleteOnClose);
+        warning->open();
+        return fail(message);
+#else
         QMessageBox box(QMessageBox::Warning, tr("要传的文件对不上"),
                         tr("流程「%1」要传的文件在这台电脑上对不上：\n\n%2\n\n"
                            "到「文件」标签添加文件、打好标签，或者点「在文件夹里找…」找回；也可能是变量的值写错了。")
@@ -1873,6 +1902,7 @@ bool MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
         box.exec();
         if (box.clickedButton() != runAnyway)
             return fail(tr("已取消运行流程"));
+#endif
     }
     if ((!offline && !activeSource()) || !m_automation->findFlow(flowId) || m_runner->isRunning())
         return fail(tr("流程或设备状态已变化，未启动流程"));

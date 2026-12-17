@@ -57,6 +57,9 @@ public:
 
     // 列出本机活跃的非回环 IPv4 地址（用于设置页展示手机/局域网访问地址）
     static QStringList localLanAddresses();
+    // 自动查找已编译的 Qt WebAssembly 网页版目录（VELIX_WASM_DIR / 程序旁 wasm / build-wasm）
+    static QString findWasmDir();
+    void setWasmDir(const QString &dir) { m_wasmDirOverride = dir; }
 
 signals:
     void stateChanged();
@@ -71,6 +74,7 @@ private:
         qsizetype contentLength = 0;
         QByteArray method;
         QByteArray path;
+        QByteArray query;
         QHash<QByteArray, QByteArray> headers;
     };
 
@@ -80,8 +84,12 @@ private:
     bool checkAuth(QTcpSocket *socket, const PendingRequest &req);
     void handleHttpRequest(QTcpSocket *socket, const PendingRequest &req);
     void handleMcpPost(QTcpSocket *socket, const PendingRequest &req);
-    void handleApiSnapshot(QTcpSocket *socket);
+    void handleApiSnapshot(QTcpSocket *socket, const PendingRequest &req);
+    void handleApiConfigBundle(QTcpSocket *socket);
+    void handleApiFont(QTcpSocket *socket, const PendingRequest &req);
     void handleApiTool(QTcpSocket *socket, const PendingRequest &req);
+    bool tryServeWasmFile(QTcpSocket *socket, const PendingRequest &req);
+    QString effectiveWasmDir() const;
     void sendHttpResponse(QTcpSocket *socket, int statusCode, const QByteArray &statusText,
                           const QByteArray &body, const QByteArray &contentType = "application/json; charset=utf-8",
                           const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {});
@@ -96,6 +104,7 @@ private:
     QHash<QTcpSocket *, PendingRequest> m_pending;
     QString m_lastError;
     QByteArray m_sessionId;
+    QString m_wasmDirOverride;
 };
 
 } // namespace Ai

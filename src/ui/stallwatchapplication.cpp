@@ -39,6 +39,9 @@ qint64 StallWatchApplication::threadCpuNs()
 
 bool StallWatchApplication::notify(QObject *receiver, QEvent *event)
 {
+#ifdef Q_OS_WASM
+    return QApplication::notify(receiver, event);
+#else
     QThread *current = QThread::currentThread();
     if (current != thread() || !receiver || !event)
         return QApplication::notify(receiver, event);  // 只看主线程
@@ -90,4 +93,5 @@ bool StallWatchApplication::notify(QObject *receiver, QEvent *event)
         }
     }
     return result;
+#endif
 }

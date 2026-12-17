@@ -46,6 +46,13 @@ DataSource *RemoteVelixPanel::source() const
     return m_source;
 }
 
+void RemoteVelixPanel::setEndpoint(const QString &url, const QString &authToken, int intervalMs)
+{
+    m_url->setText(url.trimmed());
+    m_token->setText(authToken.trimmed());
+    m_interval->setValue(qBound(30, intervalMs, 5000));
+}
+
 bool RemoteVelixPanel::open(QString *error)
 {
     return m_source->open(m_url->text(), m_token->text(), m_interval->value(), error);

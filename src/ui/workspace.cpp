@@ -982,9 +982,21 @@ Tile *Workspace::createTile(const QString &typeName)
                 control->syncValue(QString::number(value, 'g', 7));
         });
     };
-    if (auto *slider = qobject_cast<SliderTile *>(tile))
+    if (auto *slider = qobject_cast<SliderTile *>(tile)) {
         wireFeedback(slider);  // 旋钮继承滑条
-    else if (auto *input = qobject_cast<NumberTile *>(tile))
+#ifdef __EMSCRIPTEN__
+        connect(slider, &SliderTile::userValueEdited, this, [this, slider](double value) {
+            for (int p = 0; p < pageCount(); ++p) {
+                auto *canvas = canvasAt(p);
+                const int index = canvas ? canvas->tiles().indexOf(slider) : -1;
+                if (index >= 0) {
+                    emit sliderEdited(p, index, slider->typeName(), value);
+                    break;
+                }
+            }
+        });
+#endif
+    } else if (auto *input = qobject_cast<NumberTile *>(tile))
         wireFeedback(input);
 
     tile->setTimeWindow(m_window);  // 数值类控件暂停时跟示波器停在同一刻
@@ -1960,6 +1972,8 @@ QJsonObject Workspace::inspectLayout() const
                 const QSize minSize = tile->minimumGridSize();
                 obj.insert(QStringLiteral("minW"), minSize.width());
                 obj.insert(QStringLiteral("minH"), minSize.height());
+                if (const auto *sw = qobject_cast<const SwitchTile *>(tile))
+                    obj.insert(QStringLiteral("on"), sw->isOn());
                 tilesJson.append(obj);
             }
         }
@@ -2049,6 +2063,17 @@ Tile *Workspace::addTileOnPage(int pageIndex, const QString &type, const QString
     canvas->addTile(tile, cells, true);
     TileUsage::record(type);
     return tile;
+}
+
+// 远端已完成碰撞检测。同步时不再用本机像素宽度重新寻找空位，也不写本机撤销历史。
+QRect Workspace::syncTilePosition(int pageIndex, int tileIndex, const QRect &cells)
+{
+    auto *canvas = canvasAt(pageIndex);
+    auto *tile = canvas ? canvas->tiles().value(tileIndex) : nullptr;
+    if (!tile || !cells.isValid() || cells.x() < 0 || cells.y() < 0 || cells.right() >= TileCanvas::kColumns)
+        return {};
+    canvas->syncPosition(tile, cells);
+    return tile->gridRect();
 }
 
 bool Workspace::moveTileAt(int pageIndex, int tileIndex, QRect cells, QString *error)
@@ -2213,6 +2238,13 @@ bool Workspace::updateTileAt(int pageIndex, int tileIndex, const QString &newTit
     }
     tile->loadJson(json);
     return true;
+}
+
+bool Workspace::syncSliderAt(int page, int index, const QString &type, double value)
+{
+    auto *canvas = canvasAt(page);
+    auto *control = canvas ? qobject_cast<SliderTile *>(canvas->tiles().value(index)) : nullptr;
+    return control && control->typeName() == type && control->syncDisplayValue(value);
 }
 
 bool Workspace::operateTileAt(int pageIndex, int tileIndex, const QJsonValue &value, QString *error)

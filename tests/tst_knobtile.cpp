@@ -28,6 +28,7 @@ private slots:
     void gapDoesNotJump();
     void saveAndLoad();
     void sliderStillWorks();
+    void mirrorDoesNotSend();
     void commandFeedback();
     void speedFeedback();
     void modbusFeedback();
@@ -328,6 +329,31 @@ void TestKnobTile::staticFeedbackSettings()
     restored.loadJson(tile.toJson());
     QCOMPARE(restored.feedbackChannel(), QString("目标转速"));
     QCOMPARE(sent.count(), 0);
+}
+
+void TestKnobTile::mirrorDoesNotSend()
+{
+    SliderTile tile("slider", nullptr);
+    tile.loadJson(QJsonObject{{"settings", settings()}});
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    QSignalSpy edited(&tile, &SliderTile::userValueEdited);
+    auto *slider = tile.findChild<QSlider *>();
+    QVERIFY(tile.syncDisplayValue(47));
+    QCOMPARE(slider->value(), 47);
+    QCOMPARE(edited.size(), 0);
+    QVERIFY(!tile.syncDisplayValue(101));
+    slider->setSliderDown(true);
+    slider->setValue(74);
+    QVERIFY(!tile.syncDisplayValue(12));
+    QCOMPARE(edited.size(), 1);
+    QCOMPARE(sent.size(), 0);
+    slider->setSliderDown(false);
+    QCOMPARE(sent.size(), 1);
+    QVERIFY(tile.syncDisplayValue(49));
+    QTest::qWait(150);
+    QCOMPARE(edited.size(), 1);
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(tile.toJson().value("settings").toObject().value("value").toInt(), 49);
 }
 
 void TestKnobTile::sliderStillWorks()

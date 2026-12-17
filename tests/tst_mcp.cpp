@@ -1,4 +1,7 @@
+#include <QDir>
+#include <cmath>
 #include <QEventLoop>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -7,6 +10,7 @@
 #include <QNetworkRequest>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
@@ -16,6 +20,7 @@
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
 #include "data/commandstore.h"
+#include "data/timewindow.h"
 
 namespace {
 
@@ -83,6 +88,8 @@ private slots:
     void bearerAuthAndErrorHandling();
     void webConsoleAndRemoteApi();
     void remoteVelixClientEndToEnd();
+    void mirrorKeepsSessionBetweenDevices();
+    void mirrorTransfersContiguousSamples();
     void serverBridgeStructuredRpc();
 };
 
@@ -259,13 +266,39 @@ void TestMcp::webConsoleAndRemoteApi()
     QVERIFY(!server.lastError().isEmpty());
 
     QString lastSent;
-    server.setHostProvider([&lastSent] {
+    ChannelStore store;
+    store.applyMeta({{QStringLiteral("Speed"), QStringLiteral("rpm")}, {QStringLiteral("Current"), QStringLiteral("A")}});
+    for (int f = 0; f < 40; ++f)
+        store.appendFrames({{1500.0f + float(f), 2.5f + float(f) * 0.1f}});
+    TimeWindow timeWindow(&store);
+
+    server.setHostProvider([&lastSent, &store, &timeWindow] {
         Ai::ToolHost host;
+        host.channels = &store;
+        host.timeWindow = &timeWindow;
         host.readAppState = [] {
             return QJsonObject{{QStringLiteral("connected"), true}, {QStringLiteral("connectionKind"), QStringLiteral("modbus")}};
         };
-        host.readChannels = [] {
-            return QList<QPair<QString, double>>{{QStringLiteral("Speed"), 1500.5}};
+        host.readWorkspaceLayout = [] {
+            return QJsonObject{
+                {QStringLiteral("columns"), 240},
+                {QStringLiteral("rowHeightPx"), 5},
+                {QStringLiteral("currentPage"), 0},
+                {QStringLiteral("pages"), QJsonArray{QJsonObject{
+                    {QStringLiteral("index"), 0},
+                    {QStringLiteral("name"), QStringLiteral("监控")},
+                    {QStringLiteral("tiles"), QJsonArray{QJsonObject{
+                        {QStringLiteral("index"), 0},
+                        {QStringLiteral("type"), QStringLiteral("waveform")},
+                        {QStringLiteral("title"), QStringLiteral("示波器 1")},
+                        {QStringLiteral("x"), 0}, {QStringLiteral("y"), 0},
+                        {QStringLiteral("w"), 120}, {QStringLiteral("h"), 48},
+                    }}},
+                }}},
+            };
+        };
+        host.readConfigBundle = [] {
+            return QJsonObject{{QStringLiteral("velix"), QStringLiteral("config")}, {QStringLiteral("parts"), QJsonObject{}}};
         };
         host.readRecentTerminal = [](int) {
             return QStringList{QStringLiteral("READY")};
@@ -289,10 +322,43 @@ void TestMcp::webConsoleAndRemoteApi()
     QNetworkAccessManager nam;
     const quint16 port = server.listeningPort();
 
-    // GET / 返回内置 Web 控制台页面（无需鉴权即可加载登录壳）
+    // GET / 返回内置 Web 控制台页面，GET /lite 始终返回轻量 HTML 版
     const HttpReply page = sendRequest(nam, "GET", QUrl(cfg.webUrl(port)));
     QCOMPARE(page.status, 200);
     QVERIFY(page.body.contains("Velix 远程控制台"));
+    const HttpReply lite = sendRequest(nam, "GET", QUrl(QStringLiteral("http://127.0.0.1:%1/lite").arg(port)));
+    QCOMPARE(lite.status, 200);
+    QVERIFY(lite.body.contains("Velix 远程控制台"));
+
+    // GET /api/config-bundle 需鉴权并返回桌面配置快照
+    const QUrl cfgUrl(QStringLiteral("http://127.0.0.1:%1/api/config-bundle").arg(port));
+    QCOMPARE(sendRequest(nam, "GET", cfgUrl).status, 401);
+    const HttpReply cfgReply = sendRequest(nam, "GET", cfgUrl, {}, cfg.authToken);
+    QCOMPARE(cfgReply.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(cfgReply.body).object().value("velix").toString(), QStringLiteral("config"));
+
+    // 存在 WASM 产物目录时，GET / 返回完整 WASM 壳且安全提供 .wasm/.js 静态资源
+    QTemporaryDir fakeWasm;
+    QVERIFY(fakeWasm.isValid());
+    {
+        QFile f1(fakeWasm.filePath(QStringLiteral("Velix.wasm")));
+        QVERIFY(f1.open(QIODevice::WriteOnly));
+        f1.write("WASM_MAGIC");
+        QFile f2(fakeWasm.filePath(QStringLiteral("Velix.js")));
+        QVERIFY(f2.open(QIODevice::WriteOnly));
+        f2.write("window.Velix_entry = () => {};");
+    }
+    server.setWasmDir(fakeWasm.path());
+    const HttpReply wasmIndex = sendRequest(nam, "GET", QUrl(cfg.webUrl(port)));
+    QCOMPARE(wasmIndex.status, 200);
+    QVERIFY(wasmIndex.body.contains("Velix 远程控制台"));
+    QVERIFY(wasmIndex.body.contains("Velix.js"));
+    const HttpReply wasmBin = sendRequest(nam, "GET", QUrl(QStringLiteral("http://127.0.0.1:%1/Velix.wasm").arg(port)));
+    QCOMPARE(wasmBin.status, 200);
+    QCOMPARE(wasmBin.body, QByteArrayLiteral("WASM_MAGIC"));
+    // 禁止路径穿越
+    QCOMPARE(sendRequest(nam, "GET", QUrl(QStringLiteral("http://127.0.0.1:%1/../CMakeLists.txt").arg(port))).status, 404);
+    server.setWasmDir({});
 
     // GET /api/snapshot 未带令牌被拒，带正确令牌返回实时快照
     const QUrl snapUrl(QStringLiteral("http://127.0.0.1:%1/api/snapshot").arg(port));
@@ -301,9 +367,24 @@ void TestMcp::webConsoleAndRemoteApi()
     QCOMPARE(snap.status, 200);
     const QJsonObject snapJson = QJsonDocument::fromJson(snap.body).object();
     QCOMPARE(snapJson.value("allowWrite").toBool(), false);
-    QCOMPARE(snapJson.value("channels").toArray().size(), 1);
+    QCOMPARE(snapJson.value("channels").toArray().size(), 2);
     QCOMPARE(snapJson.value("channels").toArray().first().toObject().value("name").toString(), QStringLiteral("Speed"));
+    QVERIFY(!snapJson.value("channels").toArray().first().toObject().value("color").toString().isEmpty());
     QCOMPARE(snapJson.value("terminal").toArray().first().toString(), QStringLiteral("READY"));
+    QCOMPARE(snapJson.value("workspace").toObject().value("columns").toInt(), 240);
+    QCOMPARE(snapJson.value("workspace").toObject().value("pages").toArray().size(), 1);
+    const QJsonObject wf = snapJson.value("waveform").toObject();
+    QCOMPARE(wf.value("totalFrames").toInteger(), 40);
+    QCOMPARE(wf.value("frames").toArray().size(), 40);
+    QCOMPARE(wf.value("series").toObject().value("0").toArray().size(), 40);
+
+    // 支持 span 查询参数控制波形采样窗口
+    const QUrl snapSpanUrl(QStringLiteral("http://127.0.0.1:%1/api/snapshot?span=20&points=20").arg(port));
+    const HttpReply snapSpan = sendRequest(nam, "GET", snapSpanUrl, {}, cfg.authToken);
+    QCOMPARE(snapSpan.status, 200);
+    const QJsonObject wfSpan = QJsonDocument::fromJson(snapSpan.body).object().value("waveform").toObject();
+    QCOMPARE(wfSpan.value("frames").toArray().size(), 20);
+    QCOMPARE(wfSpan.value("firstFrame").toInteger(), 20);
 
     // POST /api/tool 在只读模式下拒绝写操作(403)，开启写入后正常执行(200)
     const QUrl toolUrl(QStringLiteral("http://127.0.0.1:%1/api/tool").arg(port));
@@ -386,6 +467,138 @@ void TestMcp::remoteVelixClientEndToEnd()
 
     client.close();
     QVERIFY(!client.isOpen());
+}
+
+void TestMcp::mirrorTransfersContiguousSamples()
+{
+    ChannelStore desktop(5000), browser(5000);
+    TimeWindow clock(&desktop), view(&browser);
+    clock.setFrameIntervalUs(1000);
+    view.setExternalFrameClock(true);
+    browser.beginLiveSession({});
+    Ai::McpBridgeServer server;
+    server.setHostProvider([&] {
+        Ai::ToolHost host;
+        host.channels = &desktop;
+        host.timeWindow = &clock;
+        host.readAppState = [] {
+            return QJsonObject{{"connection", QJsonObject{{"status", "connected"}, {"session", "1"}}}};
+        };
+        return host;
+    });
+    Ai::McpBridgeServer::Config cfg;
+    cfg.enabled = true;
+    cfg.port = 0;
+    QVERIFY(server.setConfig(cfg));
+    RemoteVelixSource mirror;
+    mirror.setMirrorMode(true);
+    int batches = 0;
+    connect(&mirror, &RemoteVelixSource::mirrorSamples, this,
+            [&](qint64 first, const QJsonArray &channels, const QList<float> &samples, double dt) {
+        QCOMPARE(dt, 1000.0);
+        browser.appendMirrorBatch(first, channels, samples);
+        if (!samples.isEmpty()) {
+            view.noteLiveFrames();
+            ++batches;
+        }
+    });
+    auto append = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            const float f = desktop.totalFrames();
+            desktop.appendFrames({{f, -f}});
+        }
+    };
+    append(2000);
+    QVERIFY(mirror.open(QStringLiteral("127.0.0.1:%1").arg(server.listeningPort()), {}, 80));
+    QTRY_COMPARE(browser.totalFrames(), 2000);
+    QTest::qWait(270); // 多次空轮询不能重复追加最新值或因网络间隔补空白
+    QCOMPARE(browser.totalFrames(), 2000);
+    QCOMPARE(batches, 1);
+    append(80);
+    QTRY_COMPARE(browser.totalFrames(), 2080);
+    append(920);
+    QTRY_COMPARE(browser.totalFrames(), 3000);
+    for (int i = 0; i < 3000; ++i) {
+        QCOMPARE(browser.valueAt(0, i), float(i));
+        QCOMPARE(browser.valueAt(1, i), -float(i));
+    }
+    desktop.appendGap(2);
+    append(1);
+    QTRY_COMPARE(browser.totalFrames(), 3003);
+    QVERIFY(std::isnan(browser.valueAt(0, 3001)));
+    QCOMPARE(browser.valueAt(0, 3002), 3002.f);
+    desktop.clear();
+    append(20);
+    QTRY_COMPARE(browser.totalFrames(), 20);
+    QCOMPARE(browser.valueAt(0, 19), 19.f);
+    mirror.close();
+}
+
+void TestMcp::mirrorKeepsSessionBetweenDevices()
+{
+    QString status = "disconnected";
+    int session = 0;
+    Ai::McpBridgeServer server;
+    server.setHostProvider([&] {
+        Ai::ToolHost host;
+        host.readAppState = [&] {
+            return QJsonObject{{"connection", QJsonObject{{"status", status}, {"session", QString::number(session)}}}};
+        };
+        host.readChannels = [] { return QList<QPair<QString, double>>{{"last", 1.0}}; };
+        host.controlConnection = [&](const QString &action, const QString &kind, const QJsonObject &settings,
+                                     const QString &, QString *) {
+            if (action == "disconnect") status = "disconnected";
+            else if (action == "connect" && kind == "serial" && settings.value("baud") == "115200") {
+                status = "connected";
+                ++session;
+            } else return false;
+            return true;
+        };
+        return host;
+    });
+    Ai::McpBridgeServer::Config cfg;
+    cfg.enabled = true;
+    cfg.port = 0;
+    cfg.allowWrite = true;
+    QVERIFY(server.setConfig(cfg));
+    RemoteVelixSource mirror;
+    mirror.setMirrorMode(true);
+    int opened = 0, closed = 0, frames = 0, snapshots = 0;
+    connect(&mirror, &DataSource::opened, this, [&] { ++opened; });
+    connect(&mirror, &DataSource::closed, this, [&] { ++closed; });
+    connect(&mirror, &DataSource::bytesReceived, this, [&] { ++frames; });
+    connect(&mirror, &RemoteVelixSource::snapshotReceived, this, [&] { ++snapshots; });
+    QVERIFY(mirror.open(QStringLiteral("127.0.0.1:%1").arg(server.listeningPort()), {}, 40));
+    QTRY_VERIFY(snapshots >= 2);
+    QVERIFY(mirror.online() && !mirror.isOpen());
+    QCOMPARE(frames, 0);
+    auto check = [](bool ok, const QString &message) { QVERIFY2(ok, qPrintable(message)); };
+    mirror.callTool("control_connection", {{"action", "connect"}, {"kind", "serial"},
+                                            {"settings", QJsonObject{{"baud", "115200"}}}}, check);
+    QTRY_COMPARE(opened, 1);
+    QVERIFY(frames > 0);
+    bool rejected = false;
+    mirror.callTool("control_connection", {{"action", "disconnect"}, {"expected", QJsonObject{{"session", "0"}}}},
+                    [&](bool ok, const QString &) { rejected = !ok; });
+    QTRY_VERIFY(rejected);
+    QCOMPARE(status, QString("connected"));
+    mirror.callTool("control_connection", {{"action", "disconnect"}, {"expected", QJsonObject{
+        {"session", QString::number(session)}, {"status", status}}}}, check);
+    QTRY_COMPARE(closed, 1);
+    const int previous = frames;
+    const int polls = snapshots;
+    QTRY_VERIFY(snapshots >= polls + 2);
+    QCOMPARE(frames, previous);
+    QVERIFY(mirror.online() && !mirror.isOpen());
+    QVERIFY(mirror.write("test") < 0);
+    status = "connected";
+    ++session;
+    QTRY_COMPARE(opened, 2);
+    ++session; // 两次轮询之间桌面已完成断开和重连
+    QTRY_COMPARE(opened, 3);
+    QCOMPARE(closed, 2);
+    mirror.close();
+    QVERIFY(!mirror.online());
 }
 
 void TestMcp::serverBridgeStructuredRpc()

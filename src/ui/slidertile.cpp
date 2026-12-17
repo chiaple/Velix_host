@@ -196,6 +196,18 @@ void SliderTile::syncCommand(const QByteArray &data, const ModbusConfig *modbus)
     syncValue(ControlFeedback::commandValue(data, m_commands, m_commandId, m_command, modbus));
 }
 
+bool SliderTile::syncDisplayValue(double value)
+{
+    if (!std::isfinite(value) || value < m_minimum || value > m_maximum)
+        return false;
+    if (value == m_value) return true;
+    if (m_slider->isSliderDown() || m_sendTimer->isActive() || (m_box->hasFocus() && m_box->findChild<QLineEdit *>()->isModified()))
+        return false;
+    m_lastSent.clear();
+    setValue(value);
+    return true;
+}
+
 void SliderTile::syncValue(const QString &text)
 {
     if (text.isEmpty() || m_slider->isSliderDown())
@@ -366,6 +378,7 @@ void SliderTile::sliderMoved(int position)
         const QSignalBlocker block(m_box);
         m_box->setValue(m_value);
     }
+    emit userValueEdited(m_value);
     if (m_automation && !m_variableName.isEmpty())
         m_automation->setSharedValue(m_variableName, valueText());
     // 正在拖、又没勾「拖动时也发送」：只同步变量，命令等松手才发
@@ -384,6 +397,7 @@ void SliderTile::valueEdited(double value)
         const QSignalBlocker block(m_slider);
         m_slider->setValue(positionOf(value));
     }
+    emit userValueEdited(m_value);
     if (m_automation && !m_variableName.isEmpty())
         m_automation->setSharedValue(m_variableName, valueText());
     if (hasTarget()) scheduleSend();

@@ -907,8 +907,16 @@ endif()
 
 if(EMSCRIPTEN)
     # 设置、编辑流程这些对话框用 exec() 打开：代码停在那里等用户点确定。
-    # 浏览器默认不许这样"停下来等"，ASYNCIFY 让编译器把代码改写成能暂停、再接着跑的样子(网页会大一些)
-    target_link_options(appVelixHost PRIVATE -sASYNCIFY -Os)
+    # 浏览器默认不许这样"停下来等"，ASYNCIFY 让编译器把代码改写成能暂停、再接着跑的样子(网页会大一些)。
+    # Emscripten 默认 STACK_SIZE 仅 64KB、ASYNCIFY_STACK_SIZE 仅 4KB，Qt Widgets 深调用栈会在 doRewind 时溢出。
+    set_property(TARGET appVelixHost PROPERTY QT_WASM_INITIAL_MEMORY 128MB)
+    target_link_options(appVelixHost PRIVATE
+        -sASYNCIFY
+        -sSTACK_SIZE=5MB
+        -sASYNCIFY_STACK_SIZE=524288
+        "SHELL:--js-library ${CMAKE_CURRENT_SOURCE_DIR}/src/wasm/sync_fsync.js"
+        -Os
+    )
 endif()
 
 include(GNUInstallDirs)

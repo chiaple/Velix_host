@@ -26,6 +26,7 @@ public:
     void syncCommand(const QByteArray &data, const ModbusConfig *modbus = nullptr);
     void syncValue(const QString &text);
 
+    bool operate(const QJsonValue &value, QString *error) override;
     QString typeName() const override { return QStringLiteral("number"); }
     QSize defaultGridSize() const override { return {55, 18}; }
     QSize minimumGridSize() const override { return {35, 15}; }

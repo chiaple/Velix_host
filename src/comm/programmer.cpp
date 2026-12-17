@@ -190,14 +190,23 @@ ProgrammerTransfer::ProgrammerTransfer(const TransferOptions &options, QObject *
 
 ProgrammerTransfer::~ProgrammerTransfer()
 {
+#if QT_CONFIG(process)
     if (m_process && m_process->state() != QProcess::NotRunning) {
         m_process->kill();
         m_process->waitForFinished(2000);
     }
+#endif
 }
 
 void ProgrammerTransfer::start(const QByteArray &data, const QString &fileName)
 {
+#if !QT_CONFIG(process)
+    Q_UNUSED(data);
+    Q_UNUSED(fileName);
+    m_active = true;
+    finish(Result::Failed, tr("网页版不支持本地调用外部烧录工具"));
+    return;
+#else
     m_active = true;
     m_size = data.size();
     if ((m_options.tool == TransferOptions::Tool::JLink || m_options.tool == TransferOptions::Tool::OpenOcd)
@@ -269,6 +278,7 @@ void ProgrammerTransfer::start(const QByteArray &data, const QString &fileName)
     });
     emit logMessage(tr("运行 %1 %2").arg(QDir::toNativeSeparators(command.program), command.arguments.join(QLatin1Char(' '))));
     m_process->start(command.program, command.arguments);
+#endif
 }
 
 void ProgrammerTransfer::cancel()
@@ -276,7 +286,9 @@ void ProgrammerTransfer::cancel()
     if (!m_active)
         return;
     m_cancelled = true;
+#if QT_CONFIG(process)
     if (m_process)
         m_process->kill();
+#endif
     finish(Result::Cancelled, tr("已取消(烧录工具被停掉，芯片可能只写了一半)"));
 }

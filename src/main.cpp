@@ -46,8 +46,13 @@ int main(int argc, char *argv[])
     // 主窗口先建好(读设置、布局都在这时候)，但先不显示：
     // 启动画面放完 logo 的淡入淡出，再让主窗口淡入
     MainWindow window;
+#ifdef __EMSCRIPTEN__
+    // 网页版外层已有加载页，直接显示主窗口即可
+    window.show();
+#else
     auto *splash = new SplashScreen;  // 放完会自己删掉
     splash->play(&window);
+#endif
 
     // 进入事件循环，直到最后一个窗口关闭才返回
     const int code = QApplication::exec();

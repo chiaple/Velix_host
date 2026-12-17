@@ -101,6 +101,59 @@ void ChannelStore::appendFlatFrames(const float *data, int frameCount, int chann
     m_totalFrames += frameCount;
 }
 
+void ChannelStore::appendMirrorBatch(qint64 first, const QJsonArray &channels, const QList<float> &samples)
+{
+    const int width = int(channels.size());
+    if (first < 0 || width <= 0 || width > 256 || samples.size() % width != 0)
+        return;
+    const qsizetype rows = samples.size() / width;
+    if (first < m_totalFrames) clear(); // 桌面清空了采样缓冲区
+    if (first > m_totalFrames && m_totalFrames > 0)
+        appendGap(first - m_totalFrames);
+    const qsizetype backlog = bufferedFrames();
+    bool changed = count() != width;
+    m_channels.resize(size_t(width));
+    m_actualIndices.clear();
+    for (int i = 0; i < width; ++i) {
+        const auto meta = channels.at(i).toObject();
+        auto &ch = m_channels[size_t(i)];
+        const QString name = meta.value("name").toString();
+        const QString unit = meta.value("unit").toString();
+        const QString address = meta.value("address").toString();
+        const bool isStatic = meta.value("static").toBool();
+        const bool isVirtual = isStatic || meta.value("virtual").toBool();
+        const QColor color(meta.value("color").toString());
+        if (ch.name != name || ch.unit != unit || ch.address != address || ch.staticChannel != isStatic
+            || ch.virtualChannel != isVirtual || ch.stale != meta.value("stale").toBool()
+            || (color.isValid() && ch.color != color))
+            changed = true;
+        ch.name = ch.deviceName = name;
+        ch.unit = ch.deviceUnit = unit;
+        ch.address = address;
+        ch.addressLabel.clear();
+        ch.color = color.isValid() ? color : QColor(kPalette[i % kPaletteSize]);
+        ch.staticChannel = isStatic;
+        ch.virtualChannel = isVirtual;
+        ch.stale = meta.value("stale").toBool();
+        if (!isVirtual) m_actualIndices.push_back(i);
+        if (isStatic) ch.heldValue = float(meta.value("value").toDouble(kNaN));
+        if (ch.samples.capacity() != m_capacity) ch.samples.setCapacity(m_capacity);
+        if (ch.samples.size() < backlog) ch.samples.pushConstant(kNaN, backlog - ch.samples.size());
+        if (rows) {
+            ch.samples.pushStrided(samples.constData() + i, rows, width);
+            for (qsizetype row = rows; row > 0; --row) {
+                const float v = samples[(row - 1) * width + i];
+                if (std::isfinite(v)) { ch.lastDisplayValue = v; break; }
+            }
+        }
+    }
+    m_totalFrames = first + rows;
+    if (changed) {
+        invalidateNameIndex();
+        emit channelsChanged();
+    }
+}
+
 void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
 {
     if (!meta.isEmpty())

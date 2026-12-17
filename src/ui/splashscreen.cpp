@@ -254,7 +254,9 @@ void SplashScreen::play(QWidget *mainWindow)
     m_loopCycle = 0;
 
     m_targetWindowOpacity = m_mainWindow->windowOpacity();
+#ifndef __EMSCRIPTEN__
     m_mainWindow->setWindowOpacity(0.0);
+#endif
     m_mainWindow->show();
 
     setGeometry(m_mainWindow->rect());
@@ -294,8 +296,10 @@ void SplashScreen::tick()
     if (!m_clockStarted) {
         m_clockStarted = true;
         m_clock.start();
+#ifndef __EMSCRIPTEN__
         if (m_mainWindow && m_loopCycle == 0)
             m_mainWindow->setWindowOpacity(0.0);
+#endif
         update();
         return;
     }
@@ -324,8 +328,10 @@ void SplashScreen::tick()
     // 1. 首轮主窗口按原版 InOutQuad 曲线柔和淡入；循环预览后续轮次平滑淡回遮罩
     const qreal winT = ease(QEasingCurve::InOutQuad, qreal(elapsed) / kWindowFadeInMs);
     if (m_loopCycle == 0) {
+#ifndef __EMSCRIPTEN__
         if (m_mainWindow)
             m_mainWindow->setWindowOpacity(m_targetWindowOpacity * winT);
+#endif
     } else {
         m_overlayOpacity = winT;
     }

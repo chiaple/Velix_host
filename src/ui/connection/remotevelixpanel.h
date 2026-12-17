@@ -18,6 +18,8 @@ public:
     QString key() const override { return QStringLiteral("remoteVelix"); }
     QString title() const override { return tr("远程 Velix"); }
     DataSource *source() const override;
+    RemoteVelixSource *remoteSource() const { return m_source; }
+    void setEndpoint(const QString &url, const QString &authToken, int intervalMs = 80);
     bool open(QString *error) override;
     void setConnected(bool connected) override;
     QJsonObject saveSettings() const override;

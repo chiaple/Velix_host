@@ -98,6 +98,7 @@ public:
     bool isFrozen() const { return m_paused || isTransitioning(); }  // 数值类控件不看最新数据(暂停或正滑回最新)
     // 定时回放按录制时间推进，实时设备按收包间隔推进，触发和最快回放保持原位置。
     void setPlaybackScrollEnabled(bool enabled);
+    void setExternalFrameClock(bool enabled) { m_externalFrameClock = enabled; }
     void noteLiveFrames();
     void stopLiveSession();
     void notePlaybackFrames(double recordedMs, double speed);
@@ -203,6 +204,7 @@ private:
     QElapsedTimer m_presentationClock;
     ScrollClock m_scrollPresentation;
     LiveScrollClock m_liveScroll;
+    bool m_externalFrameClock = false;
     QTimer m_gapTimer;
     QElapsedTimer m_sinceData;
     bool m_receivedBatch = false;

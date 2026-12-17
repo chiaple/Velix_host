@@ -31,6 +31,7 @@ public:
 
     void refreshPorts();
     // 把系统里的串口按「USB 转串口在前」列进下拉框，previous 还在就选中它(Modbus RTU 也用)
+    static QJsonArray availablePorts();
     static void fillPorts(QComboBox *box, const QString &previous);
     // 下拉框里选的串口名(列表里的用背后的端口名，手动输入的用输入的文字)
     static QString portOf(const QComboBox *box);

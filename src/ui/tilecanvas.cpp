@@ -371,6 +371,17 @@ void TileCanvas::restoreGeometry(Tile *tile, const QRect &cells)
     update();
 }
 
+void TileCanvas::syncPosition(Tile *tile, const QRect &cells)
+{
+    if (!tile || !m_tiles.contains(tile) || tile == m_dragTile)
+        return;
+    if (QPropertyAnimation *animation = m_settling.take(tile))
+        animation->stop();
+    tile->setGridRect(cells);
+    layoutTiles();
+    update();
+}
+
 bool TileCanvas::moveTile(Tile *tile, QRect cells, bool record)
 {
     if (m_layoutLocked || !tile || !m_tiles.contains(tile))

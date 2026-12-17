@@ -194,6 +194,9 @@ int FunctionManager::maxDelayMs() const
 
 void FunctionManager::setMaxDelayMs(int ms)
 {
+#ifdef Q_OS_WASM
+    ms = 0;  // 单线程 WebAssembly 不支持后台工作线程，强制同步计算
+#endif
     ms = qBound(0, ms, kMaxDelayLimitMs);
     if (ms == m_maxDelayMs)
         return;

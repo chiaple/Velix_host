@@ -453,7 +453,8 @@ qint64 WaveformView::frameAtX(const TimeWindow::Range &range, double x) const
     const QRectF plot = plotRect();
     const double index = (x - plot.left()) * double(qMax<qsizetype>(1, range.span() - 1)) / plot.width() - range.fraction;
     // 左边空着的地方没有数据：算最老的那一帧
-    return range.viewFirst() + qBound<qint64>(range.lead, std::llround(index), qMax<qsizetype>(range.lead, range.span() - 1));
+    return range.viewFirst() + qBound(qint64(range.lead), qint64(std::llround(index)),
+                                      qint64(qMax<qsizetype>(range.lead, range.span() - 1)));
 }
 
 double WaveformView::yOfValue(double value) const

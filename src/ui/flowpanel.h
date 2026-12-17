@@ -49,6 +49,7 @@ public:
 
     // 运行状态。path 是「示例主流程 › 等版本号」这样的当前位置，没在运行时不用
     // flowId：正在跑的最外层流程的编号，按它找卡片发光(名字可能重复)；不传就沿用上次的
+    void setDesktopFileChecks() { m_desktopFileChecks = true; updateFlowFileProblems(); }
     void setRunState(bool running, const QString &path, const QString &flowId = QString());
     // 上次运行的结果，success 决定显示成绿色还是红色
     void setLastResult(const QString &text, bool success);
@@ -110,6 +111,7 @@ private:
     Automation::ProfileStore *m_profiles;
     const CommandStore *m_commands;
     FileStore *m_files;
+    bool m_desktopFileChecks = false;
     bool m_running = false;
     bool m_settingVariable = false;  // 正在换变量：弹窗抢走焦点时输入框又发一次「改完了」，不能再换一次
 

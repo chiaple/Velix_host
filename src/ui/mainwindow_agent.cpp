@@ -1,6 +1,7 @@
 // MainWindow 将 AI 工具接到现有界面和业务操作，保持 velixcore 无界面依赖
 #include "ui/mainwindow.h"
 #include "ui/connection/modbuspanel.h"
+#include "ui/connection/serialpanel.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -9,13 +10,30 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
 #include <QJsonObject>
 #include <QPointer>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStatusBar>
+#include <QTimer>
 #include <QUuid>
 #include <memory>
+#ifdef __EMSCRIPTEN__
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QFontDatabase>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrl>
+#include <emscripten.h>
+#include <emscripten/val.h>
+#include "comm/remotevelixsource.h"
+#include "ui/connection/remotevelixpanel.h"
+#endif
 
 #include "ai/agenttools.h"
 #include "automation/automationstore.h"
@@ -435,6 +453,21 @@ Ai::ToolHost MainWindow::makeAgentHost()
                                          {QStringLiteral("title"), panel->title()}});
             connPanels.insert(panel->key(), panel->saveSettings());
         }
+        // 快照频率远高于串口热插拔频率，避免每帧枚举硬件。
+        if (!m_portScan.isValid() || m_portScan.elapsed() >= 2000) {
+            m_serialPorts = SerialPanel::availablePorts();
+            m_portScan.start();
+        }
+        connPanels.insert("serverBridge", m_bridge ? m_bridge->config().toJson() : QJsonObject{});
+        connPanels = ConfigBundle::withoutSecrets({{"connection", QJsonObject{{"panels", connPanels}}}})
+                         .value("connection").toObject().value("panels").toObject();
+        const auto bridgeSettings = connPanels.take("serverBridge").toObject();
+        // WebSocket 的摘要、连接描述和状态栏也包含 URL，同样不能泄露口令和查询参数。
+        const bool ws = currentPanel()->key() == "websocket";
+        const auto brief = ws ? connPanels.value("websocket").toObject().value("url").toString()
+                              : currentPanel()->brief();
+        const auto *endpoint = active ? active : connecting;
+        const auto description = !endpoint ? QString() : ws ? "WebSocket " + brief : endpoint->description();
         QJsonArray protos;
         if (m_protocolBox) {
             for (int i = 0; i < m_protocolBox->count(); ++i) {
@@ -470,8 +503,10 @@ Ai::ToolHost MainWindow::makeAgentHost()
                 {QStringLiteral("status"), active ? QStringLiteral("connected")
                                                   : (connecting ? QStringLiteral("connecting") : QStringLiteral("disconnected"))},
                 {QStringLiteral("currentKind"), currentPanel() ? currentPanel()->key() : QString()},
-                {QStringLiteral("description"), active ? active->description()
-                                                       : (connecting ? connecting->description() : QString())},
+                {QStringLiteral("description"), description},
+                {"session", QString::number(m_deviceSession)},
+                {"serialPorts", m_serialPorts},
+                {"brief", brief},
                 {QStringLiteral("availableKinds"), connKinds},
                 {QStringLiteral("panelSettings"), connPanels},
             }},
@@ -513,17 +548,34 @@ Ai::ToolHost MainWindow::makeAgentHost()
                 {QStringLiteral("quietMs"), m_console ? m_console->quietMs() : 0},
                 {QStringLiteral("idleFlushMs"), m_console ? m_console->idleFlushMs() : 0},
             }},
+
+            {"deviceStatsText", m_statsLabel->text()},
             {QStringLiteral("modbusStatistics"), modbusStats},
             {QStringLiteral("theme"), Theme::settings().toJson()},
             {QStringLiteral("bufferCapacity"), m_store ? qint64(m_store->capacity()) : 0},
             {QStringLiteral("helpTextShown"), HelpText::shown()},
-            {QStringLiteral("serverBridge"), m_bridge ? m_bridge->config().toJson() : QJsonObject{}},
+            {QStringLiteral("serverBridge"), bridgeSettings},
         };
+        if (!ws) state.insert("deviceStateText", m_stateLabel->text());
         return state;
     };
 
     host.readWorkspaceLayout = [this]() {
         return m_workspace ? m_workspace->inspectLayout() : QJsonObject{};
+    };
+
+    host.readConfigBundle = [this]() {
+        const QList<ConfigBundle::Part> parts = {
+            ConfigBundle::Part::Appearance,
+            ConfigBundle::Part::Workspace,
+            ConfigBundle::Part::PageTemplates,
+            ConfigBundle::Part::Channels,
+            ConfigBundle::Part::Functions,
+            ConfigBundle::Part::Commands,
+            ConfigBundle::Part::Flows,
+            ConfigBundle::Part::Console,
+        };
+        return ConfigBundle::makeFile(ConfigBundle::withoutSecrets(collectConfig(parts)));
     };
 
     host.sendToDevice = [this](const Command &cmd, QString *error) {
@@ -654,6 +706,8 @@ Ai::ToolHost MainWindow::makeAgentHost()
             ConnectionPanel *panel = currentPanel();
             if (panel && !settings.isEmpty()) {
                 QJsonObject merged = panel->saveSettings();
+                if (settings.contains("host") && settings.value("host") != merged.value("host"))
+                    merged.remove("password");
                 mergeJsonObject(merged, settings);
                 if (auto *modbus = qobject_cast<ModbusPanel *>(panel); modbus && settings.contains("addressBase")) {
                     const int base = settings.value("addressBase").toInt(-1);
@@ -780,6 +834,14 @@ Ai::ToolHost MainWindow::makeAgentHost()
                                            args.value(QStringLiteral("settings")).toObject(),
                                            args.value(QStringLiteral("merge")).toBool(true), error))
                 return false;
+        } else if (action == "tile.sync_value") {
+            // 发送仍由滑条原有的松手/拖动策略处理。此处只更新桌面显示。
+            if (!args.value("value").isDouble() || !m_workspace->syncSliderAt(page, args.value("tile").toInt(-1),
+                    args.value("type").toString(), args.value("value").toDouble())) {
+                if (error) *error = tr("桌面控件正在编辑或已变化，请重试");
+                return false;
+            }
+            return true;
         } else if (action == QLatin1String("tile.operate")) {
             const QJsonObject layout = m_workspace->inspectLayout();
             const int tileIdx = resolveTileIndex(layout, page, args.value(QStringLiteral("tile")), error);
@@ -970,6 +1032,16 @@ Ai::ToolHost MainWindow::makeAgentHost()
     };
 
     host.startFileAction = [this](const QString &action, const QJsonObject &args, Ai::ToolDone done) {
+        if (action == "show_send_dialog") {
+            const QString id = args.value("id").toString();
+            if (m_files->indexOf(id) < 0) {
+                done({false, tr("桌面文件已变化，请刷新后重试")});
+                return true;
+            }
+            QTimer::singleShot(0, this, [this, id] { sendFile(id); });
+            done({true, tr("请在桌面端确认文件和传输参数")});
+            return true;
+        }
         if (action == QLatin1String("send_file")) {
             sendFileNonInteractive(args.value(QStringLiteral("id")).toString(), args.value(QStringLiteral("protocol")).toString(),
                                    [this, done](const QString &error) {
@@ -1344,3 +1416,384 @@ Ai::ToolHost MainWindow::makeAgentHost()
 
     return host;
 }
+
+#ifdef __EMSCRIPTEN__
+namespace {
+
+QString wasmWindowOrigin()
+{
+    const auto win = emscripten::val::global("window");
+    if (win.isUndefined() || win.isNull())
+        return {};
+    const auto loc = win["location"];
+    if (loc.isUndefined() || loc.isNull())
+        return {};
+    const auto origin = loc["origin"];
+    return origin.isString() ? QString::fromStdString(origin.as<std::string>()) : QString();
+}
+
+QString wasmReadStoredToken()
+{
+    const auto storage = emscripten::val::global("window")["localStorage"];
+    if (storage.isUndefined() || storage.isNull())
+        return {};
+    const auto v = storage.call<emscripten::val>("getItem", std::string("velix_remote_token"));
+    return v.isString() ? QString::fromStdString(v.as<std::string>()) : QString();
+}
+
+void wasmWriteStoredToken(const QString &token)
+{
+    const auto storage = emscripten::val::global("window")["localStorage"];
+    if (storage.isUndefined() || storage.isNull())
+        return;
+    storage.call<void>("setItem", std::string("velix_remote_token"), token.toStdString());
+}
+
+QHash<QPair<int, int>, QRect> extractTileRects(const QJsonObject &layout)
+{
+    QHash<QPair<int, int>, QRect> out;
+    const QJsonArray pages = layout.value(QStringLiteral("pages")).toArray();
+    for (int p = 0; p < pages.size(); ++p) {
+        const QJsonArray tiles = pages.at(p).toObject().value(QStringLiteral("tiles")).toArray();
+        for (int t = 0; t < tiles.size(); ++t) {
+            const QJsonObject o = tiles.at(t).toObject();
+            out.insert({p, t}, QRect(o.value(QStringLiteral("x")).toInt(),
+                                     o.value(QStringLiteral("y")).toInt(),
+                                     o.value(QStringLiteral("w")).toInt(),
+                                     o.value(QStringLiteral("h")).toInt()));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+void MainWindow::initWasmRemoteMode()
+{
+    const QString origin = wasmWindowOrigin().trimmed();
+    if (!origin.startsWith(QLatin1String("http://")) && !origin.startsWith(QLatin1String("https://")))
+        return;
+
+    struct WasmSyncState
+    {
+        QNetworkAccessManager *nam = nullptr;
+        QString origin;
+        QString token;
+        QString cjkFamily;
+
+
+        bool applyingFont = false;
+        QHash<QPair<int, int>, QRect> lastRects;
+        QSet<QPair<int, int>> moving;
+        QHash<QPair<int, int>, QJsonObject> editedSliders;
+        QSet<QPair<int, int>> sendingSliders;
+        bool lockPending = false;
+        bool lastLocked = false;
+        bool initialLayout = true;
+    };
+
+    auto state = std::make_shared<WasmSyncState>();
+    state->nam = new QNetworkAccessManager(this);
+    state->origin = origin;
+    state->token = wasmReadStoredToken();
+
+    auto applyWasmCjkFont = [this, state](bool repolish) {
+        if (state->cjkFamily.isEmpty() || state->applyingFont)
+            return;
+        state->applyingFont = true;
+        const QString &fam = state->cjkFamily;
+
+        QFont appFont = QApplication::font();
+        appFont.setFamilies({fam});
+        QApplication::setFont(appFont);
+
+        QStringList targets = QFontDatabase::families();
+        for (auto sys : {QFontDatabase::GeneralFont, QFontDatabase::FixedFont,
+                         QFontDatabase::TitleFont, QFontDatabase::SmallestReadableFont}) {
+            const QString sf = QFontDatabase::systemFont(sys).family();
+            if (!sf.isEmpty() && !targets.contains(sf))
+                targets.append(sf);
+        }
+        const QStringList extra = {
+            QStringLiteral("DejaVu Sans"), QStringLiteral("DejaVu Sans Mono"),
+            QStringLiteral("Bitstream Vera Sans"), QStringLiteral("Bitstream Vera Sans Mono"),
+            QStringLiteral("JetBrains Mono"), QStringLiteral("SF Mono"),
+            QStringLiteral("Menlo"), QStringLiteral("Cascadia Mono"),
+            QStringLiteral("Consolas"), QStringLiteral("Courier New"),
+            QStringLiteral("Courier"), QStringLiteral("monospace"),
+            QStringLiteral("sans-serif"), QStringLiteral("serif"),
+        };
+        for (const QString &name : extra) {
+            if (!targets.contains(name))
+                targets.append(name);
+        }
+        for (const QString &name : targets) {
+            if (name == fam)
+                continue;
+            QFont::removeSubstitutions(name);
+            QFont::insertSubstitutions(name, {name, fam});
+        }
+
+        // 已经显式 setFont(FixedFont) 的控件（状态栏、时间轴、终端等）必须补上 CJK 回退族
+        for (QWidget *w : QApplication::allWidgets()) {
+            if (!w || !w->testAttribute(Qt::WA_SetFont))
+                continue;
+            QFont wf = w->font();
+            QStringList fams = wf.families();
+            if (fams.isEmpty() && !wf.family().isEmpty())
+                fams.append(wf.family());
+            if (!fams.contains(fam)) {
+                fams.append(fam);
+                wf.setFamilies(fams);
+                w->setFont(wf);
+            }
+        }
+        if (repolish)
+            Theme::repolishTree(this);
+        update();
+        state->applyingFont = false;
+    };
+
+    // 外观同步 / 主题切换 / 字体库变动后重新补齐 CJK 字体回退，防止样式表刷新冲掉中文字体
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, [applyWasmCjkFont]() {
+        applyWasmCjkFont(false);
+    });
+    connect(qGuiApp, &QGuiApplication::fontDatabaseChanged, this, [applyWasmCjkFont]() {
+        applyWasmCjkFont(false);
+    });
+
+    auto installFontBytes = [state, applyWasmCjkFont](const QByteArray &bytes, const char *source) -> bool {
+        if (bytes.isEmpty())
+            return false;
+        const int fontId = QFontDatabase::addApplicationFontFromData(bytes);
+        if (fontId < 0) {
+            qWarning().noquote() << QStringLiteral("[Velix WASM] 字体注册失败 (%1, %2 bytes)")
+                                        .arg(QLatin1String(source))
+                                        .arg(bytes.size());
+            return false;
+        }
+        const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
+        if (families.isEmpty())
+            return false;
+        state->cjkFamily = families.first();
+        qInfo().noquote() << QStringLiteral("[Velix WASM] 已加载中文字体: %1 (%2, %3 bytes)")
+                                 .arg(state->cjkFamily, QLatin1String(source))
+                                 .arg(bytes.size());
+        applyWasmCjkFont(true);
+        return true;
+    };
+
+    // 优先直接读取外层 HTML 已预下载到内存的字体字节（零额外请求、避开 Chrome 缓存/XHR 差异），
+    // 若未就绪再通过 QNetworkAccessManager 异步拉取 /api/font
+    bool fontInstalled = false;
+    const int preloadedLen = EM_ASM_INT({
+        return (typeof window !== 'undefined' && window.__velixFontBytes instanceof Uint8Array)
+                   ? window.__velixFontBytes.byteLength : 0;
+    });
+    if (preloadedLen > 0) {
+        QByteArray bytes(preloadedLen, Qt::Uninitialized);
+        EM_ASM({
+            HEAPU8.set(window.__velixFontBytes, $0);
+            window.__velixFontBytes = null;
+        }, bytes.data());
+        fontInstalled = installFontBytes(bytes, "preloaded");
+    }
+    if (!fontInstalled) {
+        QUrl fontUrl(state->origin);
+        fontUrl.setPath(QStringLiteral("/api/font"));
+        QNetworkRequest fontReq(fontUrl);
+        fontReq.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+        QNetworkReply *fontReply = state->nam->get(fontReq);
+        connect(fontReply, &QNetworkReply::finished, this, [fontReply, installFontBytes]() {
+            const int status = fontReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QByteArray bytes = fontReply->readAll();
+            fontReply->deleteLater();
+            if (status != 200 || bytes.isEmpty()) {
+                qWarning().noquote() << QStringLiteral("[Velix WASM] 拉取 /api/font 失败: HTTP %1, %2 bytes")
+                                            .arg(status)
+                                            .arg(bytes.size());
+                return;
+            }
+            installFontBytes(bytes, "xhr");
+        });
+    }
+
+    auto startRemoteSession = [this, state]() {
+        RemoteVelixPanel *remotePanel = nullptr;
+
+        for (int i = 0; i < m_panels.size(); ++i) {
+            if (auto *p = qobject_cast<RemoteVelixPanel *>(m_panels.at(i))) {
+                remotePanel = p;
+
+                break;
+            }
+        }
+        if (!remotePanel)
+            return;
+
+        setupWebControls(remotePanel->remoteSource());
+        remotePanel->setEndpoint(state->origin, state->token, 80);
+        updateConnectionChip();
+
+        QString err;
+        if (remotePanel->open(&err)) {
+            updateConnectionState();
+            m_console->appendInfo(tr("网页完整版已自动连接到桌面 Velix：%1").arg(state->origin));
+        } else if (!err.isEmpty()) {
+            m_console->appendInfo(tr("网页版自动连接桌面 Velix 失败：%1").arg(err));
+        }
+
+        if (m_workspace)
+            state->lastRects = extractTileRects(m_workspace->inspectLayout());
+
+        // 只收集用户输入，同一个控件每轮至多提交最后一次变化。
+        connect(m_workspace, &Workspace::sliderEdited, this, [this, state](int page, int tile, const QString &type, double value) {
+            if (m_web->writable())
+                state->editedSliders.insert({page, tile}, {{"action", "sync_value"}, {"type", type},
+                                                         {"page", page}, {"tile", tile}, {"value", value}});
+        });
+
+        // 1. 桌面 -> 网页：收到快照后同步桌面端拖拽/缩放变化和布局锁定状态
+        connect(remotePanel->remoteSource(), &RemoteVelixSource::snapshotReceived, this, [this, state](const QJsonObject &snap) {
+            receiveWebState(snap);
+            const auto remoteWs = snap.value("workspace").toObject();
+            if (!m_workspace || remoteWs.isEmpty()) return;
+            const auto pages = remoteWs.value("pages").toArray();
+            for (int p = 0; p < pages.size(); ++p) {
+                const auto tiles = pages.at(p).toObject().value("tiles").toArray();
+                for (int t = 0; t < tiles.size(); ++t) {
+                    const auto item = tiles.at(t).toObject();
+                    const auto type = item.value("type").toString();
+                    if (type != "slider" && type != "knob") continue;
+                    const auto key = qMakePair(p, t);
+                    if (state->sendingSliders.contains(key)) continue;
+                    const auto patch = state->editedSliders.take(key);
+                    if (m_web->writable() && patch.value("type").toString() == type) {
+                        state->sendingSliders.insert(key);
+                        webTool("manage_workspace_tile", patch, [state, key] { state->sendingSliders.remove(key); });
+                    } else {
+                        const auto value = item.value("settings").toObject().value("value");
+                        if (value.isDouble()) m_workspace->syncSliderAt(p, t, type, value.toDouble());
+                    }
+                }
+            }
+            if (QApplication::mouseButtons() != Qt::NoButton) return;
+            const bool locked = remoteWs.value("layoutLocked").toBool() || !m_web->writable();
+            if (state->lockPending) return;
+            const bool localLock = m_workspace->isLayoutLocked();
+            if (!state->initialLayout && m_web->writable() && localLock != state->lastLocked && locked != localLock) {
+                state->lockPending = true;
+                state->lastLocked = localLock;
+                webTool("manage_workspace_page", {{"action", "set_locked"}, {"locked", localLock}},
+                        [state] { state->lockPending = false; });
+                return;
+            }
+            state->lastLocked = locked;
+            state->initialLayout = false;
+            if (localLock != locked) m_workspace->setLayoutLocked(locked);
+
+            // 松手后的第一张快照可能仍是旧位置。先提交本地差异，等待应答期间只保护正在移动的控件。
+            const auto remote = extractTileRects(remoteWs);
+            const auto local = extractTileRects(m_workspace->inspectLayout());
+            if (remote.size() != local.size() || state->lastRects.size() != local.size()) {
+                state->lastRects = local;
+                return;
+            }
+            for (auto it = local.cbegin(); it != local.cend(); ++it) {
+                const auto key = it.key();
+                const QRect rect = it.value();
+                if (state->moving.contains(key) || !remote.contains(key))
+                    continue;
+                if (!locked && state->lastRects.value(key) != rect) {
+                    state->moving.insert(key);
+                    webTool("manage_workspace_tile", {{"action", "move"}, {"page", key.first}, {"tile", key.second},
+                            {"x", rect.x()}, {"y", rect.y()}, {"w", rect.width()}, {"h", rect.height()}},
+                            [state, key] { state->moving.remove(key); });
+                    state->lastRects.insert(key, rect);
+                } else if (remote.value(key) != rect) {
+                    state->lastRects.insert(key, m_workspace->syncTilePosition(key.first, key.second, remote.value(key)));
+                }
+            }
+        });
+    };
+
+    auto fetchConfigAndStart = std::make_shared<std::function<void()>>();
+    *fetchConfigAndStart = [this, state, startRemoteSession, fetchConfigAndStart, applyWasmCjkFont]() {
+        QUrl url(state->origin);
+        url.setPath(QStringLiteral("/api/config-bundle"));
+        QNetworkRequest req(url);
+        if (!state->token.isEmpty())
+            req.setRawHeader("Authorization", "Bearer " + state->token.toUtf8());
+        QNetworkReply *reply = state->nam->get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, state, startRemoteSession, fetchConfigAndStart, applyWasmCjkFont]() {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QByteArray body = reply->readAll();
+            reply->deleteLater();
+            if (status == 401) {
+                auto *dlg = new QInputDialog(this);
+                dlg->setAttribute(Qt::WA_DeleteOnClose);
+                dlg->setWindowTitle(tr("需要访问令牌"));
+                dlg->setLabelText(tr("请输入桌面 Velix「设置 → AI 助手」中的访问令牌："));
+                dlg->setTextEchoMode(QLineEdit::Password);
+                dlg->setTextValue(state->token);
+                connect(dlg, &QInputDialog::textValueSelected, this, [state, fetchConfigAndStart](const QString &entered) {
+                    const QString trimmed = entered.trimmed();
+                    if (!trimmed.isEmpty()) {
+                        state->token = trimmed;
+                        wasmWriteStoredToken(trimmed);
+                        (*fetchConfigAndStart)();
+                    }
+                });
+                dlg->open();
+                return;
+            }
+            if (status == 200) {
+                const QJsonDocument doc = QJsonDocument::fromJson(body);
+                if (doc.isObject()) {
+                    QString err;
+                    const QJsonObject parts = ConfigBundle::parts(doc.object(), &err);
+                    if (!parts.isEmpty()) {
+                        const QList<ConfigBundle::Part> toApply = {
+                            ConfigBundle::Part::Appearance,
+                            ConfigBundle::Part::Workspace,
+                            ConfigBundle::Part::PageTemplates,
+                            ConfigBundle::Part::Channels,
+                            // 桌面快照已含计算通道，浏览器不再重复执行计算。
+                            ConfigBundle::Part::Commands,
+                            ConfigBundle::Part::Flows,
+                            ConfigBundle::Part::Console,
+                        };
+                        QList<ConfigBundle::Part> present;
+                        for (auto p : toApply) {
+                            if (parts.contains(ConfigBundle::key(p)))
+                                present.append(p);
+                        }
+                        if (!present.isEmpty()) {
+                            applyConfig(ConfigBundle::withoutSecrets(parts), present);
+                            applyWasmCjkFont(false);
+                        }
+                    }
+                }
+            }
+            startRemoteSession();
+        });
+    };
+
+    // 先检查当前来源是否为 Velix 远程服务
+    QUrl healthUrl(state->origin);
+    healthUrl.setPath(QStringLiteral("/health"));
+    QNetworkReply *healthReply = state->nam->get(QNetworkRequest(healthUrl));
+    connect(healthReply, &QNetworkReply::finished, this, [healthReply, state, fetchConfigAndStart]() {
+        const int status = healthReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = healthReply->readAll();
+        healthReply->deleteLater();
+        if (status != 200)
+            return;
+        const QJsonObject obj = QJsonDocument::fromJson(body).object();
+        if (obj.value(QStringLiteral("app")).toString() != QLatin1String("Velix"))
+            return;
+
+        (*fetchConfigAndStart)();
+    });
+}
+#endif

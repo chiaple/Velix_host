@@ -9,7 +9,7 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
-#else
+#elif !defined(Q_OS_WASM)
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <fcntl.h>
@@ -55,6 +55,8 @@ const void *moduleBase(const void *address)
                             static_cast<LPCWSTR>(address), &module))
         return nullptr;
     return module;
+#elif defined(Q_OS_WASM)
+    return nullptr;
 #else
     Dl_info info;
     if (!dladdr(address, &info))
@@ -89,6 +91,8 @@ void writeRecord(int index)
     DWORD written = 0;
     WriteFile(file, module.path, DWORD(module.length), &written, nullptr);
     CloseHandle(file);
+#elif defined(Q_OS_WASM)
+    Q_UNUSED(module);
 #else
     if (!g_crashFile[0])
         return;
@@ -124,7 +128,7 @@ LONG WINAPI crashFilter(EXCEPTION_POINTERS *pointers)
                 frames, count);
     return g_previousFilter ? g_previousFilter(pointers) : EXCEPTION_CONTINUE_SEARCH;
 }
-#else
+#elif !defined(Q_OS_WASM)
 constexpr int kSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
 struct sigaction g_previous[sizeof(kSignals) / sizeof(kSignals[0])];
 alignas(16) char g_altStack[64 * 1024];  // 栈溢出时崩溃处理也有栈可用
@@ -185,6 +189,8 @@ void install(const QString &folder)
         std::memcpy(g_crashFile, wide.c_str(), (wide.size() + 1) * sizeof(wchar_t));
         g_previousFilter = SetUnhandledExceptionFilter(crashFilter);
     }
+#elif defined(Q_OS_WASM)
+    Q_UNUSED(record);
 #else
     const QByteArray local = QFile::encodeName(record);
     if (local.size() >= kMaxPath)

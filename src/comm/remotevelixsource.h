@@ -3,6 +3,8 @@
 #include "comm/datasource.h"
 
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <functional>
 #include <QPointer>
 #include <QStringList>
 #include <QUrl>
@@ -27,12 +29,24 @@ public:
     // url 支持 http://ip:port、http://ip:port/mcp 或 ip:port
     bool open(const QString &url, const QString &authToken, int intervalMs = 100, QString *error = nullptr);
     void close() override;
-    bool isOpen() const override { return m_open; }
+    // 工作台镜像保持 HTTP 会话，DataSource 的开关只跟随现场设备。
+    void setMirrorMode(bool enabled) { m_mirror = enabled; }
+    void requestFileList() { m_requestFiles = true; }
+    bool online() const { return m_open; }
+    bool writable() const { return online() && m_writable; }
+    bool isOpen() const override { return m_open && (!m_mirror || m_deviceOpen); }
+    void callTool(const QString &name, const QJsonObject &args, std::function<void(bool, QString)> done);
     bool isConnecting() const override { return m_connecting; }
     qint64 write(const QByteArray &data) override;
     QString description() const override;
 
     static QUrl normalizeBaseUrl(const QString &input);
+
+signals:
+    void mirrorSamples(qint64 first, const QJsonArray &channels, const QList<float> &samples, double intervalUs);
+    void mirrorTerminal(const QByteArray &text);
+    void sessionClosed();
+    void snapshotReceived(const QJsonObject &snapshot);
 
 private:
     void setConnecting(bool connecting);
@@ -48,6 +62,13 @@ private:
     QUrl m_baseUrl;
     QString m_authToken;
     int m_intervalMs = 100;
+    bool m_mirror = false;
+    bool m_requestFiles = false;
+    bool m_deviceOpen = false;
+    bool m_writable = false;
+    QString m_deviceDescription;
+    QString m_deviceSession;
+    qint64 m_nextFrame = -1;
     bool m_open = false;
     bool m_connecting = false;
     int m_consecutiveErrors = 0;

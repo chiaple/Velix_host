@@ -73,12 +73,14 @@ namespace {
 // 重新启动程序(换语言、开发者模式改了插件以后)：先起新的，起来了再退出
 void restartApplication()
 {
+#if QT_CONFIG(process)
     QTimer::singleShot(0, qApp, [] {
         QStringList arguments = QCoreApplication::arguments();
         arguments.removeFirst();
         if (QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments))
             QCoreApplication::quit();
     });
+#endif
 }
 } // namespace
 

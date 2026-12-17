@@ -62,6 +62,26 @@ void NumberTile::syncValue(const QString &text)
         m_store->setSharedValue(m_variable, text);
 }
 
+bool NumberTile::operate(const QJsonValue &value, QString *error)
+{
+    if (!m_store || m_variable.isEmpty() || !m_store->isKept(m_variable)) {
+        QString tip;
+        const QString reason = unavailableReason(&tip);
+        if (error)
+            *error = tr("「%1」当前不可修改：%2").arg(title(), reason);
+        return false;
+    }
+    const QString text = value.isString()
+                             ? value.toString().trimmed()
+                             : (value.isDouble() ? QString::number(value.toDouble(), 'g', 12)
+                                                 : (value.isBool() ? (value.toBool() ? QStringLiteral("1") : QStringLiteral("0"))
+                                                                   : QString()));
+    m_store->setSharedValue(m_variable, text);
+    sendValue(text);
+    refresh();
+    return true;
+}
+
 void NumberTile::commit(const QString &text)
 {
     if (!m_store || m_variable.isEmpty() || !m_store->isKept(m_variable)

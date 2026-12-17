@@ -7,6 +7,8 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QTimer>
+#include <QUrlQuery>
+#include <QtEndian>
 
 #include <cmath>
 #include <cstring>
@@ -101,11 +103,17 @@ void RemoteVelixSource::close()
         m_pollReply->deleteLater();
         m_pollReply = nullptr;
     }
-    const bool wasOpen = m_open;
+    const bool wasOnline = m_open;
+    const bool wasOpen = isOpen();
+    m_deviceOpen = false;
+    m_nextFrame = -1;
+    m_deviceDescription.clear();
     m_open = false;
     setConnecting(false);
     if (wasOpen)
         emit closed();
+    if (wasOnline)
+        emit sessionClosed();
 }
 
 void RemoteVelixSource::setConnecting(bool connecting)
@@ -118,6 +126,8 @@ void RemoteVelixSource::setConnecting(bool connecting)
 
 QString RemoteVelixSource::description() const
 {
+    if (m_mirror && !m_deviceDescription.isEmpty())
+        return m_deviceDescription;
     if (!m_baseUrl.isValid())
         return tr("远程 Velix");
     return m_baseUrl.port() > 0
@@ -133,6 +143,19 @@ void RemoteVelixSource::poll()
     m_cycleClock.start();
     QUrl url = m_baseUrl;
     url.setPath(QStringLiteral("/api/snapshot"));
+    QUrlQuery query;
+    if (m_mirror) {
+        query.addQueryItem("samples", "1");
+        if (m_nextFrame >= 0) {
+            query.addQueryItem("session", m_deviceSession);
+            query.addQueryItem("next", QString::number(m_nextFrame));
+        }
+    }
+    if (m_requestFiles) {
+        query.addQueryItem("files", "1");
+        m_requestFiles = false;
+    }
+    url.setQuery(query);
     QNetworkRequest req(url);
     req.setTransferTimeout(qMax(3000, m_intervalMs * 5));
     if (!m_authToken.isEmpty())
@@ -158,6 +181,10 @@ void RemoteVelixSource::handleSnapshotReply(QNetworkReply *reply)
     if (!m_open && !m_connecting)
         return;
 
+    if (status == 200 && reply->property("beforeWrite").toBool()) {
+        m_pollTimer->start(0);
+        return;
+    }
     if (status == 401) {
         emit errorOccurred(tr("远端 Velix 拒绝访问：访问令牌无效或缺失"));
         close();
@@ -192,19 +219,60 @@ void RemoteVelixSource::handleSnapshotReply(QNetworkReply *reply)
 
     m_consecutiveErrors = 0;
     const QJsonObject snap = doc.object();
+    m_writable = snap.value("allowWrite").toBool();
     if (m_connecting) {
         m_open = true;
         setConnecting(false);
-        emit opened();
+        if (!m_mirror) emit opened();
         const bool writable = snap.value(QStringLiteral("allowWrite")).toBool();
         emit notice(tr("已连接远端 Velix：%1（%2，轮询 %3 ms）")
                         .arg(description(), writable ? tr("允许远程控制") : tr("仅只读监控"))
                         .arg(m_intervalMs));
     }
+    if (m_mirror) {
+        const auto connection = snap.value("state").toObject().value("connection").toObject();
+        const bool connected = connection.value("status").toString() == "connected";
+        const QString session = connection.value("session").toString();
+        if (m_deviceOpen && (!connected || session != m_deviceSession)) {
+            m_deviceOpen = false;
+            m_nextFrame = -1;
+            emit closed();
+        }
+        m_deviceDescription = connection.value("description").toString();
+        if (connected && !m_deviceOpen) {
+            m_deviceSession = session;
+            m_deviceOpen = true;
+            m_lastChannelHeader.clear();
+            emit opened();
+        }
+    }
+    emit snapshotReceived(snap);
 
     // 1. 通道头(#CH / #DT)与实时采样帧(JustFloat)
     const QJsonArray channels = snap.value(QStringLiteral("channels")).toArray();
-    if (!channels.isEmpty()) {
+    const auto waveform = snap.value("waveform").toObject();
+    const bool waitingForData = m_mirror && waveform.value("totalFrames").toInteger(-1) == 0;
+    bool catchUp = false;
+    if (m_mirror && waveform.contains("samplesF32LE")) {
+        const qint64 first = waveform.value("firstFrame").toInteger(-1);
+        const int count = waveform.value("count").toInt(-1);
+        const qint64 total = waveform.value("totalFrames").toInteger(-1);
+        const QByteArray bytes = QByteArray::fromBase64(waveform.value("samplesF32LE").toString().toLatin1(),
+                                                        QByteArray::AbortOnBase64DecodingErrors);
+        if (isOpen() && first >= 0 && count >= 0 && count <= 16384 && total - count >= first
+            && !channels.isEmpty() && bytes.size() <= 1048576 && bytes.size() == channels.size() * count * 4) {
+            QList<float> samples(bytes.size() / 4);
+            for (qsizetype i = 0; i < samples.size(); ++i) {
+                const auto bits = qFromLittleEndian<quint32>(bytes.constData() + 4 * i);
+                std::memcpy(samples.data() + i, &bits, sizeof(bits));
+            }
+            if (m_nextFrame >= 0 && first > m_nextFrame)
+                emit notice(tr("远端缓冲区已覆盖 %1 帧，波形保留对应空白").arg(first - m_nextFrame));
+            m_nextFrame = first + count;
+            catchUp = m_nextFrame < total;
+            emit mirrorSamples(first, channels, samples, waveform.value("frameIntervalUs").toDouble());
+        }
+    } else if (isOpen() && !waitingForData && !channels.isEmpty()) {
         QStringList names;
         names.reserve(channels.size());
         QByteArray frame;
@@ -245,7 +313,7 @@ void RemoteVelixSource::handleSnapshotReply(QNetworkReply *reply)
     emitTerminalDiff(termLines);
 
     const int remaining = int(qMax<qint64>(10, m_intervalMs - m_cycleClock.elapsed()));
-    m_pollTimer->start(remaining);
+    m_pollTimer->start(catchUp ? 0 : remaining);
 }
 
 void RemoteVelixSource::emitTerminalDiff(const QStringList &lines)
@@ -281,13 +349,16 @@ void RemoteVelixSource::emitTerminalDiff(const QStringList &lines)
         out.append("\r\n");
     }
     m_lastTerminalLines = lines;
-    if (!out.isEmpty())
-        emit bytesReceived(out);
+    if (!out.isEmpty()) {
+        // 桌面终端里也会出现数据行，不能再解析一遍追加到已解码的波形。
+        if (m_mirror) emit mirrorTerminal(out);
+        else emit bytesReceived(out);
+    }
 }
 
 qint64 RemoteVelixSource::write(const QByteArray &data)
 {
-    if (!m_open || data.isEmpty())
+    if (!isOpen() || (m_mirror && !writable()) || data.isEmpty())
         return -1;
 
     QJsonObject args;
@@ -300,35 +371,40 @@ qint64 RemoteVelixSource::write(const QByteArray &data)
         args.insert(QStringLiteral("hex"), true);
     }
 
-    const QJsonObject payload{
-        {QStringLiteral("name"), QStringLiteral("send_command")},
-        {QStringLiteral("arguments"), args},
-    };
+    callTool("send_command", args, [this](bool ok, const QString &error) {
+        if (!ok) emit notice(tr("远端 Velix 执行指令失败：%1").arg(error));
+    });
+    return data.size();
+}
 
+void RemoteVelixSource::callTool(const QString &name, const QJsonObject &args,
+                                 std::function<void(bool, QString)> done)
+{
+    if (!writable()) {
+        done(false, online() ? tr("远程服务仅允许查看") : tr("远程服务已断开"));
+        return;
+    }
+    const QJsonObject payload{{"name", name}, {"arguments", args}};
     QUrl url = m_baseUrl;
     url.setPath(QStringLiteral("/api/tool"));
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    req.setTransferTimeout(5000);
+    req.setTransferTimeout(name == "run_flow" ? 120000 : 10000);
     if (!m_authToken.isEmpty())
         req.setRawHeader("Authorization", "Bearer " + m_authToken.toUtf8());
 
     QNetworkReply *reply = m_nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, name, done = std::move(done)] {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         const QString errStr = reply->errorString();
         const auto err = reply->error();
         reply->deleteLater();
-        if (status == 403) {
-            emit notice(tr("远端 Velix 处于仅只读模式，已拒绝发送指令"));
-        } else if (err != QNetworkReply::NoError || status != 200) {
-            emit notice(tr("向远端 Velix 发送指令失败：%1").arg(errStr));
-        } else {
-            const QJsonObject obj = QJsonDocument::fromJson(body).object();
-            if (!obj.value(QStringLiteral("ok")).toBool(true))
-                emit notice(tr("远端 Velix 执行指令失败：%1").arg(obj.value(QStringLiteral("output")).toString()));
-        }
+        const auto obj = QJsonDocument::fromJson(body).object();
+        const bool ok = err == QNetworkReply::NoError && status == 200 && obj.value("ok").toBool();
+        // 避免把写入前发出的轮询结果套回刚提交的布局或连接参数。
+        if (ok && m_mirror && m_pollReply && (name == "manage_workspace_tile" || name == "control_connection" || name == "control_automation"))
+            m_pollReply->setProperty("beforeWrite", true);
+        done(ok, obj.value("output").toString(ok ? QString() : errStr));
     });
-    return data.size();
 }

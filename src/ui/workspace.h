@@ -81,6 +81,8 @@ public:
     QJsonObject inspectLayout() const;
     Tile *addTileOnPage(int pageIndex, const QString &type, const QString &title, QRect cells,
                         const QJsonObject &settings, QString *error = nullptr);
+    bool syncSliderAt(int page, int tile, const QString &type, double value);
+    QRect syncTilePosition(int pageIndex, int tileIndex, const QRect &cells);
     bool moveTileAt(int pageIndex, int tileIndex, QRect cells, QString *error = nullptr);
     bool arrangePageTiles(int pageIndex, const QList<QPair<int, QRect>> &placements, QString *error = nullptr);
     bool arrangePagePreset(int pageIndex, const QString &preset, QString *error = nullptr);
@@ -178,6 +180,7 @@ signals:
     void presentRequested(bool on);  // 右键「全屏显示这一页」/「退出全屏」，主窗口去做
     void connectionStateChanged(const QJsonObject &state);
     // 设备发来的文字行、原始字节：主窗口发，插件控件收(见 PluginTile)
+    void sliderEdited(int page, int tile, const QString &type, double value);
     void manualCommandSent(const QByteArray &data, const ModbusConfig *modbus = nullptr);
     void staticValueReceived(const QString &name, float value);
     void deviceTextReceived(const QString &line);

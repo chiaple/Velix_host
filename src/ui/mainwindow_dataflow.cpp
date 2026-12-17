@@ -9,6 +9,7 @@
 #include "ui/connection/modbuspanel.h"
 #include "ui/stepdialog.h"
 #include "comm/replaysource.h"
+#include "comm/remotevelixsource.h"
 #include "comm/serverbridge.h"
 #include <QComboBox>
 #include <QCryptographicHash>
@@ -94,6 +95,17 @@ void MainWindow::connectDataFlow()
     connectDecoder();
     connectAutomation();
     connectSending();
+}
+
+// 网页同步了桌面的流程配置。连接远程工作台时，自动化仍由桌面端执行一次。
+static bool isWebMirror(const DataSource *source)
+{
+#ifdef __EMSCRIPTEN__
+    return qobject_cast<const RemoteVelixSource *>(source) != nullptr;
+#else
+    Q_UNUSED(source)
+    return false;
+#endif
 }
 
 // 日志、图像、通道列表(添加到波形、配置通道发送)、通道发送、function
@@ -249,6 +261,7 @@ void MainWindow::connectSources()
         // 连接状态
         connect(source, &DataSource::opened, this, [this, source, panel] {
             m_terminalLine.clear();
+            ++m_deviceSession;
             m_emptyChannelsChecked = false;  // 新连接：重新数设备发几路
             m_hasPendingChannelInfo = false;  // 上次连接没核对完的 #CH 不要了
             m_framesSinceOpen = 0;
@@ -347,11 +360,10 @@ void MainWindow::connectSources()
             const auto query = panel->startupQuery();
             if (!query.isEmpty() && source == activeSource())
                 sendBytes(query, QString::fromUtf8(query.trimmed()));
-            // 连接后自动运行：只在真的连上下位机时(CSV 文件、录制回放发不出东西，不运行)
-            // 定时规则只在真的连上下位机时走(CSV 文件、录制回放发不出东西)
-            m_ruleEngine->setTimersActive(!csvFile && !qobject_cast<ReplaySource *>(source));
+            const bool runAutomation = live && !isWebMirror(source);
+            m_ruleEngine->setTimersActive(runAutomation);
             const QString autoFlow = m_automation->onConnectFlow();
-            if (!autoFlow.isEmpty() && !csvFile && !qobject_cast<ReplaySource *>(source)) {
+            if (runAutomation && !autoFlow.isEmpty()) {
                 if (const Automation::Flow *flow = m_automation->findFlow(autoFlow)) {
                     m_console->appendAutomation(tr("连接后自动运行「%1」").arg(flow->name));
                     startFlow(autoFlow, m_automation->onConnectDelayMs());
@@ -380,7 +392,7 @@ void MainWindow::connectSources()
             updateConnectionState();
             m_ruleEngine->setTimersActive(false);
             // 「设备断开」触发的规则(CSV 文件、录制回放放完不算断开)
-            if (!qobject_cast<CsvSource *>(source) && !qobject_cast<ReplaySource *>(source))
+            if (!qobject_cast<CsvSource *>(source) && !qobject_cast<ReplaySource *>(source) && !isWebMirror(source))
                 m_ruleEngine->feedDisconnect();
         });
         connect(source, &DataSource::errorOccurred, this, [this](const QString &message) {
@@ -629,6 +641,9 @@ void MainWindow::connectAutomation()
     });
     connect(m_ruleEngine, &Automation::RuleEngine::triggered, this,
             [this](const QString &ruleId, const QString &flowId, const QString &line, const QString &value) {
+#ifdef __EMSCRIPTEN__
+                if (m_web) return;
+#endif
                 int delayMs = 0;
                 bool offline = false;
                 QString name = ruleId;
@@ -772,7 +787,7 @@ void MainWindow::connectAutomation()
     });
     m_flowPanel->setMonitorSource([this] { return m_runner->monitorText(); });
     m_workspace->setFlowMonitorSource([this] { return m_runner->monitorText(); });
-    connect(m_flowPanel, &FlowPanel::stopRequested, m_runner, &Automation::FlowRunner::stop);
+    connect(m_flowPanel, &FlowPanel::stopRequested, this, [this] { stopActiveFlow(); });
 }
 
 // 文件传输、状态栏的回复、侧边栏宽度，命令行 / 指令 / 工作台控件 -> 设备
@@ -904,15 +919,8 @@ void MainWindow::connectSending()
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
     connect(m_workspace, &Workspace::flowRequested, this,
             [this](const QString &id) { startFlow(id); });
-    connect(m_workspace, &Workspace::flowStopByIdRequested, this, [this](const QString &id) {
-        if (m_runner->isRunning() && (id.isEmpty() || m_runner->currentFlowId() == id))
-            m_runner->stop();
-    });
-    // 插件控件(第 3 版)：停止流程、提示、日志
-    connect(m_workspace, &Workspace::flowStopRequested, this, [this] {
-        if (m_runner->isRunning())
-            m_runner->stop();
-    });
+    connect(m_workspace, &Workspace::flowStopByIdRequested, this, &MainWindow::stopActiveFlow);
+    connect(m_workspace, &Workspace::flowStopRequested, this, [this] { stopActiveFlow(); });
     connect(m_workspace, &Workspace::pluginMessage, this, [this](const QString &text, bool error) {
         statusBar()->showMessage(text, error ? 8000 : 4000);
         if (error)
@@ -922,4 +930,25 @@ void MainWindow::connectSending()
         qInfo().noquote() << tr("插件控件「%1」：%2").arg(tile, text);
         m_console->appendInfo(tr("「%1」%2").arg(tile, text));
     });
+}
+
+bool MainWindow::flowRunning() const
+{
+#ifdef __EMSCRIPTEN__
+    if (m_web) return m_webRunner.value("running").toBool();
+#endif
+    return m_runner->isRunning();
+}
+
+void MainWindow::stopActiveFlow(const QString &id)
+{
+#ifdef __EMSCRIPTEN__
+    if (m_web) {
+        if (id.isEmpty() || m_webRunner.value("flowId").toString() == id)
+            webTool("control_automation", {{"action", "stop_flow"}});
+        return;
+    }
+#endif
+    if (m_runner->isRunning() && (id.isEmpty() || m_runner->currentFlowId() == id))
+        m_runner->stop();
 }

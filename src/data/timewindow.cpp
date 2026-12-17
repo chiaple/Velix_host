@@ -550,6 +550,7 @@ void TimeWindow::stopLiveSession()
 
 void TimeWindow::advanceGap()
 {
+    if (m_externalFrameClock) return; // 桌面已计入采集空白，网络延迟不能再补一次。
     // 首帧之前的等待不属于采集时间，也不能把上次连接的波形挤出窗口。
     if (!m_receivedBatch)
         return;

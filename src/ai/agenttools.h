@@ -56,6 +56,7 @@ struct ToolHost
     std::function<QStringList(int maxLines)> readRecentTerminal;
     std::function<QJsonObject()> readAppState;
     std::function<QJsonObject()> readWorkspaceLayout;
+    std::function<QJsonObject()> readConfigBundle;
 
     // 设备、连接与自动化执行回调
     // 发一条指令(已保存的指令或临时拼的文本 / 十六进制)，校验、行尾都按 Command 的设置

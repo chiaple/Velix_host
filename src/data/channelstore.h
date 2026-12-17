@@ -122,6 +122,8 @@ public:
     int findChannel(const QString &key) const;
 
     void appendFrames(const QList<QList<float>> &frames);
+    // 远程工作台按现场槽位和绝对帧号读取，包含已经算好的虚拟通道。
+    void appendMirrorBatch(qint64 first, const QJsonArray &channels, const QList<float> &samples);
     void appendFlatFrames(const float *data, int frameCount, int channels);
     void applyMeta(const QList<ChannelMeta> &meta);
     // 新连接不沿用上次的设备名称和单位。模板、静态通道和计算通道独立保留。

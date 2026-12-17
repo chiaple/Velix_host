@@ -706,7 +706,7 @@ void FlowPanel::updateFlowFileProblem(QFrame *card, const QString &flowId)
 {
     if (!card || !m_files)
         return;
-    const QStringList problems =
+    const QStringList problems = m_desktopFileChecks ? QStringList{} :
         Automation::transferProblems(m_store->runtimeFlows(), flowId, *m_files, m_store->variables());
     auto *problem = static_cast<ElidedLabel *>(card->findChild<QLabel *>(QStringLiteral("flowFileProblem")));
     if (problems.isEmpty()) {

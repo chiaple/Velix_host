@@ -36,6 +36,12 @@ public:
     const QString &feedbackChannel() const { return m_feedbackChannel; }
     void syncCommand(const QByteArray &data, const ModbusConfig *modbus = nullptr);
     void syncValue(const QString &text);
+    bool syncDisplayValue(double value); // 镜像回显，绝不触发设备命令或写共享变量
+
+signals:
+    void userValueEdited(double value);
+
+public:
 
     QString typeName() const override { return QStringLiteral("slider"); }
     QSize defaultGridSize() const override { return {80, 16}; }

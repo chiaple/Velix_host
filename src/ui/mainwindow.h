@@ -22,6 +22,7 @@
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
 // 不用 #include 它们的头文件，改动时少重新编译一些文件
 class QComboBox;
+class QListWidget;
 class AmbientRenderer;
 class QAbstractButton;
 class QFrame;
@@ -53,6 +54,7 @@ class SoundPlayer;
 struct TransferOptions;
 class FlowPanel;
 class ConnectionPanel;
+class RemoteVelixSource;
 class Recorder;
 class QStackedWidget;
 class ConnectionChip;
@@ -137,6 +139,8 @@ private:
     void setupCommands();
     void openCommandPalette();
     void toggleConnection();
+    void stopActiveFlow(const QString &id = {});
+    bool flowRunning() const;
     void addRecordingMarker();
     void maybeRecordEvent(const QString &text);
     void toggleRecording();     // 工具栏「录制」：开始 / 停止把收到的数据录成 .vxrec
@@ -199,6 +203,29 @@ private:
     void showUnreadReply(int count, const QString &line);
     void openSettingsDialog(bool focusAi = false);
     Ai::ToolHost makeAgentHost();
+#ifdef __EMSCRIPTEN__
+    void initWasmRemoteMode();
+    void setupWebControls(RemoteVelixSource *source);
+    void receiveWebState(const QJsonObject &snapshot);
+    void refreshWebControls();
+    void submitWebConnection(bool toggle);
+    void webTool(const QString &name, const QJsonObject &args, std::function<void()> done = {});
+    RemoteVelixSource *m_web = nullptr;
+    QJsonObject m_webConnection, m_webProtocol, m_webBaseline, m_webRunner;
+    QString m_webKind, m_webProfile;
+    bool m_webWritable = false;
+    bool m_webPending = false;
+    bool m_webApplying = false;
+    void submitWebVariable(const QString &name, const QString &value);
+    QHash<QString, QString> m_webVariablesPending;
+    bool m_webProfilePending = false;
+    QLabel *m_webStatus = nullptr;
+    QListWidget *m_webFiles = nullptr;
+    QJsonArray m_webFileIndex;
+    QJsonObject m_webRecording;
+    QElapsedTimer m_webFileScan;
+    bool m_webRecordingPending = false;
+#endif
     bool startRecordingTo(const QString &path, QString *error);
     bool stopRecordingSession(QString *summary, QString *error);
     bool addRecordingMarkerText(const QString &text, QString *error);
@@ -239,6 +266,9 @@ private:
     void updateConnectionIndicators();
 
     // 数据通路
+    quint64 m_deviceSession = 0;
+    QElapsedTimer m_portScan;
+    QJsonArray m_serialPorts;
     QList<ConnectionPanel *> m_panels;  // 每种连接方式一个面板(里面带着它的数据源)
 
     // 缩放好的背景图：窗口大小或图片变了才重新缩放(缩放大图很慢，不能每次重画都做)

@@ -1,16 +1,23 @@
 #include "ai/mcpbridge.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#if QT_CONFIG(networkinterface)
 #include <QNetworkInterface>
+#endif
 #include <QPointer>
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QUrlQuery>
+#include <QtEndian>
+#include <cstring>
 #include <QUuid>
 
 #include <cmath>
@@ -18,7 +25,9 @@
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
 #include "data/channelstore.h"
+#include "data/filestore.h"
 #include "data/commandstore.h"
+#include "data/timewindow.h"
 
 namespace Ai {
 
@@ -37,18 +46,226 @@ bool hasToolNamed(const QString &name)
     return false;
 }
 
-QByteArray pathWithoutQuery(const QByteArray &rawPath)
-{
-    const qsizetype q = rawPath.indexOf('?');
-    return q >= 0 ? rawPath.left(q) : rawPath;
-}
-
 QByteArray loadWebConsoleHtml()
 {
     QFile file(QStringLiteral(":/web/remote.html"));
     if (file.open(QIODevice::ReadOnly))
         return file.readAll();
     return QByteArrayLiteral("<!doctype html><html><body><h3>Velix Remote Console resource missing</h3></body></html>");
+}
+
+QByteArray wasmShellHtml(const QString &wasmDir)
+{
+    QByteArray versionTag = QByteArrayLiteral("1");
+    if (!wasmDir.isEmpty()) {
+        const QFileInfo wasmInfo(QDir(wasmDir).filePath(QStringLiteral("Velix.wasm")));
+        const QFileInfo jsInfo(QDir(wasmDir).filePath(QStringLiteral("Velix.js")));
+        versionTag = QByteArray::number(wasmInfo.size()) + "-"
+                     + QByteArray::number(wasmInfo.lastModified().toMSecsSinceEpoch()) + "-"
+                     + QByteArray::number(jsInfo.lastModified().toMSecsSinceEpoch());
+    }
+    QByteArray html = QByteArrayLiteral(R"HTML(<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=0">
+<title>Velix 远程控制台</title>
+<style>
+  html, body { padding: 0; margin: 0; overflow: hidden; height: 100%; background: #0f1012; color: #e6e8eb;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+  #screen { width: 100%; height: 100%; display: none; }
+  #qtspinner {
+    position: fixed; inset: 0; margin: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: radial-gradient(circle at 50% 42%, rgba(59,130,246,0.16), transparent 55%), #0f1012;
+  }
+  .v-brand { font-size: 26px; font-weight: 700; letter-spacing: 6px; color: #e6e8eb; }
+  .v-bar { width: 220px; height: 3px; border-radius: 999px; background: #1e222a; overflow: hidden; }
+  .v-bar::after {
+    content: ""; display: block; width: 42%; height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, transparent, #3b82f6, #38bdf8, transparent);
+    animation: slide 1.3s ease-in-out infinite;
+  }
+  @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+  #qtstatus { font-size: 13px; color: #8a9099; max-width: 80vw; text-align: center; }
+  .v-auth {
+    display: none; flex-direction: column; gap: 10px; width: 320px; max-width: 88vw;
+    padding: 16px; border-radius: 12px; background: #16181c; border: 1px solid #262a33;
+  }
+  .v-auth input {
+    width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid #303644; background: #111316; color: #e6e8eb; font-size: 13px; outline: none;
+  }
+  .v-auth input:focus { border-color: #3b82f6; }
+  .v-auth button {
+    padding: 8px 12px; border-radius: 8px; border: none; background: #3b82f6; color: #fff;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .v-auth button:hover { background: #4b8ef7; }
+  .v-err { color: #ff8f93; font-size: 12px; min-height: 16px; }
+  .v-lite {
+    margin-top: 6px; padding: 6px 14px; border-radius: 999px; font-size: 12px;
+    color: #9bb8e8; border: 1px solid #283347; background: rgba(59,130,246,0.08);
+    text-decoration: none;
+  }
+  .v-lite:hover { background: rgba(59,130,246,0.18); color: #fff; }
+</style>
+</head>
+<body onload="init()">
+  <figure id="qtspinner">
+    <div class="v-brand">VELIX</div>
+    <div id="vBar" class="v-bar"></div>
+    <div id="qtstatus">正在连接桌面 Velix…</div>
+    <div id="vAuth" class="v-auth">
+      <div style="font-size:13px;color:#cfd4dc">请输入 Velix「设置 → AI 助手」中的访问令牌：</div>
+      <input id="vToken" type="password" placeholder="粘贴访问令牌…">
+      <div id="vErr" class="v-err"></div>
+      <button id="vGo" type="button">验证并进入完整工作台</button>
+    </div>
+    <a class="v-lite" href="/lite">切换到轻量移动版 (/lite)</a>
+    <noscript>请启用 JavaScript 以使用 Velix 网页工作台。</noscript>
+  </figure>
+  <div id="screen"></div>
+  <script>
+    const TOKEN_KEY = 'velix_remote_token';
+    async function verifyToken(token) {
+      const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+      const resp = await fetch('/api/config-bundle', { headers });
+      return resp.status === 200;
+    }
+    async function ensureAuth(statusEl, barEl, authBox, tokenInp, errEl, goBtn) {
+      try {
+        const h = await (await fetch('/health')).json();
+        if (!h.authRequired) return true;
+      } catch (_) { return true; }
+      const saved = (localStorage.getItem(TOKEN_KEY) || '').trim();
+      if (saved && await verifyToken(saved)) return true;
+      return new Promise(resolve => {
+        barEl.style.display = 'none';
+        statusEl.textContent = '需要访问令牌以同步桌面工作台';
+        authBox.style.display = 'flex';
+        tokenInp.value = saved;
+        tokenInp.focus();
+        const submit = async () => {
+          const val = tokenInp.value.trim();
+          if (!val) { errEl.textContent = '请输入访问令牌'; return; }
+          goBtn.disabled = true;
+          errEl.textContent = '';
+          const ok = await verifyToken(val);
+          goBtn.disabled = false;
+          if (!ok) { errEl.textContent = '令牌无效，请检查后重试'; return; }
+          localStorage.setItem(TOKEN_KEY, val);
+          authBox.style.display = 'none';
+          barEl.style.display = '';
+          resolve(true);
+        };
+        goBtn.onclick = submit;
+        tokenInp.onkeydown = e => { if (e.key === 'Enter') submit(); };
+      });
+    }
+    async function init() {
+      const spinner = document.querySelector('#qtspinner');
+      const screen = document.querySelector('#screen');
+      const status = document.querySelector('#qtstatus');
+      const bar = document.querySelector('#vBar');
+      const authBox = document.querySelector('#vAuth');
+      const tokenInp = document.querySelector('#vToken');
+      const errEl = document.querySelector('#vErr');
+      const goBtn = document.querySelector('#vGo');
+      const showUi = (ui) => {
+        spinner.style.display = (ui === spinner) ? 'flex' : 'none';
+        screen.style.display = (ui === screen) ? 'block' : 'none';
+      };
+      try {
+        showUi(spinner);
+        // 尽早用 fetch 完整读取中文字体到内存（避免 Chrome 对未读完的 fetch 加 HTTP 缓存写锁）
+        const fontTask = fetch('/api/font')
+          .then(r => r.ok ? r.arrayBuffer() : null)
+          .then(buf => { if (buf && buf.byteLength > 0) window.__velixFontBytes = new Uint8Array(buf); })
+          .catch(() => {});
+        await ensureAuth(status, bar, authBox, tokenInp, errEl, goBtn);
+        status.textContent = '正在加载完整桌面版工作台（首次加载约需数秒）…';
+        await Promise.race([fontTask, new Promise(r => setTimeout(r, 3000))]);
+        const entry = window.Velix_entry || window.appVelixHost_entry;
+        if (!entry) throw new Error('未找到 Velix WebAssembly 入口脚本');
+        const V = '__VELIX_WASM_VER__';
+        await qtLoad({
+          locateFile: (filename, prefix) => (prefix || '') + filename + '?v=' + V,
+          qt: {
+            localFonts: {
+              requestPermission: false,
+              familiesCollection: 'NoFontFamilies',
+            },
+            onLoaded: () => showUi(screen),
+            onExit: (exitData) => {
+              status.textContent = '应用已退出' + (exitData && exitData.text ? '：' + exitData.text : '');
+              showUi(spinner);
+            },
+            entryFunction: entry,
+            containerElements: [screen],
+          }
+        });
+      } catch (e) {
+        status.textContent = '加载失败：' + (e && e.message ? e.message : String(e)) + '（可点击下方切换轻量版）';
+        console.error(e);
+      }
+    }
+  </script>
+  <script src="Velix.js?v=__VELIX_WASM_VER__"></script>
+  <script src="qtloader.js?v=__VELIX_WASM_VER__"></script>
+</body>
+</html>)HTML");
+    html.replace("__VELIX_WASM_VER__", versionTag);
+    return html;
+}
+
+QString findSystemCjkFont()
+{
+    const QString envFont = qEnvironmentVariable("VELIX_WASM_FONT").trimmed();
+    if (!envFont.isEmpty() && QFileInfo::exists(envFont))
+        return envFont;
+    const QStringList candidates = {
+#ifdef Q_OS_MACOS
+        QStringLiteral("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+        QStringLiteral("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
+        QStringLiteral("/System/Library/Fonts/STHeiti Medium.ttc"),
+#elif defined(Q_OS_WIN)
+        QStringLiteral("C:/Windows/Fonts/msyh.ttc"),
+        QStringLiteral("C:/Windows/Fonts/msyh.ttf"),
+        QStringLiteral("C:/Windows/Fonts/simhei.ttf"),
+#else
+        QStringLiteral("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+        QStringLiteral("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+        QStringLiteral("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
+        QStringLiteral("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+#endif
+    };
+    for (const QString &path : candidates) {
+        if (QFileInfo::exists(path))
+            return path;
+    }
+    return {};
+}
+
+QByteArray mimeTypeForWasmFile(const QString &fileName)
+{
+    const QString lower = fileName.toLower();
+    if (lower.endsWith(QLatin1String(".wasm"))) return "application/wasm";
+    if (lower.endsWith(QLatin1String(".js"))) return "application/javascript; charset=utf-8";
+    if (lower.endsWith(QLatin1String(".html")) || lower.endsWith(QLatin1String(".htm"))) return "text/html; charset=utf-8";
+    if (lower.endsWith(QLatin1String(".css"))) return "text/css; charset=utf-8";
+    if (lower.endsWith(QLatin1String(".svg"))) return "image/svg+xml";
+    if (lower.endsWith(QLatin1String(".png"))) return "image/png";
+    if (lower.endsWith(QLatin1String(".json"))) return "application/json; charset=utf-8";
+    return "application/octet-stream";
+}
+
+bool isValidWasmDir(const QString &dirPath)
+{
+    if (dirPath.isEmpty())
+        return false;
+    const QDir dir(dirPath);
+    return dir.exists(QStringLiteral("Velix.wasm")) && dir.exists(QStringLiteral("Velix.js"));
 }
 
 } // namespace
@@ -91,6 +308,7 @@ QString McpBridgeServer::Config::webUrl(quint16 actualPort, const QString &host)
 QStringList McpBridgeServer::localLanAddresses()
 {
     QStringList ips;
+#if QT_CONFIG(networkinterface)
     for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
         const auto flags = iface.flags();
         if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning)
@@ -106,7 +324,43 @@ QStringList McpBridgeServer::localLanAddresses()
             }
         }
     }
+#endif
     return ips;
+}
+
+QString McpBridgeServer::findWasmDir()
+{
+    const QString envDir = qEnvironmentVariable("VELIX_WASM_DIR").trimmed();
+    if (isValidWasmDir(envDir))
+        return QDir(envDir).canonicalPath();
+
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList directCandidates = {
+        appDir + QStringLiteral("/wasm"),
+        appDir + QStringLiteral("/../Resources/wasm"),
+        QDir::currentPath() + QStringLiteral("/build-wasm"),
+    };
+    for (const QString &cand : directCandidates) {
+        if (isValidWasmDir(cand))
+            return QDir(cand).canonicalPath();
+    }
+
+    QDir probe(appDir);
+    for (int depth = 0; depth < 5; ++depth) {
+        const QString cand = probe.filePath(QStringLiteral("build-wasm"));
+        if (isValidWasmDir(cand))
+            return QDir(cand).canonicalPath();
+        if (!probe.cdUp())
+            break;
+    }
+    return {};
+}
+
+QString McpBridgeServer::effectiveWasmDir() const
+{
+    if (!m_wasmDirOverride.isEmpty())
+        return isValidWasmDir(m_wasmDirOverride) ? QDir(m_wasmDirOverride).canonicalPath() : QString();
+    return findWasmDir();
 }
 
 McpBridgeServer::McpBridgeServer(QObject *parent)
@@ -259,7 +513,10 @@ void McpBridgeServer::onReadyRead(QTcpSocket *socket)
             return;
         }
         req.method = parts.at(0).toUpper();
-        req.path = pathWithoutQuery(parts.at(1));
+        const QByteArray rawTarget = parts.at(1);
+        const qsizetype qPos = rawTarget.indexOf('?');
+        req.path = qPos >= 0 ? rawTarget.left(qPos) : rawTarget;
+        req.query = qPos >= 0 ? rawTarget.mid(qPos + 1) : QByteArray();
         for (qsizetype i = 1; i < lines.size(); ++i) {
             const QByteArray line = lines.at(i).trimmed();
             const qsizetype colon = line.indexOf(':');
@@ -309,8 +566,20 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         return;
     }
 
-    if (req.method == "GET" && (req.path == "/" || req.path == "/index.html")) {
+    if (req.method == "GET" && (req.path == "/lite" || req.path == "/lite.html")) {
         sendHttpResponse(socket, 200, "OK", loadWebConsoleHtml(), "text/html; charset=utf-8");
+        return;
+    }
+
+    if (req.method == "GET" && (req.path == "/" || req.path == "/index.html")) {
+        const QString wasmDir = effectiveWasmDir();
+        if (!wasmDir.isEmpty()) {
+            sendHttpResponse(socket, 200, "OK", wasmShellHtml(wasmDir), "text/html; charset=utf-8",
+                             {{"Cache-Control", "no-store"}});
+            return;
+        }
+        sendHttpResponse(socket, 200, "OK", loadWebConsoleHtml(), "text/html; charset=utf-8",
+                         {{"Cache-Control", "no-store"}});
         return;
     }
 
@@ -321,8 +590,29 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
             {QStringLiteral("version"), QCoreApplication::applicationVersion()},
             {QStringLiteral("allowWrite"), m_config.allowWrite},
             {QStringLiteral("authRequired"), !m_config.authToken.isEmpty()},
+            {QStringLiteral("wasmAvailable"), !effectiveWasmDir().isEmpty()},
         };
         sendHttpResponse(socket, 200, "OK", QJsonDocument(health).toJson(QJsonDocument::Compact));
+        return;
+    }
+
+    if (req.path == "/api/font") {
+        if (req.method != "GET") {
+            sendHttpResponse(socket, 405, "Method Not Allowed", R"({"error":"use GET"})");
+            return;
+        }
+        handleApiFont(socket, req);
+        return;
+    }
+
+    if (req.path == "/api/config-bundle") {
+        if (req.method != "GET") {
+            sendHttpResponse(socket, 405, "Method Not Allowed", R"({"error":"use GET"})");
+            return;
+        }
+        if (!checkAuth(socket, req))
+            return;
+        handleApiConfigBundle(socket);
         return;
     }
 
@@ -333,7 +623,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         }
         if (!checkAuth(socket, req))
             return;
-        handleApiSnapshot(socket);
+        handleApiSnapshot(socket, req);
         return;
     }
 
@@ -347,6 +637,9 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         handleApiTool(socket, req);
         return;
     }
+
+    if (req.method == "GET" && tryServeWasmFile(socket, req))
+        return;
 
     if (req.path != "/mcp") {
         sendHttpResponse(socket, 404, "Not Found", R"({"error":"not found"})");
@@ -374,11 +667,21 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
     handleMcpPost(socket, req);
 }
 
-void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket)
+void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket, const PendingRequest &req)
 {
     const ToolHost host = m_hostProvider ? m_hostProvider() : ToolHost{};
+    const QUrlQuery query(QString::fromUtf8(req.query));
 
     QJsonObject state = host.readAppState ? host.readAppState() : QJsonObject{};
+    if (host.files && query.queryItemValue("files") == "1") {
+        QJsonArray files;
+        for (int i = 0; i < host.files->count(); ++i) {
+            const auto &file = host.files->at(i);
+            files.append(QJsonObject{{"id", file.id}, {"name", file.name}, {"folder", file.folder},
+                                     {"tags", QJsonArray::fromStringList(file.tags)}});
+        }
+        state.insert("files", files);
+    }
     if (host.isFlowRunning)
         state.insert(QStringLiteral("flowRunning"), host.isFlowRunning());
 
@@ -391,6 +694,10 @@ void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket)
                 {QStringLiteral("index"), i},
                 {QStringLiteral("name"), meta.name},
                 {QStringLiteral("unit"), meta.unit},
+                {QStringLiteral("color"), meta.color.isValid() ? meta.color.name() : QString()},
+                {QStringLiteral("address"), meta.displayAddress()},
+                {QStringLiteral("static"), meta.staticChannel},
+                {"virtual", meta.virtualChannel},
                 {QStringLiteral("stale"), meta.stale},
                 {QStringLiteral("value"), std::isfinite(val) ? QJsonValue(val) : QJsonValue()},
             });
@@ -406,6 +713,98 @@ void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket)
             });
         }
     }
+
+    // 近期波形采样窗口：默认跟随桌面 TimeWindow 宽度（上限 260 采样点/路，防止 JSON 过大）
+    QJsonObject waveform;
+    if (host.channels) {
+        const qint64 totalFrames = host.channels->totalFrames();
+        const qint64 bufferedFrames = qint64(host.channels->bufferedFrames());
+        const qint64 defaultSpan = host.timeWindow ? qBound(qint64(60), qint64(host.timeWindow->size()), qint64(2000)) : qint64(240);
+        const bool hasSpanArg = query.hasQueryItem(QStringLiteral("span"));
+        const qint64 reqSpan = hasSpanArg
+                                   ? qBound(qint64(20), qint64(query.queryItemValue(QStringLiteral("span")).toLongLong()), qint64(20000))
+                                   : defaultSpan;
+        const int maxPoints = query.hasQueryItem(QStringLiteral("points"))
+                                  ? qBound(30, query.queryItemValue(QStringLiteral("points")).toInt(), 600)
+                                  : 260;
+
+        waveform.insert(QStringLiteral("totalFrames"), totalFrames);
+        waveform.insert(QStringLiteral("bufferedFrames"), bufferedFrames);
+        waveform.insert(QStringLiteral("windowSize"), defaultSpan);
+        waveform.insert(QStringLiteral("paused"), host.timeWindow ? host.timeWindow->isPaused() : false);
+        waveform.insert(QStringLiteral("frameIntervalUs"), host.timeWindow ? host.timeWindow->frameIntervalUs() : 0.0);
+
+        // 完整工作台使用绝对帧号续传。预览曲线仍供轻量版使用，不能当作原始采样。
+        if (query.queryItemValue("samples") == "1" && host.channels->count() > 0) {
+            const int width = host.channels->count();
+            const qint64 limit = qBound(1, 262144 / width, 16384); // 每批最多 1 MiB float32
+            const qint64 oldest = totalFrames - bufferedFrames;
+            const auto conn = state.value("connection").toObject();
+            bool valid = false;
+            const qint64 next = query.queryItemValue("next").toLongLong(&valid);
+            const bool resume = valid && next >= 0 && next <= totalFrames
+                                && query.queryItemValue("session") == conn.value("session").toString();
+            const qint64 initial = host.timeWindow ? host.timeWindow->size() : 5000;
+            const qint64 first = qMax(oldest, resume ? next : totalFrames - qMin(initial, limit));
+            const int count = int(qMin(totalFrames - first, limit));
+            QByteArray bytes(qsizetype(count) * width * sizeof(float), Qt::Uninitialized);
+            char *out = bytes.data();
+            for (qint64 f = first; f < first + count; ++f) {
+                for (int c = 0; c < width; ++c) {
+                    const float sample = host.channels->valueAt(c, f);
+                    quint32 bits;
+                    std::memcpy(&bits, &sample, sizeof(bits));
+                    qToLittleEndian(bits, out);
+                    out += sizeof(bits);
+                }
+            }
+            waveform.insert("firstFrame", first);
+            waveform.insert("count", count);
+            waveform.insert("samplesF32LE", QString::fromLatin1(bytes.toBase64()));
+        } else if (bufferedFrames > 0 && totalFrames > 0) {
+            const qint64 span = qMin(bufferedFrames, reqSpan);
+            const qint64 firstFrame = totalFrames - span;
+            const qint64 lastFrame = totalFrames - 1;
+            const int pointCount = int(qMin<qint64>(span, maxPoints));
+
+            QVector<qint64> sampledFrames;
+            sampledFrames.reserve(pointCount);
+            QJsonArray framesJson;
+            for (int p = 0; p < pointCount; ++p) {
+                const qint64 frameNo = (pointCount <= 1)
+                                           ? lastFrame
+                                           : (firstFrame + qRound64(double(p) * double(span - 1) / double(pointCount - 1)));
+                sampledFrames.append(frameNo);
+                framesJson.append(frameNo);
+            }
+
+            QJsonObject series;
+            for (int ch = 0; ch < host.channels->count(); ++ch) {
+                if (host.channels->channel(ch).staticChannel)
+                    continue;
+                QJsonArray vals;
+                bool anyFinite = false;
+                for (qint64 frameNo : sampledFrames) {
+                    const float v = host.channels->valueAt(ch, frameNo);
+                    if (std::isfinite(v)) {
+                        anyFinite = true;
+                        vals.append(double(v));
+                    } else {
+                        vals.append(QJsonValue::Null);
+                    }
+                }
+                if (anyFinite)
+                    series.insert(QString::number(ch), vals);
+            }
+
+            waveform.insert(QStringLiteral("firstFrame"), firstFrame);
+            waveform.insert(QStringLiteral("lastFrame"), lastFrame);
+            waveform.insert(QStringLiteral("frames"), framesJson);
+            waveform.insert(QStringLiteral("series"), series);
+        }
+    }
+
+    QJsonObject workspace = host.readWorkspaceLayout ? host.readWorkspaceLayout() : QJsonObject{};
 
     QJsonArray terminal;
     if (host.readRecentTerminal) {
@@ -457,6 +856,8 @@ void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket)
         {QStringLiteral("version"), QCoreApplication::applicationVersion()},
         {QStringLiteral("allowWrite"), m_config.allowWrite},
         {QStringLiteral("state"), state},
+        {QStringLiteral("workspace"), workspace},
+        {QStringLiteral("waveform"), waveform},
         {QStringLiteral("channels"), channels},
         {QStringLiteral("terminal"), terminal},
         {QStringLiteral("commands"), commands},
@@ -466,6 +867,68 @@ void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket)
         {QStringLiteral("currentProfile"), currentProfile},
     };
     sendHttpResponse(socket, 200, "OK", QJsonDocument(payload).toJson(QJsonDocument::Compact));
+}
+
+void McpBridgeServer::handleApiConfigBundle(QTcpSocket *socket)
+{
+    const ToolHost host = m_hostProvider ? m_hostProvider() : ToolHost{};
+    const QJsonObject bundle = host.readConfigBundle ? host.readConfigBundle() : QJsonObject{};
+    sendHttpResponse(socket, 200, "OK", QJsonDocument(bundle).toJson(QJsonDocument::Compact));
+}
+
+void McpBridgeServer::handleApiFont(QTcpSocket *socket, const PendingRequest &req)
+{
+    const QString path = findSystemCjkFont();
+    if (path.isEmpty()) {
+        sendHttpResponse(socket, 404, "Not Found", R"({"error":"no cjk font available"})");
+        return;
+    }
+    const QFileInfo info(path);
+    const QByteArray etag = "\"" + QByteArray::number(info.size()) + "-"
+                            + QByteArray::number(info.lastModified().toMSecsSinceEpoch()) + "\"";
+    if (req.headers.value("if-none-match") == etag) {
+        sendHttpResponse(socket, 304, "Not Modified", {}, "text/plain",
+                         {{"ETag", etag}, {"Cache-Control", "public, max-age=86400"}});
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        sendHttpResponse(socket, 500, "Internal Server Error", R"({"error":"failed to read font"})");
+        return;
+    }
+    sendHttpResponse(socket, 200, "OK", file.readAll(), "application/octet-stream",
+                     {{"ETag", etag}, {"Cache-Control", "public, max-age=86400"}});
+}
+
+bool McpBridgeServer::tryServeWasmFile(QTcpSocket *socket, const PendingRequest &req)
+{
+    const QString wasmDir = effectiveWasmDir();
+    if (wasmDir.isEmpty() || !req.path.startsWith('/'))
+        return false;
+    const QString rel = QString::fromUtf8(req.path.mid(1));
+    if (rel.isEmpty() || rel.contains(QLatin1String("..")) || rel.contains(QLatin1Char('\\')) || rel.contains(QLatin1Char('/')))
+        return false;
+
+    const QFileInfo info(QDir(wasmDir).filePath(rel));
+    const QString canonical = info.canonicalFilePath();
+    if (!info.isFile() || !canonical.startsWith(wasmDir + QLatin1Char('/')))
+        return false;
+
+    const QByteArray etag = "\"" + QByteArray::number(info.size()) + "-"
+                            + QByteArray::number(info.lastModified().toMSecsSinceEpoch()) + "\"";
+    if (req.headers.value("if-none-match") == etag) {
+        sendHttpResponse(socket, 304, "Not Modified", {}, "text/plain",
+                         {{"ETag", etag}, {"Cache-Control", "no-cache"}});
+        return true;
+    }
+
+    QFile file(canonical);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray bytes = file.readAll();
+    sendHttpResponse(socket, 200, "OK", bytes, mimeTypeForWasmFile(info.fileName()),
+                     {{"ETag", etag}, {"Cache-Control", "no-cache"}});
+    return true;
 }
 
 void McpBridgeServer::handleApiTool(QTcpSocket *socket, const PendingRequest &req)
@@ -498,6 +961,17 @@ void McpBridgeServer::handleApiTool(QTcpSocket *socket, const PendingRequest &re
     }
 
     const ToolHost host = m_hostProvider ? m_hostProvider() : ToolHost{};
+    // 多人同时操作时，不让旧网页上的连接按钮切断刚换上的设备。
+    if (name == "control_connection" && arguments.contains("expected") && host.readAppState) {
+        const auto actual = host.readAppState().value("connection").toObject();
+        const auto expected = arguments.value("expected").toObject();
+        for (const auto key : {"session", "currentKind", "status"}) {
+            if (expected.value(key) == actual.value(key)) continue;
+            const QJsonObject err{{"ok", false}, {"output", tr("桌面端连接已变化，请确认当前设备后重试")}};
+            sendHttpResponse(socket, 409, "Conflict", QJsonDocument(err).toJson(QJsonDocument::Compact));
+            return;
+        }
+    }
     const ToolCall call{QStringLiteral("web"), name, arguments};
     QPointer<QTcpSocket> guardedSocket(socket);
     executeTool(call, host, [this, guardedSocket, name](ToolResult res) {
@@ -679,9 +1153,11 @@ void McpBridgeServer::sendHttpResponse(QTcpSocket *socket, int statusCode, const
         raw.append(contentType);
         raw.append("\r\n");
     }
-    raw.append("Content-Length: ");
-    raw.append(QByteArray::number(body.size()));
-    raw.append("\r\n");
+    if (statusCode != 204 && statusCode != 304) {
+        raw.append("Content-Length: ");
+        raw.append(QByteArray::number(body.size()));
+        raw.append("\r\n");
+    }
     raw.append("Access-Control-Allow-Origin: *\r\n");
     raw.append("Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n");
     raw.append("Access-Control-Allow-Headers: Content-Type, Authorization, Mcp-Session-Id, Accept\r\n");
@@ -695,7 +1171,8 @@ void McpBridgeServer::sendHttpResponse(QTcpSocket *socket, int statusCode, const
     raw.append("\r\n");
     raw.append(body);
     socket->write(raw);
-    socket->flush();
+    if (body.size() < 256 * 1024)
+        socket->flush();
     socket->disconnectFromHost();
 }
 

@@ -390,6 +390,10 @@ bool SmbRemote::prepare(QString *error)
             return false;
         }
     }
+#elif !QT_CONFIG(process)
+    Q_UNUSED(root);
+    *error = tr("网页版不支持直接挂载 SMB 共享");
+    return false;
 #else
     if (root.isEmpty()) {
         const QString gio = QStandardPaths::findExecutable(QStringLiteral("gio"));

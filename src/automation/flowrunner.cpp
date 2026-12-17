@@ -1123,6 +1123,7 @@ void FlowRunner::cancelExternal()
 {
     cancelChecksum();
     cancelPreparation();
+#if QT_CONFIG(process)
     if (m_process) {
         m_process->disconnect(this);
         m_process->kill();
@@ -1130,6 +1131,7 @@ void FlowRunner::cancelExternal()
         m_process->deleteLater();
         m_process = nullptr;
     }
+#endif
     if (m_reply) {
         m_reply->disconnect(this);
         m_reply->abort();
@@ -1532,11 +1534,13 @@ void FlowRunner::externalFinished(bool ok, int code, const QString &output, cons
     m_waiting = Waiting::None;
     const Step &step = *m_externalStep;
     m_externalStep = nullptr;
+#if QT_CONFIG(process)
     if (m_process) {
         m_process->disconnect(this);
         m_process->deleteLater();
         m_process = nullptr;
     }
+#endif
     if (m_reply) {
         m_reply->disconnect(this);
         m_reply->deleteLater();

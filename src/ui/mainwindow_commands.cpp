@@ -103,7 +103,7 @@ void MainWindow::setupCommands()
     // 自动化：运行某个流程、停止流程
     m_commandRegistry->addProvider(source, [this] {
         QList<CommandRegistry::Command> result;
-        if (m_runner->isRunning())
+        if (flowRunning())
             return result;  // 同一时间只运行一个流程
         for (const Automation::Flow &flow : m_automation->flows()) {
             CommandRegistry::Command command;
@@ -116,8 +116,8 @@ void MainWindow::setupCommands()
         }
         return result;
     });
-    add(QStringLiteral("flow.stop"), tr("自动化"), tr("停止流程"), [this] { m_runner->stop(); },
-        [this] { return m_runner->isRunning(); });
+    add(QStringLiteral("flow.stop"), tr("自动化"), tr("停止流程"), [this] { stopActiveFlow(); },
+        [this] { return flowRunning(); });
 
     // 指令：发送侧边栏里保存的某条指令(跟在指令列表里点「发送」一样，流程运行期间照样按设置确认)
     m_commandRegistry->addProvider(source, [this] {
