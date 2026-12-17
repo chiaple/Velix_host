@@ -455,14 +455,19 @@ main {
     $('sendInput').disabled = !allowWrite;
 
     const st = data.state || {};
-    lastConnected = !!st.connected;
+    const conn = (st.connection && typeof st.connection === 'object') ? st.connection : {};
+    const connStatus = conn.status || (st.connected ? 'connected' : 'disconnected');
+    lastConnected = connStatus === 'connected';
+    const isConnecting = connStatus === 'connecting';
     const pill = $('connPill');
-    pill.className = 'pill' + (lastConnected ? ' ok' : '');
-    const kind = st.connectionKind || st.connection || '';
-    $('connText').textContent = lastConnected ? ('已连接' + (kind ? ' · ' + kind : '')) : '未连接';
+    pill.className = 'pill' + (lastConnected ? ' ok' : (isConnecting ? ' warn' : ''));
+    const desc = conn.description || conn.currentKind || st.connectionKind || '';
+    $('connText').textContent = lastConnected
+      ? ('已连接' + (desc ? ' · ' + desc : ''))
+      : (isConnecting ? ('连接中' + (desc ? ' · ' + desc : '…')) : '设备未连接');
     $('connToggleBtn').style.display = allowWrite ? '' : 'none';
-    $('connToggleBtn').textContent = lastConnected ? '断开' : '连接';
-    $('connToggleBtn').className = 'small ' + (lastConnected ? 'danger' : 'primary');
+    $('connToggleBtn').textContent = (lastConnected || isConnecting) ? '断开' : '连接';
+    $('connToggleBtn').className = 'small ' + ((lastConnected || isConnecting) ? 'danger' : 'primary');
     $('logoutBtn').style.display = token ? '' : 'none';
 
     renderChannels(data.channels || []);
