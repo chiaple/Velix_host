@@ -717,6 +717,70 @@ void MainWindow::restoreState()
     } else {
         m_workspace->resetToDefault();
     }
+
+    // 内置推荐工作台模板（「控制台」「固件更新」）：首次安装或更新到此版本后自动展示一次，
+    // 若用户之后手动关闭或调整，后续启动不再重复添加
+    constexpr char kDefaultTemplatesSeedKey[] = "presets/defaultTemplates202612";
+    if (!settings.value(QString::fromLatin1(kDefaultTemplatesSeedKey), false).toBool()) {
+        settings.setValue(QString::fromLatin1(kDefaultTemplatesSeedKey), true);
+        const bool wasLocked = m_workspace->isLayoutLocked();
+        if (wasLocked)
+            m_workspace->setLayoutLocked(false);
+        const QStringList bundledPages{QStringLiteral("控制台"), QStringLiteral("固件更新")};
+        int firstBundledIndex = -1;
+        auto findPageIndex = [this](const QString &name) {
+            for (int i = 0; i < m_workspace->pageCount(); ++i) {
+                if (m_workspace->pageName(i) == name)
+                    return i;
+            }
+            return -1;
+        };
+        const bool wasFresh = layout.isEmpty();
+        int addedCount = 0;
+        for (const QString &name : bundledPages) {
+            int idx = findPageIndex(name);
+            if (idx < 0 && m_workspace->addPageFromTemplateName(name)) {
+                idx = m_workspace->currentPageIndex();
+                ++addedCount;
+            }
+            if (firstBundledIndex < 0 && idx >= 0)
+                firstBundledIndex = idx;
+        }
+        if (wasFresh && addedCount == bundledPages.size() && m_workspace->pageCount() > bundledPages.size()) {
+            m_workspace->closePageAt(0);
+            firstBundledIndex = findPageIndex(bundledPages.first());
+        }
+        if (firstBundledIndex >= 0)
+            m_workspace->switchToPage(firstBundledIndex);
+        if (wasLocked)
+            m_workspace->setLayoutLocked(true);
+    }
+
+    // 内置自动化方案「airchico」：首次安装或更新后自动导入一次(已有同名方案时不覆盖)
+    constexpr char kAirchicoProfileSeedKey[] = "presets/airchicoProfile202612";
+    if (!settings.value(QString::fromLatin1(kAirchicoProfileSeedKey), false).toBool()) {
+        settings.setValue(QString::fromLatin1(kAirchicoProfileSeedKey), true);
+        bool exists = false;
+        for (int i = 0; i < m_profiles->count(); ++i) {
+            if (m_profiles->at(i).name.compare(QStringLiteral("airchico"), Qt::CaseInsensitive) == 0) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            QFile file(QStringLiteral(":/defaults/airchico.json"));
+            if (file.open(QIODevice::ReadOnly)) {
+                const QJsonObject profileJson = QJsonDocument::fromJson(file.readAll()).object();
+                QStringList importErrors;
+                const int index = m_profiles->importProfile(profileJson, QStringLiteral("airchico"), &importErrors);
+                if (index >= 0 && m_automation->flows().empty() && m_automation->rules().empty()
+                    && m_automation->variables().isEmpty()) {
+                    m_profiles->switchTo(index);
+                }
+            }
+        }
+    }
+
     m_currentProfileId = m_profiles->at(m_profiles->currentIndex()).id;
 }
 

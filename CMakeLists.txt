@@ -772,6 +772,7 @@ qt_add_resources(appVelixHost "defaults"
     BASE assets
     FILES
         assets/defaults/default.velix
+        assets/defaults/airchico.json
 )
 
 # 示例页面模板：「工作台」→「从模板新建页面」。代码里列 ":/templates/" 下的文件，按文件名排序
@@ -790,6 +791,8 @@ qt_add_resources(appVelixHost "templates"
         assets/templates/09-video.json
         assets/templates/10-control.json
         assets/templates/11-harmonics.json
+        assets/templates/12-console.json
+        assets/templates/13-firmware-upgrade.json
 )
 
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取

@@ -1,0 +1,390 @@
+{
+    "velixProfile":  1,
+    "name":  "airchico",
+    "automation":  {
+                       "flows":  [
+                                     {
+                                         "id":  "BootCheck",
+                                         "name":  "固件更新",
+                                         "runInputs":  {
+
+                                                       },
+                                         "steps":  [
+                                                       {
+                                                           "name":  "NEED_MENU",
+                                                           "type":  "set",
+                                                           "value":  "0"
+                                                       },
+                                                       {
+                                                           "condition":  {
+                                                                             "op":  "exists"
+                                                                         },
+                                                           "extract":  {
+                                                                           "keyword":  "INV Flash CRC",
+                                                                           "length":  4,
+                                                                           "mode":  "after_keyword",
+                                                                           "position":  8
+                                                                       },
+                                                           "id":  "等 Flash CRC",
+                                                           "saveAs":  "FLASH_CRC",
+                                                           "timeoutMs":  2000,
+                                                           "type":  "wait"
+                                                       },
+                                                       {
+                                                           "condition":  {
+                                                                             "op":  "exists"
+                                                                         },
+                                                           "extract":  {
+                                                                           "keyword":  "INV EEPROM CRC",
+                                                                           "length":  4,
+                                                                           "mode":  "after_keyword",
+                                                                           "position":  7
+                                                                       },
+                                                           "id":  "等 EEPROM CRC",
+                                                           "saveAs":  "EEPROM_CRC",
+                                                           "timeoutMs":  2000,
+                                                           "type":  "wait"
+                                                       },
+                                                       {
+                                                           "condition":  {
+                                                                             "expected":  "EEPROM Upgrade",
+                                                                             "op":  "contains"
+                                                                         },
+                                                           "extract":  {
+                                                                           "mode":  "whole_line"
+                                                                       },
+                                                           "id":  "等上电菜单打完",
+                                                           "timeoutMs":  2000,
+                                                           "type":  "wait"
+                                                       },
+                                                       {
+                                                           "condition":  {
+                                                                             "caseSensitive":  false,
+                                                                             "expected":  "${FLASH_TARGET}",
+                                                                             "op":  "!="
+                                                                         },
+                                                           "else":  [
+                                                                        {
+                                                                            "message":  "Flash CRC 正确(${FLASH_CRC})",
+                                                                            "type":  "log"
+                                                                        }
+                                                                    ],
+                                                           "extract":  {
+                                                                           "mode":  "whole_line"
+                                                                       },
+                                                           "then":  [
+                                                                        {
+                                                                            "message":  "Flash CRC 是 ${FLASH_CRC}，不对，升级到 ${FLASH_TARGET}",
+                                                                            "type":  "log"
+                                                                        },
+                                                                        {
+                                                                            "data":  "f",
+                                                                            "lineEnding":  "",
+                                                                            "type":  "send"
+                                                                        },
+                                                                        {
+                                                                            "file":  "${FLASH_TARGET}",
+                                                                            "fileBy":  "tag",
+                                                                            "id":  "传 Flash 固件",
+                                                                            "transfer":  {
+                                                                                             "handshakeTimeoutMs":  30000,
+                                                                                             "protocol":  "xmodem1k"
+                                                                                         },
+                                                                            "type":  "transfer"
+                                                                        },
+                                                                        {
+                                                                            "condition":  {
+                                                                                              "op":  "exists"
+                                                                                          },
+                                                                            "extract":  {
+                                                                                            "keyword":  "INV Flash CRC",
+                                                                                            "length":  4,
+                                                                                            "mode":  "after_keyword",
+                                                                                            "position":  8
+                                                                                        },
+                                                                            "id":  "等烧完后刷新的 Flash CRC",
+                                                                            "saveAs":  "FLASH_CRC",
+                                                                            "timeoutMs":  60000,
+                                                                            "type":  "wait"
+                                                                        },
+                                                                        {
+                                                                            "condition":  {
+                                                                                              "caseSensitive":  false,
+                                                                                              "expected":  "${FLASH_TARGET}",
+                                                                                              "op":  "!="
+                                                                                          },
+                                                                            "else":  [
+
+                                                                                     ],
+                                                                            "extract":  {
+                                                                                            "mode":  "whole_line"
+                                                                                        },
+                                                                            "then":  [
+                                                                                         {
+                                                                                             "sound":  "error",
+                                                                                             "type":  "sound"
+                                                                                         },
+                                                                                         {
+                                                                                             "message":  "烧完后 Flash CRC 是 ${FLASH_CRC}，还是不对，烧录没成功",
+                                                                                             "result":  "fail",
+                                                                                             "type":  "return"
+                                                                                         }
+                                                                                     ],
+                                                                            "type":  "if",
+                                                                            "variable":  "FLASH_CRC"
+                                                                        },
+                                                                        {
+                                                                            "message":  "Flash 升级完成，CRC 已是 ${FLASH_TARGET}",
+                                                                            "type":  "log"
+                                                                        },
+                                                                        {
+                                                                            "condition":  {
+                                                                                              "op":  "exists"
+                                                                                          },
+                                                                            "extract":  {
+                                                                                            "keyword":  "INV EEPROM CRC",
+                                                                                            "length":  4,
+                                                                                            "mode":  "after_keyword",
+                                                                                            "position":  7
+                                                                                        },
+                                                                            "id":  "烧完 Flash 后刷新的 EEPROM CRC",
+                                                                            "saveAs":  "EEPROM_CRC",
+                                                                            "timeoutMs":  5000,
+                                                                            "type":  "wait"
+                                                                        },
+                                                                        {
+                                                                            "condition":  {
+                                                                                              "expected":  "EEPROM Upgrade",
+                                                                                              "op":  "contains"
+                                                                                          },
+                                                                            "extract":  {
+                                                                                            "mode":  "whole_line"
+                                                                                        },
+                                                                            "id":  "烧完 Flash 后的菜单(不响应)",
+                                                                            "onTimeout":  "continue",
+                                                                            "timeoutMs":  10000,
+                                                                            "type":  "wait"
+                                                                        },
+                                                                        {
+                                                                            "name":  "NEED_MENU",
+                                                                            "type":  "set",
+                                                                            "value":  "1"
+                                                                        }
+                                                                    ],
+                                                           "type":  "if",
+                                                           "variable":  "FLASH_CRC"
+                                                       },
+                                                       {
+                                                           "condition":  {
+                                                                             "caseSensitive":  false,
+                                                                             "expected":  "${EEPROM_TARGET}",
+                                                                             "op":  "!="
+                                                                         },
+                                                           "else":  [
+                                                                        {
+                                                                            "message":  "EEPROM CRC 正确(${EEPROM_CRC})",
+                                                                            "type":  "log"
+                                                                        }
+                                                                    ],
+                                                           "extract":  {
+                                                                           "mode":  "whole_line"
+                                                                       },
+                                                           "then":  [
+                                                                        {
+                                                                            "message":  "EEPROM CRC 是 ${EEPROM_CRC}，不对，升级到 ${EEPROM_TARGET}",
+                                                                            "type":  "log"
+                                                                        },
+                                                                        {
+                                                                            "condition":  {
+                                                                                              "expected":  "1",
+                                                                                              "op":  "=="
+                                                                                          },
+                                                                            "else":  [
+
+                                                                                     ],
+                                                                            "extract":  {
+                                                                                            "mode":  "whole_line"
+                                                                                        },
+                                                                            "then":  [
+                                                                                         {
+                                                                                             "condition":  {
+                                                                                                               "expected":  "EEPROM Upgrade",
+                                                                                                               "op":  "contains"
+                                                                                                           },
+                                                                                             "extract":  {
+                                                                                                             "mode":  "whole_line"
+                                                                                                         },
+                                                                                             "id":  "等下一次菜单",
+                                                                                             "timeoutMs":  10000,
+                                                                                             "type":  "wait"
+                                                                                         }
+                                                                                     ],
+                                                                            "type":  "if",
+                                                                            "variable":  "NEED_MENU"
+                                                                        },
+                                                                        {
+                                                                            "data":  "e",
+                                                                            "lineEnding":  "",
+                                                                            "type":  "send"
+                                                                        },
+                                                                        {
+                                                                            "file":  "${EEPROM_TARGET}",
+                                                                            "fileBy":  "tag",
+                                                                            "id":  "传 EEPROM 数据",
+                                                                            "transfer":  {
+                                                                                             "handshakeTimeoutMs":  30000,
+                                                                                             "protocol":  "xmodem1k"
+                                                                                         },
+                                                                            "type":  "transfer"
+                                                                        },
+                                                                        {
+                                                                            "condition":  {
+                                                                                              "op":  "exists"
+                                                                                          },
+                                                                            "extract":  {
+                                                                                            "keyword":  "INV EEPROM CRC",
+                                                                                            "length":  4,
+                                                                                            "mode":  "after_keyword",
+                                                                                            "position":  7
+                                                                                        },
+                                                                            "id":  "等烧完后刷新的 EEPROM CRC",
+                                                                            "saveAs":  "EEPROM_CRC",
+                                                                            "timeoutMs":  15000,
+                                                                            "type":  "wait"
+                                                                        },
+                                                                        {
+                                                                            "condition":  {
+                                                                                              "caseSensitive":  false,
+                                                                                              "expected":  "${EEPROM_TARGET}",
+                                                                                              "op":  "!="
+                                                                                          },
+                                                                            "else":  [
+
+                                                                                     ],
+                                                                            "extract":  {
+                                                                                            "mode":  "whole_line"
+                                                                                        },
+                                                                            "then":  [
+                                                                                         {
+                                                                                             "sound":  "error",
+                                                                                             "type":  "sound"
+                                                                                         },
+                                                                                         {
+                                                                                             "message":  "烧完后 EEPROM CRC 是 ${EEPROM_CRC}，还是不对，烧录没成功",
+                                                                                             "result":  "fail",
+                                                                                             "type":  "return"
+                                                                                         }
+                                                                                     ],
+                                                                            "type":  "if",
+                                                                            "variable":  "EEPROM_CRC"
+                                                                        },
+                                                                        {
+                                                                            "message":  "EEPROM 升级完成，CRC 已是 ${EEPROM_TARGET}",
+                                                                            "type":  "log"
+                                                                        },
+                                                                        {
+                                                                            "condition":  {
+                                                                                              "expected":  "EEPROM Upgrade",
+                                                                                              "op":  "contains"
+                                                                                          },
+                                                                            "extract":  {
+                                                                                            "mode":  "whole_line"
+                                                                                        },
+                                                                            "id":  "烧完 EEPROM 后的菜单(不响应)",
+                                                                            "onTimeout":  "continue",
+                                                                            "timeoutMs":  2000,
+                                                                            "type":  "wait"
+                                                                        }
+                                                                    ],
+                                                           "type":  "if",
+                                                           "variable":  "EEPROM_CRC"
+                                                       },
+                                                       {
+                                                           "sound":  "done",
+                                                           "type":  "sound"
+                                                       },
+                                                       {
+                                                           "message":  "检查完成：Flash ${FLASH_CRC}，EEPROM ${EEPROM_CRC}",
+                                                           "result":  "success",
+                                                           "type":  "return"
+                                                       }
+                                                   ]
+                                     },
+                                     {
+                                         "id":  "FolderCrcTag",
+                                         "name":  "文件夹校验并打标签",
+                                         "steps":  [
+                                                       {
+                                                           "forEach":  {
+                                                                           "filter":  "*.bin;*.hex",
+                                                                           "folder":  "${CRC_FOLDER}",
+                                                                           "recursive":  true
+                                                                       },
+                                                           "steps":  [
+                                                                         {
+                                                                             "file":  "${F}",
+                                                                             "model":  "${CRC_MODEL}",
+                                                                             "saveAs":  "CRC",
+                                                                             "sizeAs":  "SIZE",
+                                                                             "type":  "checksum"
+                                                                         },
+                                                                         {
+                                                                             "action":  "tag",
+                                                                             "file":  "${F}",
+                                                                             "onConflict":  "suffix",
+                                                                             "set":  [
+                                                                                         "${CRC}"
+                                                                                     ],
+                                                                             "type":  "file"
+                                                                         },
+                                                                         {
+                                                                             "message":  "${F_NAME}：CRC=${CRC}，${SIZE} 字节",
+                                                                             "type":  "log"
+                                                                         }
+                                                                     ],
+                                                           "type":  "repeat"
+                                                       }
+                                                   ]
+                                     }
+                                 ],
+                       "manualSend":  "allow",
+                       "rules":  [
+                                     {
+                                         "condition":  {
+                                                           "expected":  "Inverter Driver",
+                                                           "op":  "contains"
+                                                       },
+                                         "enabled":  false,
+                                         "extract":  {
+                                                         "mode":  "whole_line"
+                                                     },
+                                         "id":  "OnBoot",
+                                         "name":  "设备连接",
+                                         "startFlow":  "BootCheck",
+                                         "trigger":  {
+                                                         "mode":  "every"
+                                                     }
+                                     }
+                                 ],
+                       "variables":  {
+                                         "CRC_FOLDER":  {
+                                                            "choicesFrom":  "fileFolders",
+                                                            "label":  "目标文件夹",
+                                                            "value":  "测试程序"
+                                                        },
+                                         "CRC_MODEL":  {
+                                                           "choicesFrom":  "checksumModels",
+                                                           "label":  "校验模型",
+                                                           "value":  "CRC-16/XMODEM"
+                                                       },
+                                         "EEPROM_TARGET":  {
+                                                               "static":  true,
+                                                               "value":  "039C"
+                                                           },
+                                         "FLASH_TARGET":  {
+                                                              "static":  true,
+                                                              "value":  "7613"
+                                                          }
+                                     }
+                   }
+}

@@ -1,0 +1,73 @@
+{
+    "name":  "固件更新",
+    "description":  "固件自动升级布局：包含串口助手、固件更新开关，以及 FLASH / EEPROM 目标校验值输入框",
+    "tiles":  [
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "commandId":  "",
+                                       "feedbackChannel":  "",
+                                       "variable":  "EEPROM_TARGET"
+                                   },
+                      "title":  "EEPROM 目标",
+                      "type":  "number",
+                      "w":  75,
+                      "x":  165,
+                      "y":  68
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "commandId":  "",
+                                       "feedbackChannel":  "",
+                                       "variable":  "FLASH_TARGET"
+                                   },
+                      "title":  "FLASH 目标",
+                      "type":  "number",
+                      "w":  75,
+                      "x":  165,
+                      "y":  37
+                  },
+                  {
+                      "h":  36,
+                      "settings":  {
+                                       "feedbackChannel":  -1,
+                                       "followFlow":  false,
+                                       "lineEnding":  "\r\n",
+                                       "offAction":  "command",
+                                       "offCommand":  "",
+                                       "offFlowId":  "",
+                                       "onAction":  "command",
+                                       "onCommand":  "",
+                                       "onFlowId":  "",
+                                       "ruleId":  "OnBoot",
+                                       "text":  "固件更新"
+                                   },
+                      "title":  "自动升级开关",
+                      "type":  "switch",
+                      "w":  75,
+                      "x":  165,
+                      "y":  0
+                  },
+                  {
+                      "h":  98,
+                      "settings":  {
+                                       "hexSend":  false,
+                                       "hexView":  false,
+                                       "history":  [
+
+                                                   ],
+                                       "input":  "",
+                                       "lineEnding":  "\r\n",
+                                       "showAutomation":  true,
+                                       "timerMs":  1000,
+                                       "timestamp":  true
+                                   },
+                      "title":  "串口助手 1",
+                      "type":  "serial",
+                      "w":  165,
+                      "x":  0,
+                      "y":  0
+                  }
+              ]
+}

@@ -1,0 +1,300 @@
+{
+    "name":  "控制台",
+    "description":  "综合控制台布局：包含示波器、数值、仪表、滑条、旋钮、开关、启停与急停按钮、模式选择和数值输入",
+    "tiles":  [
+                  {
+                      "h":  70,
+                      "settings":  {
+                                       "channels":  [
+                                                        0,
+                                                        1,
+                                                        2,
+                                                        3
+                                                    ],
+                                       "decomposition":  {
+                                                             "channel":  -1,
+                                                             "components":  true,
+                                                             "fundamentalHz":  0,
+                                                             "order":  9,
+                                                             "residual":  false,
+                                                             "selected":  [
+                                                                              0,
+                                                                              1,
+                                                                              2,
+                                                                              3,
+                                                                              4,
+                                                                              5,
+                                                                              6,
+                                                                              7,
+                                                                              8,
+                                                                              9,
+                                                                              10,
+                                                                              11,
+                                                                              12,
+                                                                              13,
+                                                                              14,
+                                                                              15,
+                                                                              16
+                                                                          ],
+                                                             "share":  0.55,
+                                                             "shown":  false,
+                                                             "tableShare":  0.6476426799007444
+                                                         },
+                                       "measure":  false,
+                                       "measureFields":  [
+                                                             "peakToPeak",
+                                                             "max",
+                                                             "min",
+                                                             "mean",
+                                                             "rms",
+                                                             "frequency",
+                                                             "duty"
+                                                         ],
+                                       "measurementPanels":  {
+                                                                 "cursor":  {
+                                                                                "collapsed":  false,
+                                                                                "x":  1,
+                                                                                "y":  0
+                                                                            },
+                                                                 "measure":  {
+                                                                                 "collapsed":  false,
+                                                                                 "x":  1,
+                                                                                 "y":  1
+                                                                             }
+                                                             },
+                                       "pointsOnly":  false,
+                                       "showAll":  false,
+                                       "spectrum":  {
+                                                        "db":  false,
+                                                        "fundamentalHz":  0,
+                                                        "harmonics":  false,
+                                                        "sampleRate":  0,
+                                                        "share":  0.45,
+                                                        "shown":  false
+                                                    },
+                                       "yAuto":  true
+                                   },
+                      "title":  "示波器",
+                      "type":  "waveform",
+                      "w":  160,
+                      "x":  0,
+                      "y":  0
+                  },
+                  {
+                      "h":  35,
+                      "settings":  {
+                                       "channel":  0,
+                                       "decimals":  3
+                                   },
+                      "title":  "正弦 CH0",
+                      "type":  "value",
+                      "w":  40,
+                      "x":  160,
+                      "y":  0
+                  },
+                  {
+                      "h":  35,
+                      "settings":  {
+                                       "channel":  5,
+                                       "decimals":  3
+                                   },
+                      "title":  "带噪声 CH5",
+                      "type":  "value",
+                      "w":  40,
+                      "x":  200,
+                      "y":  0
+                  },
+                  {
+                      "h":  35,
+                      "settings":  {
+                                       "channel":  4,
+                                       "decimals":  3,
+                                       "max":  100,
+                                       "min":  0,
+                                       "warn":  0.8,
+                                       "warnEnabled":  false
+                                   },
+                      "title":  "锯齿波 CH4",
+                      "type":  "gauge",
+                      "w":  80,
+                      "x":  160,
+                      "y":  35
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "command":  "",
+                                       "commandId":  "bb18c5a5-63f0-4033-bf89-c9c94c325ed7",
+                                       "decimals":  0,
+                                       "feedbackChannel":  "",
+                                       "lineEnding":  "\r\n",
+                                       "max":  1000,
+                                       "min":  0,
+                                       "sendTrigger":  "release",
+                                       "sendWhileDragging":  false,
+                                       "step":  1,
+                                       "value":  300,
+                                       "variable":  ""
+                                   },
+                      "title":  "滑条",
+                      "type":  "slider",
+                      "w":  60,
+                      "x":  0,
+                      "y":  70
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "command":  "",
+                                       "commandId":  "",
+                                       "decimals":  0,
+                                       "feedbackChannel":  "",
+                                       "lineEnding":  "\r\n",
+                                       "max":  100,
+                                       "min":  0,
+                                       "sendTrigger":  "legacy",
+                                       "sendWhileDragging":  false,
+                                       "step":  1,
+                                       "value":  12,
+                                       "variable":  ""
+                                   },
+                      "title":  "旋钮",
+                      "type":  "knob",
+                      "w":  40,
+                      "x":  60,
+                      "y":  70
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "feedbackChannel":  -1,
+                                       "followFlow":  false,
+                                       "lineEnding":  "\r\n",
+                                       "offAction":  "command",
+                                       "offCommand":  "",
+                                       "offFlowId":  "",
+                                       "onAction":  "command",
+                                       "onCommand":  "",
+                                       "onFlowId":  "",
+                                       "text":  "启动"
+                                   },
+                      "title":  "启动",
+                      "type":  "switch",
+                      "w":  40,
+                      "x":  100,
+                      "y":  70
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "color":  "",
+                                       "command":  "start",
+                                       "commandId":  "",
+                                       "flowId":  "",
+                                       "label":  "按钮",
+                                       "lineEnding":  "\r\n",
+                                       "releaseCommand":  "",
+                                       "releaseCommandId":  "",
+                                       "releaseEnding":  "\r\n",
+                                       "tone":  "success",
+                                       "trigger":  "release",
+                                       "whileRunning":  "ignore"
+                                   },
+                      "title":  "启动",
+                      "type":  "button",
+                      "w":  60,
+                      "x":  0,
+                      "y":  100
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "color":  "",
+                                       "command":  "stop",
+                                       "commandId":  "",
+                                       "flowId":  "",
+                                       "label":  "按钮",
+                                       "lineEnding":  "\r\n",
+                                       "releaseCommand":  "",
+                                       "releaseCommandId":  "",
+                                       "releaseEnding":  "\r\n",
+                                       "tone":  "warning",
+                                       "trigger":  "release",
+                                       "whileRunning":  "ignore"
+                                   },
+                      "title":  "停止",
+                      "type":  "button",
+                      "w":  60,
+                      "x":  60,
+                      "y":  100
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "current":  -1,
+                                       "feedbackChannel":  -1,
+                                       "lineEnding":  "\r\n",
+                                       "options":  [
+                                                       {
+                                                           "command":  "",
+                                                           "text":  "",
+                                                           "value":  0
+                                                       },
+                                                       {
+                                                           "command":  "",
+                                                           "text":  "",
+                                                           "value":  0
+                                                       },
+                                                       {
+                                                           "command":  "",
+                                                           "text":  "",
+                                                           "value":  0
+                                                       }
+                                                   ],
+                                       "text":  "模式",
+                                       "variable":  "",
+                                       "variableSource":  "text"
+                                   },
+                      "title":  "模式选择",
+                      "type":  "select",
+                      "w":  60,
+                      "x":  140,
+                      "y":  70
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "commandId":  "",
+                                       "feedbackChannel":  "",
+                                       "variable":  ""
+                                   },
+                      "title":  "数值输入",
+                      "type":  "number",
+                      "w":  40,
+                      "x":  200,
+                      "y":  70
+                  },
+                  {
+                      "h":  30,
+                      "settings":  {
+                                       "color":  "",
+                                       "command":  "emergency_stop",
+                                       "commandId":  "",
+                                       "flowId":  "",
+                                       "label":  "按钮",
+                                       "lineEnding":  "\r\n",
+                                       "releaseCommand":  "",
+                                       "releaseCommandId":  "",
+                                       "releaseEnding":  "\r\n",
+                                       "tone":  "danger",
+                                       "trigger":  "release",
+                                       "whileRunning":  "ignore"
+                                   },
+                      "title":  "急停",
+                      "type":  "button",
+                      "w":  120,
+                      "x":  120,
+                      "y":  100
+                  }
+              ]
+}
