@@ -173,6 +173,82 @@ protected:
     }
 };
 
+#ifdef Q_OS_WIN
+constexpr int kWinControlButtonWidth = 46;
+constexpr int kWinControlsWidth = kWinControlButtonWidth * 3;
+
+// Windows 自定义标题栏右上角的三个按钮(最小化 / 最大化还原 / 关闭)：
+// 底色和 hover / pressed 交给 theme.qss，矢量线条按当前主题色绘制，任意 DPI 下保持 1px 清晰
+class WinCaptionButton : public QToolButton
+{
+public:
+    enum class Kind { Minimize, Maximize, Close };
+
+    WinCaptionButton(Kind kind, QWidget *parent)
+        : QToolButton(parent), m_kind(kind)
+    {
+        setObjectName(kind == Kind::Close ? QStringLiteral("winClose") : QStringLiteral("winControl"));
+        setFocusPolicy(Qt::NoFocus);
+        setFixedWidth(kWinControlButtonWidth);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    }
+
+    void setMaximized(bool maximized)
+    {
+        if (m_maximized == maximized)
+            return;
+        m_maximized = maximized;
+        setToolTip(maximized ? MainWindow::tr("向下还原") : MainWindow::tr("最大化"));
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QToolButton::paintEvent(event);
+        QPainter painter(this);
+        const bool hovered = underMouse();
+        const QColor color = (m_kind == Kind::Close && (hovered || isDown()))
+                                 ? Theme::color(QStringLiteral("onAccent"))
+                                 : Theme::color(hovered ? QStringLiteral("text") : QStringLiteral("iconText"));
+        QPen pen(color, 1.0);
+        pen.setCosmetic(false);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+
+        const qreal cx = width() * 0.5;
+        const qreal cy = height() * 0.5;
+        if (m_kind == Kind::Minimize) {
+            const qreal y = std::floor(cy) + 0.5;
+            painter.drawLine(QPointF(cx - 5.0, y), QPointF(cx + 5.0, y));
+        } else if (m_kind == Kind::Maximize) {
+            if (!m_maximized) {
+                const QRectF box(std::floor(cx - 4.5) + 0.5, std::floor(cy - 4.5) + 0.5, 9.0, 9.0);
+                painter.drawRect(box);
+            } else {
+                // 向下还原：前后错开两个小方框，后面那个只露出上边和右边
+                const qreal x = std::floor(cx - 5.0) + 0.5;
+                const qreal y = std::floor(cy - 3.0) + 0.5;
+                painter.drawRect(QRectF(x, y, 7.0, 7.0));
+                painter.drawLine(QPointF(x + 2.0, y - 2.0), QPointF(x + 9.0, y - 2.0));
+                painter.drawLine(QPointF(x + 9.0, y - 2.0), QPointF(x + 9.0, y + 5.0));
+                painter.drawLine(QPointF(x + 7.0, y + 5.0), QPointF(x + 9.0, y + 5.0));
+                painter.drawLine(QPointF(x + 2.0, y - 2.0), QPointF(x + 2.0, y));
+            }
+        } else {
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(QPen(color, 1.15, Qt::SolidLine, Qt::RoundCap));
+            painter.drawLine(QPointF(cx - 4.5, cy - 4.5), QPointF(cx + 4.5, cy + 4.5));
+            painter.drawLine(QPointF(cx + 4.5, cy - 4.5), QPointF(cx - 4.5, cy + 4.5));
+        }
+    }
+
+private:
+    Kind m_kind;
+    bool m_maximized = false;
+};
+#endif
+
 }  // namespace
 
 MainWindow::MainWindow(QWidget *parent)
@@ -539,6 +615,7 @@ void MainWindow::setupToolBar()
     // 左上角：应用图标 + VELIX 字样。
     // pixmap 按屏幕像素密度取图(Retina 屏是 2 倍)，缩小后不会糊
     auto *logo = new QLabel(bar);
+    logo->setAttribute(Qt::WA_TransparentForMouseEvents);
     logo->setPixmap(QIcon(QStringLiteral(":/icon/app-icon.png"))
                         .pixmap(QSize(28, 28), devicePixelRatioF()));
 
@@ -810,8 +887,9 @@ void MainWindow::openSettingsDialog(bool focusAi)
 
 void MainWindow::setupTitleBar(QToolBar *bar)
 {
-    // 只在 macOS 上做，要 Qt 6.9 以上(这两个窗口标志是 6.9 新加的)。
-    // Windows 上标题栏照常显示，颜色跟着白天 / 夜间(在 Theme 里设置)；以后再做合并
+    // macOS(Qt 6.9+)：系统标题栏透明、工具栏顶到最上面，红黄绿按钮浮在左上角。
+    // Windows：通过 WM_NCCALCSIZE 去掉系统标题栏，在工具栏右上角放最小化 / 最大化 / 关闭按钮，
+    // 空白区返回 HTCAPTION 保留系统拖动、双击放大和贴边分屏(Aero Snap)
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     // ExpandedClientAreaHint：窗口内容延伸到标题栏底下；NoTitleBarBackgroundHint：标题栏不画背景(透明)。
     // 两个合起来，系统标题栏就只剩红黄绿三个按钮，浮在工具栏上
@@ -833,6 +911,34 @@ void MainWindow::setupTitleBar(QToolBar *bar)
 
     // 标题栏没了，拖动窗口、双击放大要靠工具栏：事件先经过 MainWindow::eventFilter
     bar->installEventFilter(this);
+#elif defined(Q_OS_WIN)
+    WinWindow::enableCustomTitleBar(this);
+    bar->setProperty("winTitleBar", true);
+
+    m_winControls = new QWidget(bar);
+    auto *layout = new QHBoxLayout(m_winControls);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    auto *minBtn = new WinCaptionButton(WinCaptionButton::Kind::Minimize, m_winControls);
+    minBtn->setToolTip(tr("最小化"));
+    connect(minBtn, &QToolButton::clicked, this, &QWidget::showMinimized);
+
+    auto *maxBtn = new WinCaptionButton(WinCaptionButton::Kind::Maximize, m_winControls);
+    maxBtn->setToolTip(tr("最大化"));
+    connect(maxBtn, &QToolButton::clicked, this, [this] {
+        isMaximized() ? showNormal() : showMaximized();
+    });
+    m_winMaxButton = maxBtn;
+
+    auto *closeBtn = new WinCaptionButton(WinCaptionButton::Kind::Close, m_winControls);
+    closeBtn->setToolTip(tr("关闭"));
+    connect(closeBtn, &QToolButton::clicked, this, &QWidget::close);
+
+    layout->addWidget(minBtn);
+    layout->addWidget(maxBtn);
+    layout->addWidget(closeBtn);
+    m_winControls->raise();
 #else
     Q_UNUSED(bar);
 #endif
@@ -864,6 +970,13 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     //     (Qt 源码里的注释说"有的风格需要")，样式表又把这个颜色设成了工具栏底色。底色是半透明的，
     //     叠两层就比收起时暗一截，点 » 时颜色会跳一下。所以整个底色都自己画，只画一层
     // 收起的时候也走这里：擦掉再画回来的窗口背景跟原来一模一样，展开、收起、动画中间颜色都不会变
+#ifdef Q_OS_WIN
+    if (watched == m_toolBar && m_winControls && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        m_winControls->setGeometry(m_toolBar->width() - kWinControlsWidth, 0,
+                                   kWinControlsWidth, qMax(0, m_toolBar->height() - 1));
+        m_winControls->raise();
+    }
+#endif
     if (watched == m_toolBar && event->type() == QEvent::Paint) {
         QPainter painter(m_toolBar);
         // CompositionMode_Source：直接用画的颜色替换掉原来的像素(包括已经画在这里的标签页)，不是叠在上面。
@@ -913,6 +1026,10 @@ void MainWindow::changeEvent(QEvent *event)
         MacWindow::setTitleBarToolbarVisible(this, !isFullScreen() && !m_presenting);
 #endif
     }
+#ifdef Q_OS_WIN
+    if (event->type() == QEvent::WindowStateChange && m_winMaxButton)
+        static_cast<WinCaptionButton *>(m_winMaxButton)->setMaximized(isMaximized());
+#endif
     // 全屏显示页面时被系统退出了全屏(macOS 绿色按钮、切桌面)：界面也还原
     if (event->type() == QEvent::WindowStateChange && m_presenting && !isFullScreen())
         QTimer::singleShot(0, this, [this] {
@@ -921,6 +1038,28 @@ void MainWindow::changeEvent(QEvent *event)
         });
     QMainWindow::changeEvent(event);
 }
+
+#ifdef Q_OS_WIN
+bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
+{
+    const auto isCaptionAt = [this](const QPoint &localPos) {
+        if (!m_toolBar || !m_toolBar->isVisible())
+            return false;
+        if (m_connectionPopover && m_connectionPopover->isVisible())
+            return false;
+        const QPoint barPos = m_toolBar->mapFrom(this, localPos);
+        if (!m_toolBar->rect().contains(barPos))
+            return false;
+        if (m_winControls && m_winControls->isVisible() && m_winControls->geometry().contains(barPos))
+            return false;
+        // 空白处(以及设置了鼠标穿透的图标 / 占位区)归系统标题栏，按钮、下拉框照常响应点击
+        return m_toolBar->childAt(barPos) == nullptr;
+    };
+    if (WinWindow::handleCustomTitleBarEvent(this, eventType, message, result, isCaptionAt))
+        return true;
+    return QMainWindow::nativeEvent(eventType, message, result);
+}
+#endif
 
 void MainWindow::registerChoiceApis()
 {

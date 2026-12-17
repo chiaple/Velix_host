@@ -103,8 +103,11 @@ protected:
     // 事件过滤器：别的控件收到事件前先经过这里。用来接住工具栏空白处的按下 / 双击(拖动窗口、放大)，
     // 以及工具栏展开时先画好背景
     bool eventFilter(QObject *watched, QEvent *event) override;
-    // 窗口状态变了(进出全屏)：全屏时 macOS 收起红黄绿按钮，工具栏左边不用再让出位置
+    // 窗口状态变了(进出全屏、最大化 / 还原)：全屏时 macOS 收起红黄绿按钮，Windows 更新最大化 / 还原图标
     void changeEvent(QEvent *event) override;
+#ifdef Q_OS_WIN
+    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
+#endif
 
 private:
     void setupToolBar();
@@ -376,6 +379,8 @@ private:
     QToolButton *m_updateButton = nullptr;  // 状态栏右边「有新版本」，查到新版本才显示
     QToolBar *m_toolBar = nullptr;
     QAction *m_titleBarInset = nullptr;  // macOS 工具栏最左边给红黄绿按钮让位的空白，其他系统没有
+    QWidget *m_winControls = nullptr;    // Windows 工具栏右上角的最小化 / 最大化 / 关闭按钮容器
+    QToolButton *m_winMaxButton = nullptr;
 
     // Modbus 的解码器接收转换后的波形，通信速率需另取 RTU/TCP 收发字节。
     struct {

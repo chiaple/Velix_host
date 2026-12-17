@@ -134,6 +134,33 @@ QToolBar {
     spacing: 6px;
 }
 
+/* Windows 自定义标题栏：工具栏右侧留出最小化 / 最大化 / 关闭三个按钮的宽度 */
+QToolBar[winTitleBar="true"] {
+    padding-right: 146px;
+}
+
+QToolButton#winControl,
+QToolButton#winClose {
+    background: transparent;
+    border: none;
+    border-radius: 0px;
+    padding: 0px;
+    margin: 0px;
+}
+
+QToolButton#winControl:hover {
+    background: @buttonHoverBg;
+}
+
+QToolButton#winControl:pressed {
+    background: @buttonPressedBg;
+}
+
+QToolButton#winClose:hover,
+QToolButton#winClose:pressed {
+    background: @danger;
+}
+
 QToolBar::separator {
     width: 1px;
     background: @border;
