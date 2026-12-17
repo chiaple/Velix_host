@@ -694,6 +694,15 @@ void MainWindow::setupToolBar()
     for (ConnectionPanel *panel : std::as_const(m_panels)) {
         m_connectionBox->addItem(panel->title(), panel->key());
         m_connectionStack->addWidget(panel);
+        if (auto *remote = qobject_cast<RemoteVelixPanel *>(panel)) {
+            connect(remote, &RemoteVelixPanel::layoutSizeChanged, this, [this, remote] {
+                if (m_connectionStack->currentWidget() == remote) {
+                    m_connectionStack->adjustSize();
+                    if (m_connectionPopover->isVisible())
+                        m_connectionPopover->reposition();
+                }
+            });
+        }
     }
     // 每张卡片宽度不同：只按当前这张算大小(别的设成 Ignored，不参与计算)，不然卡片会被最宽的那种撑宽
     auto showPanel = [this](int index) {

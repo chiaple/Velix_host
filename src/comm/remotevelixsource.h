@@ -31,6 +31,7 @@ public:
     void close() override;
     // 工作台镜像保持 HTTP 会话，DataSource 的开关只跟随现场设备。
     void setMirrorMode(bool enabled) { m_mirror = enabled; }
+    bool isMirrorMode() const { return m_mirror; }
     void requestFileList() { m_requestFiles = true; }
     bool online() const { return m_open; }
     bool writable() const { return online() && m_writable; }

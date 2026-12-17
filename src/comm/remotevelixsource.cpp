@@ -403,7 +403,7 @@ void RemoteVelixSource::callTool(const QString &name, const QJsonObject &args,
         const auto obj = QJsonDocument::fromJson(body).object();
         const bool ok = err == QNetworkReply::NoError && status == 200 && obj.value("ok").toBool();
         // 避免把写入前发出的轮询结果套回刚提交的布局或连接参数。
-        if (ok && m_mirror && m_pollReply && (name == "manage_workspace_tile" || name == "control_connection" || name == "control_automation"))
+        if (ok && m_pollReply && (name == "manage_workspace_tile" || name == "control_connection" || name == "control_automation"))
             m_pollReply->setProperty("beforeWrite", true);
         done(ok, obj.value("output").toString(ok ? QString() : errStr));
     });
