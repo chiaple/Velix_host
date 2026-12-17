@@ -11,6 +11,7 @@
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
 #include "ui/agentpanel.h"
+#include "ai/mcpbridge.h"
 #include "data/plugincrashguard.h"
 #include "data/pluginpackage.h"
 #include "ui/pluginmanager.h"
@@ -476,6 +477,11 @@ MainWindow::MainWindow(QWidget *parent)
 
     restoreState();
 
+    // 本地 MCP 服务：让外部 AI(Antigravity、Claude Code、Cursor 等)通过 127.0.0.1 直接调用 Velix 工具
+    m_mcpBridge = new Ai::McpBridgeServer(this);
+    m_mcpBridge->setHostProvider([this] { return makeAgentHost(); });
+    m_mcpBridge->setConfig(Ai::McpBridgeServer::Config::load());
+
     // 检查更新：启动后等几秒再悄悄查(不跟启动抢网络和时间)，有新版本状态栏右边会出现提示
     m_updates = new UpdateChecker(this);
     connect(m_updates, &UpdateChecker::newVersion, this, [this](const ReleaseInfo &release) {
@@ -866,6 +872,12 @@ void MainWindow::openSettingsDialog(bool focusAi)
         m_bridge->setConfig(config);
     };
     actions.serverState = [this] { return m_bridge->stateText(); };
+    actions.mcpConfig = [this] { return m_mcpBridge->config(); };
+    actions.setMcpConfig = [this](const Ai::McpBridgeServer::Config &config) {
+        config.save();
+        m_mcpBridge->setConfig(config);
+    };
+    actions.mcpState = [this] { return m_mcpBridge->stateText(); };
     actions.functionMaxDelay = [this] { return m_functions->maxDelayMs(); };
     actions.setFunctionMaxDelay = [this](int ms) {
         m_functions->setMaxDelayMs(ms);

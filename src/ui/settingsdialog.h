@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ai/mcpbridge.h"
 #include "comm/serverbridge.h"
 
 #include <QDialog>
@@ -28,6 +29,9 @@ struct SettingsActions
     std::function<ServerBridge::Config()> serverConfig;            // 服务器转发的设置
     std::function<void(const ServerBridge::Config &)> setServerConfig;  // 保存并按新设置重连
     std::function<QString()> serverState;                           // 「已连接 …」「5 秒后重连(…)」
+    std::function<Ai::McpBridgeServer::Config()> mcpConfig;         // 本地 MCP 服务设置
+    std::function<void(const Ai::McpBridgeServer::Config &)> setMcpConfig;
+    std::function<QString()> mcpState;
     std::function<QStringList()> pluginsLoaded;    // 加载了的插件(一行一个)
     std::function<QStringList()> pluginErrors;     // 加载不了的插件和原因
     std::function<int()> functionMaxDelay;            // function 最长延时(毫秒，0 = 当场算)
@@ -58,7 +62,7 @@ private:
     QWidget *makeAboutPage();
     QWidget *makeLogPage();
     QWidget *makeServerPage(const SettingsActions &actions);
-    QWidget *makeAiPage();
+    QWidget *makeAiPage(const SettingsActions &actions);
     QWidget *makeDeveloperModeCard(QWidget *parent);
     QWidget *makePluginPage(const SettingsActions &actions);
     std::function<void()> m_applyServer;  // 「应用」「确定」时把服务器页的设置存下来

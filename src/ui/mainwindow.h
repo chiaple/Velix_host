@@ -64,6 +64,7 @@ class CommandPalette;
 class AgentPanel;
 class Workspace;
 namespace Ai {
+class McpBridgeServer;
 struct ToolHost;
 }
 class QAction;
@@ -351,6 +352,7 @@ private:
     QLabel *m_statsLabel = nullptr;
     QLabel *m_perfLabel = nullptr;     // 卡顿提示：「⚠ 卡顿：function「滤波」」，悬停看原因和办法
     ServerBridge *m_bridge = nullptr;  // 转发到自己的服务器(「设置」→「服务器」)
+    Ai::McpBridgeServer *m_mcpBridge = nullptr;  // 本地 MCP 服务(「设置」→「AI 助手」)
     PluginManager *m_plugins = nullptr;  // 插件(启动时从插件文件夹加载)
     QLabel *m_bridgeLabel = nullptr;   // 状态栏：「☁ 服务器已连接」，没开不显示
     QElapsedTimer m_perfClock;         // 上次取耗时到现在多久(界面卡住时定时器会晚到，按实际时间折算)

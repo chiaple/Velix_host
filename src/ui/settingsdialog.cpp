@@ -7,7 +7,12 @@
 #include <QComboBox>
 
 #include <QCheckBox>
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRandomGenerator>
 #include <QDesktopServices>
 #include <QFile>
 #include <QUrl>
@@ -105,7 +110,7 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         {tr("数据"), makeDataPage(actions)},
         {tr("日志"), makeLogPage()},
         {tr("服务器"), makeServerPage(actions)},
-        {tr("AI 助手"), makeAiPage()},
+        {tr("AI 助手"), makeAiPage(actions)},
         {tr("插件"), makePluginPage(actions)},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
@@ -758,7 +763,7 @@ void SettingsDialog::selectAiPage()
         m_categories->setCurrentRow(m_aiPageRow);
 }
 
-QWidget *SettingsDialog::makeAiPage()
+QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
 {
     auto *widget = page(
         tr("AI 助手"),
@@ -876,6 +881,121 @@ QWidget *SettingsDialog::makeAiPage()
 
     layout->insertLayout(layout->count() - 1, form);
 
-    m_applyAi = [readConfig] { readConfig().save(); };
+    // ---- 本地 MCP 桥接服务（让 Antigravity / Claude Code / Cursor 等外部 AI 直接调用 Velix） ----
+    auto *mcpTitle = new QLabel(tr("本地 MCP 服务（接入外部 AI）"), widget);
+    mcpTitle->setObjectName(QStringLiteral("settingsSectionTitle"));
+    auto *mcpDesc = new QLabel(
+        tr("启用后仅在本机 127.0.0.1 监听标准 MCP Streamable HTTP 接口，"
+           "让本机已订阅的 Antigravity、Claude Code、Cursor 等客户端直接读取 Velix 实时数据与日志，"
+           "无需额外购买 API Key。"),
+        widget);
+    mcpDesc->setProperty("role", "hint");
+    mcpDesc->setWordWrap(true);
+
+    const Ai::McpBridgeServer::Config currentMcp =
+        actions.mcpConfig ? actions.mcpConfig() : Ai::McpBridgeServer::Config::load();
+
+    auto *mcpForm = new QFormLayout;
+    mcpForm->setHorizontalSpacing(12);
+    mcpForm->setVerticalSpacing(10);
+
+    auto *mcpEnabled = new QCheckBox(tr("启用本地 MCP 服务（仅本机 127.0.0.1）"), widget);
+    mcpEnabled->setChecked(currentMcp.enabled);
+
+    auto *mcpPort = new QSpinBox(widget);
+    mcpPort->setRange(1024, 65535);
+    mcpPort->setValue(currentMcp.port > 0 ? currentMcp.port : Ai::McpBridgeServer::kDefaultPort);
+    mcpPort->setFixedWidth(120);
+
+    auto *mcpAllowWrite = new QCheckBox(tr("允许写入配置与控制设备（关闭时仅开放只读查询）"), widget);
+    mcpAllowWrite->setChecked(currentMcp.allowWrite);
+
+    auto *mcpToken = new QLineEdit(currentMcp.authToken, widget);
+    mcpToken->setPlaceholderText(tr("留空表示仅凭本机 127.0.0.1 访问，填写后要求 Bearer 令牌"));
+    auto *genTokenBtn = new QPushButton(tr("随机生成"), widget);
+    genTokenBtn->setProperty("size", "small");
+    connect(genTokenBtn, &QPushButton::clicked, widget, [mcpToken] {
+        QByteArray raw(16, Qt::Uninitialized);
+        for (qsizetype i = 0; i < raw.size(); ++i)
+            raw[i] = char(QRandomGenerator::system()->bounded(256));
+        mcpToken->setText(QString::fromLatin1(raw.toHex()));
+    });
+    auto *tokenRow = new QHBoxLayout;
+    tokenRow->setContentsMargins(0, 0, 0, 0);
+    tokenRow->setSpacing(6);
+    tokenRow->addWidget(mcpToken, 1);
+    tokenRow->addWidget(genTokenBtn);
+
+    auto *mcpStatus = new QLabel(actions.mcpState ? actions.mcpState() : tr("未启用"), widget);
+    mcpStatus->setProperty("role", "hint");
+    mcpStatus->setWordWrap(true);
+
+    auto readMcpConfig = [=]() -> Ai::McpBridgeServer::Config {
+        Ai::McpBridgeServer::Config cfg;
+        cfg.enabled = mcpEnabled->isChecked();
+        cfg.port = quint16(mcpPort->value());
+        cfg.allowWrite = mcpAllowWrite->isChecked();
+        cfg.authToken = mcpToken->text().trimmed();
+        return cfg;
+    };
+
+    auto *copyUrlBtn = new QPushButton(tr("复制地址"), widget);
+    copyUrlBtn->setProperty("size", "small");
+    auto *copyJsonBtn = new QPushButton(tr("复制配置 (JSON)"), widget);
+    copyJsonBtn->setProperty("size", "small");
+    auto *copyFeedback = new QLabel(widget);
+    copyFeedback->setProperty("role", "hint");
+
+    connect(copyUrlBtn, &QPushButton::clicked, widget, [readMcpConfig, copyFeedback] {
+        const auto cfg = readMcpConfig();
+        if (QClipboard *cb = QGuiApplication::clipboard())
+            cb->setText(cfg.endpointUrl());
+        copyFeedback->setText(tr("已复制地址"));
+    });
+    connect(copyJsonBtn, &QPushButton::clicked, widget, [readMcpConfig, copyFeedback] {
+        const auto cfg = readMcpConfig();
+        QJsonObject server{
+            {QStringLiteral("url"), cfg.endpointUrl()},
+        };
+        if (!cfg.authToken.isEmpty()) {
+            server.insert(QStringLiteral("headers"), QJsonObject{
+                {QStringLiteral("Authorization"), QStringLiteral("Bearer %1").arg(cfg.authToken)},
+            });
+        }
+        const QJsonObject root{{QStringLiteral("mcpServers"), QJsonObject{{QStringLiteral("velix"), server}}}};
+        if (QClipboard *cb = QGuiApplication::clipboard())
+            cb->setText(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
+        copyFeedback->setText(tr("已复制 JSON 配置"));
+    });
+
+    auto *copyRow = new QHBoxLayout;
+    copyRow->setContentsMargins(0, 0, 0, 0);
+    copyRow->setSpacing(8);
+    copyRow->addWidget(copyUrlBtn);
+    copyRow->addWidget(copyJsonBtn);
+    copyRow->addWidget(copyFeedback, 1);
+
+    mcpForm->addRow(QString(), mcpEnabled);
+    mcpForm->addRow(tr("监听端口"), mcpPort);
+    mcpForm->addRow(tr("权限"), mcpAllowWrite);
+    mcpForm->addRow(tr("访问令牌"), tokenRow);
+    mcpForm->addRow(tr("状态"), mcpStatus);
+    mcpForm->addRow(QString(), copyRow);
+
+    layout->insertSpacing(layout->count() - 1, 16);
+    layout->insertWidget(layout->count() - 1, mcpTitle);
+    layout->insertWidget(layout->count() - 1, mcpDesc);
+    layout->insertLayout(layout->count() - 1, mcpForm);
+
+    m_applyAi = [readConfig, readMcpConfig, actions, mcpStatus] {
+        readConfig().save();
+        const auto mcpCfg = readMcpConfig();
+        if (actions.setMcpConfig)
+            actions.setMcpConfig(mcpCfg);
+        else
+            mcpCfg.save();
+        if (actions.mcpState)
+            mcpStatus->setText(actions.mcpState());
+    };
     return widget;
 }
