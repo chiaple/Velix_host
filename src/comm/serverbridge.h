@@ -7,6 +7,7 @@
 #include <QString>
 #include <QTimer>
 
+#include <functional>
 #include <memory>
 
 class ChannelStore;
@@ -60,6 +61,15 @@ public:
     QString stateText() const;  // 「已连接 broker:1883」「5 秒后重连(连接被拒绝)」……
     qint64 uploadedBytes() const { return m_uploaded; }
 
+    // 结构化远程控制回调：服务器下发 {"velixRpc":1,"id":"...","tool":"...","arguments":{...}} 时调用，
+    // 执行完通过 done(ok, output) 把结果 JSON 回传给服务器(跨外网中转控制流程、Modbus、变量、工作台等)
+    using RpcDone = std::function<void(bool ok, const QString &output)>;
+    using RpcHandler = std::function<void(const QString &tool, const QJsonObject &arguments, RpcDone done)>;
+    void setRpcHandler(RpcHandler handler);
+
+    // 解析是否为结构化远程指令(velixRpc == 1 且包含非空 tool 字段)
+    static bool parseRpcRequest(const QByteArray &data, QString *id, QString *tool, QJsonObject *arguments);
+
     // 设备发来的字节(原样转发用)
     void deviceBytesReceived(const QByteArray &data);
     // 「最新值」上传的内容：{"time": "2026-11-21T10:00:00.123", "frame": 1234, "values": {"Speed": 1500, ...}}
@@ -78,10 +88,13 @@ private:
     void connectLink();
     void dropLink();
     void flush();
+    void handleIncoming(const QByteArray &data);
+    void sendReply(const QJsonObject &reply);
     void setState(State state, const QString &detail = QString());
 
     ChannelStore *m_store;
     Config m_config;
+    RpcHandler m_rpcHandler;
     std::unique_ptr<DataSource> m_link;
     QTimer m_retry;
     QTimer m_flush;

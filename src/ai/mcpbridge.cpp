@@ -1,15 +1,24 @@
 #include "ai/mcpbridge.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkInterface>
 #include <QPointer>
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUuid>
+
+#include <cmath>
+
+#include "automation/automationstore.h"
+#include "automation/profilestore.h"
+#include "data/channelstore.h"
+#include "data/commandstore.h"
 
 namespace Ai {
 
@@ -34,6 +43,14 @@ QByteArray pathWithoutQuery(const QByteArray &rawPath)
     return q >= 0 ? rawPath.left(q) : rawPath;
 }
 
+QByteArray loadWebConsoleHtml()
+{
+    QFile file(QStringLiteral(":/web/remote.html"));
+    if (file.open(QIODevice::ReadOnly))
+        return file.readAll();
+    return QByteArrayLiteral("<!doctype html><html><body><h3>Velix Remote Console resource missing</h3></body></html>");
+}
+
 } // namespace
 
 McpBridgeServer::Config McpBridgeServer::Config::load()
@@ -43,6 +60,7 @@ McpBridgeServer::Config McpBridgeServer::Config::load()
     c.enabled = s.value(QStringLiteral("mcp/enabled"), false).toBool();
     const int port = s.value(QStringLiteral("mcp/port"), int(kDefaultPort)).toInt();
     c.port = (port >= 1 && port <= 65535) ? quint16(port) : kDefaultPort;
+    c.allowLan = s.value(QStringLiteral("mcp/allowLan"), false).toBool();
     c.allowWrite = s.value(QStringLiteral("mcp/allowWrite"), false).toBool();
     c.authToken = s.value(QStringLiteral("mcp/authToken")).toString().trimmed();
     return c;
@@ -53,14 +71,42 @@ void McpBridgeServer::Config::save() const
     QSettings s;
     s.setValue(QStringLiteral("mcp/enabled"), enabled);
     s.setValue(QStringLiteral("mcp/port"), int(port));
+    s.setValue(QStringLiteral("mcp/allowLan"), allowLan);
     s.setValue(QStringLiteral("mcp/allowWrite"), allowWrite);
     s.setValue(QStringLiteral("mcp/authToken"), authToken.trimmed());
 }
 
-QString McpBridgeServer::Config::endpointUrl(quint16 actualPort) const
+QString McpBridgeServer::Config::endpointUrl(quint16 actualPort, const QString &host) const
 {
     const quint16 p = actualPort > 0 ? actualPort : (port > 0 ? port : kDefaultPort);
-    return QStringLiteral("http://127.0.0.1:%1/mcp").arg(p);
+    return QStringLiteral("http://%1:%2/mcp").arg(host, QString::number(p));
+}
+
+QString McpBridgeServer::Config::webUrl(quint16 actualPort, const QString &host) const
+{
+    const quint16 p = actualPort > 0 ? actualPort : (port > 0 ? port : kDefaultPort);
+    return QStringLiteral("http://%1:%2/").arg(host, QString::number(p));
+}
+
+QStringList McpBridgeServer::localLanAddresses()
+{
+    QStringList ips;
+    for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
+        const auto flags = iface.flags();
+        if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning)
+            || (flags & QNetworkInterface::IsLoopBack)) {
+            continue;
+        }
+        for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
+            const QHostAddress addr = entry.ip();
+            if (addr.protocol() == QAbstractSocket::IPv4Protocol && !addr.isLoopback()) {
+                const QString ip = addr.toString();
+                if (!ip.startsWith(QLatin1String("169.254.")) && !ips.contains(ip))
+                    ips.append(ip);
+            }
+        }
+    }
+    return ips;
 }
 
 McpBridgeServer::McpBridgeServer(QObject *parent)
@@ -91,19 +137,29 @@ bool McpBridgeServer::setConfig(const Config &config)
         return true;
     }
 
-    m_server = new QTcpServer(this);
-    connect(m_server, &QTcpServer::newConnection, this, &McpBridgeServer::onNewConnection);
-    if (!m_server->listen(QHostAddress::LocalHost, m_config.port)) {
-        m_lastError = m_server->errorString();
-        m_server->deleteLater();
-        m_server = nullptr;
-        qWarning().noquote() << tr("本地 MCP 服务启动失败（端口 %1）：%2").arg(m_config.port).arg(m_lastError);
+    if (m_config.allowLan && m_config.authToken.isEmpty()) {
+        m_lastError = tr("允许局域网访问时必须设置访问令牌");
+        qWarning().noquote() << tr("远程控制与 MCP 服务未启动：%1").arg(m_lastError);
         emit stateChanged();
         return false;
     }
 
-    qInfo().noquote() << tr("本地 MCP 服务已启动：%1（%2）")
-                             .arg(m_config.endpointUrl(m_server->serverPort()),
+    m_server = new QTcpServer(this);
+    connect(m_server, &QTcpServer::newConnection, this, &McpBridgeServer::onNewConnection);
+    const QHostAddress bindAddr = m_config.allowLan ? QHostAddress::AnyIPv4 : QHostAddress::LocalHost;
+    if (!m_server->listen(bindAddr, m_config.port)) {
+        m_lastError = m_server->errorString();
+        m_server->deleteLater();
+        m_server = nullptr;
+        qWarning().noquote() << tr("远程控制与 MCP 服务启动失败（端口 %1）：%2").arg(m_config.port).arg(m_lastError);
+        emit stateChanged();
+        return false;
+    }
+
+    const QString bindLabel = m_config.allowLan ? tr("局域网 0.0.0.0") : tr("仅本机 127.0.0.1");
+    qInfo().noquote() << tr("远程控制与 MCP 服务已启动：%1（%2 · %3）")
+                             .arg(m_config.webUrl(m_server->serverPort()),
+                                  bindLabel,
                                   m_config.allowWrite ? tr("可写入与控制设备") : tr("仅只读"));
     emit stateChanged();
     return true;
@@ -124,9 +180,14 @@ QString McpBridgeServer::stateText() const
     if (!m_config.enabled)
         return tr("未启用");
     if (isListening()) {
-        return tr("运行中：%1（%2）")
-            .arg(m_config.endpointUrl(m_server->serverPort()),
-                 m_config.allowWrite ? tr("允许写入与控制设备") : tr("仅只读"));
+        const quint16 p = m_server->serverPort();
+        const QString perm = m_config.allowWrite ? tr("允许写入与控制设备") : tr("仅只读");
+        if (m_config.allowLan) {
+            const QStringList ips = localLanAddresses();
+            const QString host = ips.isEmpty() ? QStringLiteral("127.0.0.1") : ips.first();
+            return tr("运行中（局域网）：%1（%2）").arg(m_config.webUrl(p, host), perm);
+        }
+        return tr("运行中（仅本机）：%1（%2）").arg(m_config.webUrl(p), perm);
     }
     return m_lastError.isEmpty() ? tr("未启动") : tr("启动失败：%1").arg(m_lastError);
 }
@@ -228,10 +289,28 @@ void McpBridgeServer::onReadyRead(QTcpSocket *socket)
     handleHttpRequest(socket, completed);
 }
 
+bool McpBridgeServer::checkAuth(QTcpSocket *socket, const PendingRequest &req)
+{
+    if (m_config.authToken.isEmpty())
+        return true;
+    const QByteArray expected = "Bearer " + m_config.authToken.toUtf8();
+    if (req.headers.value("authorization") == expected)
+        return true;
+    sendHttpResponse(socket, 401, "Unauthorized", R"({"error":"unauthorized"})",
+                     "application/json; charset=utf-8",
+                     {{"WWW-Authenticate", "Bearer"}});
+    return false;
+}
+
 void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest &req)
 {
     if (req.method == "OPTIONS") {
         sendHttpResponse(socket, 204, "No Content", {}, "text/plain");
+        return;
+    }
+
+    if (req.method == "GET" && (req.path == "/" || req.path == "/index.html")) {
+        sendHttpResponse(socket, 200, "OK", loadWebConsoleHtml(), "text/html; charset=utf-8");
         return;
     }
 
@@ -241,8 +320,31 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
             {QStringLiteral("app"), QStringLiteral("Velix")},
             {QStringLiteral("version"), QCoreApplication::applicationVersion()},
             {QStringLiteral("allowWrite"), m_config.allowWrite},
+            {QStringLiteral("authRequired"), !m_config.authToken.isEmpty()},
         };
         sendHttpResponse(socket, 200, "OK", QJsonDocument(health).toJson(QJsonDocument::Compact));
+        return;
+    }
+
+    if (req.path == "/api/snapshot") {
+        if (req.method != "GET") {
+            sendHttpResponse(socket, 405, "Method Not Allowed", R"({"error":"use GET"})");
+            return;
+        }
+        if (!checkAuth(socket, req))
+            return;
+        handleApiSnapshot(socket);
+        return;
+    }
+
+    if (req.path == "/api/tool") {
+        if (req.method != "POST") {
+            sendHttpResponse(socket, 405, "Method Not Allowed", R"({"error":"use POST"})");
+            return;
+        }
+        if (!checkAuth(socket, req))
+            return;
+        handleApiTool(socket, req);
         return;
     }
 
@@ -251,15 +353,8 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         return;
     }
 
-    if (!m_config.authToken.isEmpty()) {
-        const QByteArray expected = "Bearer " + m_config.authToken.toUtf8();
-        if (req.headers.value("authorization") != expected) {
-            sendHttpResponse(socket, 401, "Unauthorized", R"({"error":"unauthorized"})",
-                             "application/json; charset=utf-8",
-                             {{"WWW-Authenticate", "Bearer"}});
-            return;
-        }
-    }
+    if (!checkAuth(socket, req))
+        return;
 
     if (req.method == "DELETE") {
         sendHttpResponse(socket, 204, "No Content", {}, "text/plain");
@@ -277,6 +372,144 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
     }
 
     handleMcpPost(socket, req);
+}
+
+void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket)
+{
+    const ToolHost host = m_hostProvider ? m_hostProvider() : ToolHost{};
+
+    QJsonObject state = host.readAppState ? host.readAppState() : QJsonObject{};
+    if (host.isFlowRunning)
+        state.insert(QStringLiteral("flowRunning"), host.isFlowRunning());
+
+    QJsonArray channels;
+    if (host.channels) {
+        for (int i = 0; i < host.channels->count(); ++i) {
+            const auto &meta = host.channels->channel(i);
+            const double val = host.channels->latestValue(i);
+            channels.append(QJsonObject{
+                {QStringLiteral("index"), i},
+                {QStringLiteral("name"), meta.name},
+                {QStringLiteral("unit"), meta.unit},
+                {QStringLiteral("stale"), meta.stale},
+                {QStringLiteral("value"), std::isfinite(val) ? QJsonValue(val) : QJsonValue()},
+            });
+        }
+    } else if (host.readChannels) {
+        const auto list = host.readChannels();
+        for (int i = 0; i < list.size(); ++i) {
+            const auto &[name, val] = list.at(i);
+            channels.append(QJsonObject{
+                {QStringLiteral("index"), i},
+                {QStringLiteral("name"), name},
+                {QStringLiteral("value"), std::isfinite(val) ? QJsonValue(val) : QJsonValue()},
+            });
+        }
+    }
+
+    QJsonArray terminal;
+    if (host.readRecentTerminal) {
+        for (const QString &line : host.readRecentTerminal(120))
+            terminal.append(line);
+    }
+
+    QJsonArray commands;
+    if (host.commands) {
+        for (int i = 0; i < host.commands->count(); ++i) {
+            const Command &cmd = host.commands->at(i);
+            commands.append(QJsonObject{
+                {QStringLiteral("id"), cmd.id},
+                {QStringLiteral("name"), cmd.name},
+                {QStringLiteral("group"), cmd.group},
+                {QStringLiteral("content"), cmd.content},
+                {QStringLiteral("hex"), cmd.format == Command::Format::Hex},
+            });
+        }
+    }
+
+    QJsonArray flows;
+    QJsonArray variables;
+    if (host.automation) {
+        for (const auto &flow : host.automation->flows()) {
+            flows.append(QJsonObject{
+                {QStringLiteral("id"), flow.id},
+                {QStringLiteral("name"), flow.name},
+            });
+        }
+        const auto &vars = host.automation->variables();
+        for (auto it = vars.cbegin(); it != vars.cend(); ++it) {
+            variables.append(QJsonObject{
+                {QStringLiteral("name"), it.key()},
+                {QStringLiteral("value"), it.value()},
+            });
+        }
+    }
+
+    QJsonArray profiles;
+    QString currentProfile;
+    if (host.profiles) {
+        currentProfile = host.profiles->currentName();
+        for (int i = 0; i < host.profiles->count(); ++i)
+            profiles.append(host.profiles->at(i).name);
+    }
+
+    const QJsonObject payload{
+        {QStringLiteral("version"), QCoreApplication::applicationVersion()},
+        {QStringLiteral("allowWrite"), m_config.allowWrite},
+        {QStringLiteral("state"), state},
+        {QStringLiteral("channels"), channels},
+        {QStringLiteral("terminal"), terminal},
+        {QStringLiteral("commands"), commands},
+        {QStringLiteral("flows"), flows},
+        {QStringLiteral("variables"), variables},
+        {QStringLiteral("profiles"), profiles},
+        {QStringLiteral("currentProfile"), currentProfile},
+    };
+    sendHttpResponse(socket, 200, "OK", QJsonDocument(payload).toJson(QJsonDocument::Compact));
+}
+
+void McpBridgeServer::handleApiTool(QTcpSocket *socket, const PendingRequest &req)
+{
+    const QByteArray body = req.buffer.mid(req.headerEnd, req.contentLength);
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(body, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        const QJsonObject err{{QStringLiteral("ok"), false}, {QStringLiteral("output"), tr("无效 JSON")}};
+        sendHttpResponse(socket, 400, "Bad Request", QJsonDocument(err).toJson(QJsonDocument::Compact));
+        return;
+    }
+
+    const QJsonObject obj = doc.object();
+    const QString name = obj.value(QStringLiteral("name")).toString();
+    const QJsonObject arguments = obj.value(QStringLiteral("arguments")).toObject();
+    if (name.isEmpty() || !hasToolNamed(name)) {
+        const QJsonObject err{{QStringLiteral("ok"), false}, {QStringLiteral("output"), tr("未知工具：%1").arg(name)}};
+        sendHttpResponse(socket, 400, "Bad Request", QJsonDocument(err).toJson(QJsonDocument::Compact));
+        return;
+    }
+    if (toolRequiresApproval(name) && !m_config.allowWrite) {
+        emit toolCalled(name, false);
+        const QJsonObject err{
+            {QStringLiteral("ok"), false},
+            {QStringLiteral("output"), tr("当前远程服务处于仅只读模式，请在 Velix「设置 → AI 助手」中开启「允许写入配置与控制设备」。")},
+        };
+        sendHttpResponse(socket, 403, "Forbidden", QJsonDocument(err).toJson(QJsonDocument::Compact));
+        return;
+    }
+
+    const ToolHost host = m_hostProvider ? m_hostProvider() : ToolHost{};
+    const ToolCall call{QStringLiteral("web"), name, arguments};
+    QPointer<QTcpSocket> guardedSocket(socket);
+    executeTool(call, host, [this, guardedSocket, name](ToolResult res) {
+        emit toolCalled(name, res.ok);
+        if (!guardedSocket)
+            return;
+        const QJsonObject out{
+            {QStringLiteral("ok"), res.ok},
+            {QStringLiteral("output"), res.output},
+        };
+        sendHttpResponse(guardedSocket, 200, "OK", QJsonDocument(out).toJson(QJsonDocument::Compact));
+    });
 }
 
 void McpBridgeServer::handleMcpPost(QTcpSocket *socket, const PendingRequest &req)
@@ -361,8 +594,8 @@ void McpBridgeServer::handleMcpPost(QTcpSocket *socket, const PendingRequest &re
             const QJsonObject denied{
                 {QStringLiteral("content"), QJsonArray{QJsonObject{
                     {QStringLiteral("type"), QStringLiteral("text")},
-                    {QStringLiteral("text"), tr("当前本地 MCP 服务处于仅只读模式，已拒绝写入或设备控制操作「%1」。"
-                                                "请在 Velix「设置 → AI 助手」中开启「允许写入与控制设备」。").arg(name)},
+                    {QStringLiteral("text"), tr("当前远程 MCP 服务处于仅只读模式，已拒绝写入或设备控制操作「%1」。"
+                                                "请在 Velix「设置 → AI 助手」中开启「允许写入配置与控制设备」。").arg(name)},
                 }}},
                 {QStringLiteral("isError"), true},
             };

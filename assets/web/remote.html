@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Velix 远程控制台</title>
+<style>
+:root {
+  --bg: #0f1012;
+  --surface: #16181c;
+  --surface2: #1d2026;
+  --border: #262a33;
+  --text: #e6e8eb;
+  --muted: #8a9099;
+  --accent: #3b82f6;
+  --accent-hover: #4b8ef7;
+  --ok: #30a46c;
+  --danger: #e5484d;
+  --warn: #f5a524;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-size: 14px;
+}
+.app { display: flex; flex-direction: column; height: 100%; }
+header {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.brand { font-weight: 700; letter-spacing: 2px; font-size: 15px; color: var(--text); }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 10px; border-radius: 999px; font-size: 12px;
+  background: var(--surface2); border: 1px solid var(--border); color: var(--muted);
+}
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.pill.ok { color: #b6f0d0; border-color: #214c36; background: #142a1f; }
+.pill.ok .dot { background: var(--ok); }
+.pill.warn { color: #fde1a9; border-color: #543d14; background: #2a200d; }
+.pill.warn .dot { background: var(--warn); }
+.spacer { flex: 1; }
+button, select, input {
+  font: inherit; color: var(--text);
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 11px; outline: none;
+}
+button { cursor: pointer; transition: background .15s, border-color .15s; }
+button:hover:not(:disabled) { background: #262b34; border-color: #3a404c; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+button.danger { background: rgba(229,72,77,.15); border-color: rgba(229,72,77,.45); color: #ff8f93; }
+button.danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+button.small { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+input:focus, select:focus { border-color: var(--accent); }
+
+.tabs {
+  display: flex; gap: 4px; padding: 8px 14px 0;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.tab {
+  background: transparent; border: none; border-bottom: 2px solid transparent;
+  border-radius: 0; padding: 8px 14px; color: var(--muted); white-space: nowrap;
+}
+.tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+main {
+  flex: 1; overflow: auto; padding: 14px;
+  display: grid; grid-template-columns: 1fr; gap: 14px; align-content: start;
+}
+.panel {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
+}
+.panel.hidden { display: none; }
+.panel-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-title { font-weight: 600; font-size: 14px; }
+
+.ch-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px;
+}
+.ch-card {
+  background: var(--surface2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 4px;
+}
+.ch-name { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-val { font-family: var(--mono); font-size: 20px; font-weight: 600; color: var(--text); }
+.ch-unit { font-size: 11px; color: var(--muted); margin-left: 4px; font-weight: 400; }
+.ch-card.stale { opacity: .55; }
+
+.term-box {
+  background: #0b0d10; border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+  height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+.send-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.send-row input { flex: 1; min-width: 140px; font-family: var(--mono); }
+
+.list { display: flex; flex-direction: column; gap: 8px; }
+.row-card {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: var(--surface2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 9px 12px;
+}
+.row-main { flex: 1; min-width: 120px; }
+.row-title { font-weight: 500; }
+.row-sub { font-size: 12px; color: var(--muted); font-family: var(--mono); word-break: break-all; }
+
+.empty { color: var(--muted); text-align: center; padding: 24px 10px; font-size: 13px; }
+.ro-banner {
+  display: none; padding: 7px 14px; font-size: 12px;
+  background: rgba(245,165,36,.12); border-bottom: 1px solid rgba(245,165,36,.3); color: #fde1a9;
+}
+.ro-banner.show { display: block; }
+
+.modal-mask {
+  position: fixed; inset: 0; background: rgba(0,0,0,.72);
+  display: none; align-items: center; justify-content: center; padding: 16px; z-index: 20;
+}
+.modal-mask.show { display: flex; }
+.modal {
+  width: 100%; max-width: 380px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 14px; padding: 20px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.modal h3 { margin: 0; font-size: 16px; }
+.modal p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.err-text { color: #ff8f93; font-size: 12px; min-height: 16px; }
+
+.toast {
+  position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+  background: #232730; border: 1px solid #3a404c; color: var(--text);
+  padding: 8px 16px; border-radius: 999px; font-size: 13px;
+  opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 30;
+}
+.toast.show { opacity: 1; }
+
+@media (min-width: 960px) {
+  .tabs { display: none; }
+  main { grid-template-columns: 1fr 1fr; }
+  .panel.hidden { display: flex !important; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <span class="brand">VELIX</span>
+    <span id="connPill" class="pill"><span class="dot"></span><span id="connText">连接中…</span></span>
+    <span id="flowPill" class="pill warn" style="display:none"><span class="dot"></span><span>流程运行中</span></span>
+    <span class="spacer"></span>
+    <button id="connToggleBtn" class="small" style="display:none">连接</button>
+    <button id="pauseBtn" class="small">暂停刷新</button>
+    <button id="logoutBtn" class="small" style="display:none">切换令牌</button>
+  </header>
+  <div id="roBanner" class="ro-banner">
+    当前为「仅只读」模式，无法发送指令或操控设备。如需远程控制，请在 Velix「设置 → AI 助手」中开启「允许写入配置与控制设备」。
+  </div>
+  <nav class="tabs" id="tabBar">
+    <button class="tab active" data-tab="channels">通道</button>
+    <button class="tab" data-tab="terminal">终端</button>
+    <button class="tab" data-tab="commands">指令</button>
+    <button class="tab" data-tab="automation">自动化</button>
+  </nav>
+  <main>
+    <section class="panel" data-panel="channels">
+      <div class="panel-head">
+        <span class="panel-title">实时通道</span>
+        <span class="spacer"></span>
+        <input id="chFilter" placeholder="筛选通道…" style="width:140px;padding:4px 8px;font-size:12px">
+      </div>
+      <div id="chGrid" class="ch-grid"><div class="empty">暂无通道数据</div></div>
+    </section>
+
+    <section class="panel hidden" data-panel="terminal">
+      <div class="panel-head">
+        <span class="panel-title">终端与发送</span>
+        <span class="spacer"></span>
+        <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px">
+          <input type="checkbox" id="autoScroll" checked> 自动滚到底部
+        </label>
+      </div>
+      <div id="termBox" class="term-box"></div>
+      <div class="send-row">
+        <input id="sendInput" placeholder="输入文本或十六进制字节…">
+        <select id="sendMode">
+          <option value="text">文本</option>
+          <option value="hex">HEX</option>
+        </select>
+        <select id="sendEnding">
+          <option value="CRLF">\r\n</option>
+          <option value="LF">\n</option>
+          <option value="NONE">无行尾</option>
+        </select>
+        <button id="sendBtn" class="primary">发送</button>
+      </div>
+    </section>
+
+    <section class="panel hidden" data-panel="commands">
+      <div class="panel-head">
+        <span class="panel-title">快捷指令</span>
+      </div>
+      <div id="cmdList" class="list"><div class="empty">暂无已保存指令</div></div>
+    </section>
+
+    <section class="panel hidden" data-panel="automation">
+      <div class="panel-head">
+        <span class="panel-title">自动化方案与流程</span>
+        <span class="spacer"></span>
+        <select id="profileSelect" style="font-size:12px;padding:4px 8px"></select>
+        <button id="stopFlowBtn" class="small danger" style="display:none">停止流程</button>
+      </div>
+      <div id="flowList" class="list"><div class="empty">暂无流程</div></div>
+      <div class="panel-head" style="margin-top:6px">
+        <span class="panel-title" style="font-size:13px;color:var(--muted)">全局变量</span>
+      </div>
+      <div id="varList" class="list"><div class="empty">暂无全局变量</div></div>
+    </section>
+  </main>
+</div>
+
+<div id="authModal" class="modal-mask">
+  <div class="modal">
+    <h3>需要访问令牌</h3>
+    <p>请输入 Velix「设置 → AI 助手」中配置的访问令牌以连接远程控制台。</p>
+    <input id="tokenInput" type="password" placeholder="粘贴访问令牌…">
+    <div id="authErr" class="err-text"></div>
+    <button id="tokenSaveBtn" class="primary">连接</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+(() => {
+  const STORAGE_KEY = 'velix_remote_token';
+  let token = localStorage.getItem(STORAGE_KEY) || '';
+  let paused = false;
+  let allowWrite = false;
+  let lastConnected = false;
+  let activeTab = 'channels';
+  let latestSnapshot = null;
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  function authHeaders(extra = {}) {
+    const h = { ...extra };
+    if (token) h['Authorization'] = 'Bearer ' + token;
+    return h;
+  }
+
+  async function callTool(name, args = {}) {
+    try {
+      const resp = await fetch('/api/tool', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ name, arguments: args })
+      });
+      if (resp.status === 401) {
+        openAuth('令牌无效或已更改，请重新输入');
+        return null;
+      }
+      const data = await resp.json();
+      showToast(data.ok ? (data.output || '已执行') : ('失败：' + (data.output || resp.statusText)));
+      pollNow();
+      return data;
+    } catch (e) {
+      showToast('请求失败：' + e.message);
+      return null;
+    }
+  }
+
+  function openAuth(err = '') {
+    $('authErr').textContent = err;
+    $('authModal').classList.add('show');
+    $('tokenInput').focus();
+  }
+  function closeAuth() {
+    $('authModal').classList.remove('show');
+  }
+
+  $('tokenSaveBtn').onclick = () => {
+    token = $('tokenInput').value.trim();
+    localStorage.setItem(STORAGE_KEY, token);
+    closeAuth();
+    pollNow();
+  };
+  $('tokenInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('tokenSaveBtn').click(); });
+  $('logoutBtn').onclick = () => {
+    $('tokenInput').value = token;
+    openAuth();
+  };
+
+  $('pauseBtn').onclick = () => {
+    paused = !paused;
+    $('pauseBtn').textContent = paused ? '恢复刷新' : '暂停刷新';
+    if (!paused) pollNow();
+  };
+
+  $('connToggleBtn').onclick = () => {
+    callTool('control_connection', { action: lastConnected ? 'disconnect' : 'connect' });
+  };
+
+  $('sendBtn').onclick = () => {
+    const data = $('sendInput').value;
+    if (!data) return;
+    callTool('send_command', {
+      data,
+      hex: $('sendMode').value === 'hex',
+      line_ending: $('sendEnding').value
+    }).then(r => { if (r && r.ok) $('sendInput').value = ''; });
+  };
+  $('sendInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('sendBtn').click(); });
+
+  $('stopFlowBtn').onclick = () => callTool('control_automation', { action: 'stop_flow' });
+  $('profileSelect').onchange = () => {
+    const name = $('profileSelect').value;
+    if (name) callTool('control_automation', { action: 'switch_profile', profile: name });
+  };
+
+  $('tabBar').addEventListener('click', e => {
+    const btn = e.target.closest('.tab');
+    if (!btn) return;
+    activeTab = btn.dataset.tab;
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+    document.querySelectorAll('.panel').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== activeTab));
+  });
+
+  $('chFilter').addEventListener('input', () => { if (latestSnapshot) renderChannels(latestSnapshot.channels || []); });
+
+  function formatValue(v) {
+    if (v === null || v === undefined) return '—';
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '—';
+    if (Math.abs(n) >= 1000 || Number.isInteger(n)) return String(Math.round(n * 100) / 100);
+    return n.toFixed(3).replace(/\.?0+$/, '');
+  }
+
+  function renderChannels(channels) {
+    const q = $('chFilter').value.trim().toLowerCase();
+    const list = q ? channels.filter(c => (c.name || '').toLowerCase().includes(q)) : channels;
+    const grid = $('chGrid');
+    if (!list.length) {
+      grid.innerHTML = '<div class="empty">暂无通道数据</div>';
+      return;
+    }
+    grid.innerHTML = list.map(c =>
+      `<div class="ch-card${c.stale ? ' stale' : ''}">
+         <div class="ch-name" title="${esc(c.name)}">${esc(c.name)}</div>
+         <div class="ch-val">${esc(formatValue(c.value))}<span class="ch-unit">${esc(c.unit || '')}</span></div>
+       </div>`
+    ).join('');
+  }
+
+  function renderTerminal(lines) {
+    const box = $('termBox');
+    const text = (lines || []).join('\n');
+    if (box.textContent !== text) {
+      box.textContent = text;
+      if ($('autoScroll').checked) box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  function renderCommands(commands) {
+    const el = $('cmdList');
+    if (!commands || !commands.length) {
+      el.innerHTML = '<div class="empty">暂无已保存指令</div>';
+      return;
+    }
+    el.innerHTML = commands.map(c =>
+      `<div class="row-card">
+         <div class="row-main">
+           <div class="row-title">${esc(c.name)}${c.group ? ` <span style="color:var(--muted);font-size:12px">· ${esc(c.group)}</span>` : ''}</div>
+           <div class="row-sub">${c.hex ? '[HEX] ' : ''}${esc(c.content)}</div>
+         </div>
+         <button class="small primary" data-cmd="${esc(c.id)}" ${allowWrite ? '' : 'disabled'}>发送</button>
+       </div>`
+    ).join('');
+  }
+  $('cmdList').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-cmd]');
+    if (btn) callTool('send_command', { command_id: btn.dataset.cmd });
+  });
+
+  function renderAutomation(data) {
+    const sel = $('profileSelect');
+    const profiles = data.profiles || [];
+    if (document.activeElement !== sel) {
+      sel.innerHTML = profiles.map(p => `<option value="${esc(p)}"${p === data.currentProfile ? ' selected' : ''}>${esc(p)}</option>`).join('');
+      sel.disabled = !allowWrite || profiles.length <= 1;
+    }
+    const flowRunning = !!(data.state && data.state.flowRunning);
+    $('flowPill').style.display = flowRunning ? '' : 'none';
+    $('stopFlowBtn').style.display = flowRunning && allowWrite ? '' : 'none';
+
+    const fl = $('flowList');
+    const flows = data.flows || [];
+    if (!flows.length) {
+      fl.innerHTML = '<div class="empty">当前方案暂无流程</div>';
+    } else {
+      fl.innerHTML = flows.map(f =>
+        `<div class="row-card">
+           <div class="row-main"><div class="row-title">${esc(f.name)}</div></div>
+           <button class="small primary" data-flow="${esc(f.id)}" ${allowWrite && !flowRunning ? '' : 'disabled'}>运行</button>
+         </div>`
+      ).join('');
+    }
+
+    const vl = $('varList');
+    const vars = data.variables || [];
+    if (!vars.length) {
+      vl.innerHTML = '<div class="empty">暂无全局变量</div>';
+    } else if (!vl.contains(document.activeElement)) {
+      vl.innerHTML = vars.map(v =>
+        `<div class="row-card">
+           <div class="row-main"><div class="row-title">${esc(v.name)}</div></div>
+           <input class="var-input" data-var="${esc(v.name)}" value="${esc(v.value)}" style="width:130px;padding:4px 8px;font-family:var(--mono);font-size:12px" ${allowWrite ? '' : 'disabled'}>
+           <button class="small" data-save-var="${esc(v.name)}" ${allowWrite ? '' : 'disabled'}>写入</button>
+         </div>`
+      ).join('');
+    }
+  }
+  $('flowList').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-flow]');
+    if (btn) callTool('run_flow', { flow_id: btn.dataset.flow });
+  });
+  $('varList').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-save-var]');
+    if (!btn) return;
+    const name = btn.dataset.saveVar;
+    const input = $('varList').querySelector(`input[data-var="${CSS.escape(name)}"]`);
+    if (input) callTool('set_global_variable', { name, value: input.value });
+  });
+
+  function renderSnapshot(data) {
+    latestSnapshot = data;
+    allowWrite = !!data.allowWrite;
+    $('roBanner').classList.toggle('show', !allowWrite);
+    $('sendBtn').disabled = !allowWrite;
+    $('sendInput').disabled = !allowWrite;
+
+    const st = data.state || {};
+    lastConnected = !!st.connected;
+    const pill = $('connPill');
+    pill.className = 'pill' + (lastConnected ? ' ok' : '');
+    const kind = st.connectionKind || st.connection || '';
+    $('connText').textContent = lastConnected ? ('已连接' + (kind ? ' · ' + kind : '')) : '未连接';
+    $('connToggleBtn').style.display = allowWrite ? '' : 'none';
+    $('connToggleBtn').textContent = lastConnected ? '断开' : '连接';
+    $('connToggleBtn').className = 'small ' + (lastConnected ? 'danger' : 'primary');
+    $('logoutBtn').style.display = token ? '' : 'none';
+
+    renderChannels(data.channels || []);
+    renderTerminal(data.terminal || []);
+    renderCommands(data.commands || []);
+    renderAutomation(data);
+  }
+
+  async function pollNow() {
+    try {
+      const resp = await fetch('/api/snapshot', { headers: authHeaders() });
+      if (resp.status === 401) {
+        openAuth(token ? '令牌无效，请重新输入' : '');
+        return;
+      }
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      closeAuth();
+      renderSnapshot(data);
+    } catch (e) {
+      $('connPill').className = 'pill warn';
+      $('connText').textContent = '无法连接 Velix';
+    }
+  }
+
+  pollNow();
+  setInterval(() => { if (!paused) pollNow(); }, 800);
+})();
+</script>
+</body>
+</html>

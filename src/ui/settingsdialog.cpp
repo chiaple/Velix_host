@@ -535,8 +535,9 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
     interval->setSuffix(tr(" ms"));
     interval->setValue(config.intervalMs);
     interval->setToolTip(tr("原样转发：攒这么久发一次(MQTT 一次一条消息)；最新值：隔这么久发一次"));
-    auto *allowCommands = new QCheckBox(tr("允许服务器下发命令"), widget);
-    allowCommands->setToolTip(tr("将服务器下发的命令原样转发至设备并在终端记录"));
+    auto *allowCommands = new QCheckBox(tr("允许服务器下发命令与远程控制"), widget);
+    allowCommands->setToolTip(tr("普通字节原样转发至设备；若为结构化 JSON（{\"velixRpc\":1,\"id\":\"1\",\"tool\":\"...\",\"arguments\":{}}）"
+                                 "则执行对应 Velix 工具（查状态、发指令、读写 Modbus、运行流程等）并回传结果"));
     allowCommands->setChecked(config.allowCommands);
     form->addRow(tr("协议"), kind);
     form->addRow(tr("地址"), host);
@@ -881,13 +882,12 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
 
     layout->insertLayout(layout->count() - 1, form);
 
-    // ---- 本地 MCP 桥接服务（让 Antigravity / Claude Code / Cursor 等外部 AI 直接调用 Velix） ----
-    auto *mcpTitle = new QLabel(tr("本地 MCP 服务（接入外部 AI）"), widget);
+    // ---- 远程控制与 MCP 桥接服务（网页远程控制台 + 外部 AI 接入） ----
+    auto *mcpTitle = new QLabel(tr("远程控制与 MCP 服务"), widget);
     mcpTitle->setObjectName(QStringLiteral("settingsSectionTitle"));
     auto *mcpDesc = new QLabel(
-        tr("启用后仅在本机 127.0.0.1 监听标准 MCP Streamable HTTP 接口，"
-           "让本机已订阅的 Antigravity、Claude Code、Cursor 等客户端直接读取 Velix 实时数据与日志，"
-           "无需额外购买 API Key。"),
+        tr("启用后提供内置网页远程控制台（手机 / 浏览器打开即可查看实时通道、终端日志、发指令与运行流程）"
+           "以及标准 MCP Streamable HTTP 接口（接入 Antigravity、Claude Code、Cursor 等客户端）。"),
         widget);
     mcpDesc->setProperty("role", "hint");
     mcpDesc->setWordWrap(true);
@@ -899,8 +899,11 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
     mcpForm->setHorizontalSpacing(12);
     mcpForm->setVerticalSpacing(10);
 
-    auto *mcpEnabled = new QCheckBox(tr("启用本地 MCP 服务（仅本机 127.0.0.1）"), widget);
+    auto *mcpEnabled = new QCheckBox(tr("启用远程控制与 MCP 服务"), widget);
     mcpEnabled->setChecked(currentMcp.enabled);
+
+    auto *mcpAllowLan = new QCheckBox(tr("允许局域网访问（监听 0.0.0.0，手机 / 其他电脑可连，需设访问令牌）"), widget);
+    mcpAllowLan->setChecked(currentMcp.allowLan);
 
     auto *mcpPort = new QSpinBox(widget);
     mcpPort->setRange(1024, 65535);
@@ -911,14 +914,19 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
     mcpAllowWrite->setChecked(currentMcp.allowWrite);
 
     auto *mcpToken = new QLineEdit(currentMcp.authToken, widget);
-    mcpToken->setPlaceholderText(tr("留空表示仅凭本机 127.0.0.1 访问，填写后要求 Bearer 令牌"));
-    auto *genTokenBtn = new QPushButton(tr("随机生成"), widget);
-    genTokenBtn->setProperty("size", "small");
-    connect(genTokenBtn, &QPushButton::clicked, widget, [mcpToken] {
+    mcpToken->setPlaceholderText(tr("仅本机访问可留空；允许局域网访问时必填"));
+    auto generateToken = [mcpToken] {
         QByteArray raw(16, Qt::Uninitialized);
         for (qsizetype i = 0; i < raw.size(); ++i)
             raw[i] = char(QRandomGenerator::system()->bounded(256));
         mcpToken->setText(QString::fromLatin1(raw.toHex()));
+    };
+    auto *genTokenBtn = new QPushButton(tr("随机生成"), widget);
+    genTokenBtn->setProperty("size", "small");
+    connect(genTokenBtn, &QPushButton::clicked, widget, generateToken);
+    connect(mcpAllowLan, &QCheckBox::toggled, widget, [mcpToken, generateToken](bool on) {
+        if (on && mcpToken->text().trimmed().isEmpty())
+            generateToken();
     });
     auto *tokenRow = new QHBoxLayout;
     tokenRow->setContentsMargins(0, 0, 0, 0);
@@ -933,29 +941,53 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
     auto readMcpConfig = [=]() -> Ai::McpBridgeServer::Config {
         Ai::McpBridgeServer::Config cfg;
         cfg.enabled = mcpEnabled->isChecked();
+        cfg.allowLan = mcpAllowLan->isChecked();
         cfg.port = quint16(mcpPort->value());
         cfg.allowWrite = mcpAllowWrite->isChecked();
         cfg.authToken = mcpToken->text().trimmed();
         return cfg;
     };
 
-    auto *copyUrlBtn = new QPushButton(tr("复制地址"), widget);
+    auto preferredHost = [](const Ai::McpBridgeServer::Config &cfg) -> QString {
+        if (cfg.allowLan) {
+            const QStringList ips = Ai::McpBridgeServer::localLanAddresses();
+            if (!ips.isEmpty())
+                return ips.first();
+        }
+        return QStringLiteral("127.0.0.1");
+    };
+
+    auto *openWebBtn = new QPushButton(tr("打开网页控制台"), widget);
+    openWebBtn->setProperty("size", "small");
+    auto *copyWebBtn = new QPushButton(tr("复制网页地址"), widget);
+    copyWebBtn->setProperty("size", "small");
+    auto *copyUrlBtn = new QPushButton(tr("复制 MCP 地址"), widget);
     copyUrlBtn->setProperty("size", "small");
-    auto *copyJsonBtn = new QPushButton(tr("复制配置 (JSON)"), widget);
+    auto *copyJsonBtn = new QPushButton(tr("复制 MCP 配置 (JSON)"), widget);
     copyJsonBtn->setProperty("size", "small");
     auto *copyFeedback = new QLabel(widget);
     copyFeedback->setProperty("role", "hint");
 
-    connect(copyUrlBtn, &QPushButton::clicked, widget, [readMcpConfig, copyFeedback] {
+    connect(openWebBtn, &QPushButton::clicked, widget, [readMcpConfig] {
+        const auto cfg = readMcpConfig();
+        QDesktopServices::openUrl(QUrl(cfg.webUrl()));
+    });
+    connect(copyWebBtn, &QPushButton::clicked, widget, [readMcpConfig, preferredHost, copyFeedback] {
         const auto cfg = readMcpConfig();
         if (QClipboard *cb = QGuiApplication::clipboard())
-            cb->setText(cfg.endpointUrl());
-        copyFeedback->setText(tr("已复制地址"));
+            cb->setText(cfg.webUrl(0, preferredHost(cfg)));
+        copyFeedback->setText(tr("已复制网页地址"));
     });
-    connect(copyJsonBtn, &QPushButton::clicked, widget, [readMcpConfig, copyFeedback] {
+    connect(copyUrlBtn, &QPushButton::clicked, widget, [readMcpConfig, preferredHost, copyFeedback] {
+        const auto cfg = readMcpConfig();
+        if (QClipboard *cb = QGuiApplication::clipboard())
+            cb->setText(cfg.endpointUrl(0, preferredHost(cfg)));
+        copyFeedback->setText(tr("已复制 MCP 地址"));
+    });
+    connect(copyJsonBtn, &QPushButton::clicked, widget, [readMcpConfig, preferredHost, copyFeedback] {
         const auto cfg = readMcpConfig();
         QJsonObject server{
-            {QStringLiteral("url"), cfg.endpointUrl()},
+            {QStringLiteral("url"), cfg.endpointUrl(0, preferredHost(cfg))},
         };
         if (!cfg.authToken.isEmpty()) {
             server.insert(QStringLiteral("headers"), QJsonObject{
@@ -970,17 +1002,21 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
 
     auto *copyRow = new QHBoxLayout;
     copyRow->setContentsMargins(0, 0, 0, 0);
-    copyRow->setSpacing(8);
+    copyRow->setSpacing(6);
+    copyRow->addWidget(openWebBtn);
+    copyRow->addWidget(copyWebBtn);
     copyRow->addWidget(copyUrlBtn);
     copyRow->addWidget(copyJsonBtn);
-    copyRow->addWidget(copyFeedback, 1);
+    copyRow->addStretch(1);
 
     mcpForm->addRow(QString(), mcpEnabled);
+    mcpForm->addRow(QString(), mcpAllowLan);
     mcpForm->addRow(tr("监听端口"), mcpPort);
     mcpForm->addRow(tr("权限"), mcpAllowWrite);
     mcpForm->addRow(tr("访问令牌"), tokenRow);
     mcpForm->addRow(tr("状态"), mcpStatus);
     mcpForm->addRow(QString(), copyRow);
+    mcpForm->addRow(QString(), copyFeedback);
 
     layout->insertSpacing(layout->count() - 1, 16);
     layout->insertWidget(layout->count() - 1, mcpTitle);

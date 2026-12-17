@@ -118,6 +118,7 @@
 #include "ui/connection/mqttpanel.h"
 #include "ui/connection/networkpanels.h"
 #include "ui/connection/replaypanel.h"
+#include "ui/connection/remotevelixpanel.h"
 #include "ui/connection/csvpanel.h"
 #include "ui/matcheditor.h"
 #include "ui/shortcuts.h"
@@ -306,6 +307,20 @@ MainWindow::MainWindow(QWidget *parent)
                                                  FunctionManager::kDefaultMaxDelayMs).toInt());
     // 服务器转发：设备的数据上传、服务器下发的命令转给设备(「设置」→「服务器」)
     m_bridge = new ServerBridge(m_store, this);
+    m_bridge->setRpcHandler([this](const QString &tool, const QJsonObject &arguments, ServerBridge::RpcDone done) {
+        if (tool == QLatin1String("list_tools")) {
+            QJsonArray list;
+            for (const Ai::ToolSpec &spec : Ai::defaultTools())
+                list.append(QJsonObject{{QStringLiteral("name"), spec.name}, {QStringLiteral("description"), spec.description}});
+            done(true, QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact)));
+            return;
+        }
+        m_console->appendInfo(tr("服务器远程调用：%1").arg(tool));
+        const Ai::ToolCall call{QStringLiteral("bridge"), tool, arguments};
+        Ai::executeTool(call, makeAgentHost(), [done = std::move(done)](Ai::ToolResult res) {
+            done(res.ok, res.output);
+        });
+    });
     connect(m_bridge, &ServerBridge::commandReceived, this, [this](const QByteArray &data) {
         QByteArray body = data;
         while (body.endsWith('\n') || body.endsWith('\r'))
@@ -429,6 +444,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_panels.append(new SshPanel(this));  // 装了 libssh 才有
 #endif
     m_panels.append(new ReplayPanel(this));
+    m_panels.append(new RemoteVelixPanel(this));
     m_panels.append(new CsvPanel(this));
     m_panels.append(new SimulatedPanel(this));
     resize(1200, 760);

@@ -169,8 +169,7 @@ void ServerBridge::connectLink()
         link = mqtt;
         connect(link, &DataSource::opened, this, [this] { setState(State::Connected); });
         connect(link, &DataSource::bytesReceived, this, [this](const QByteArray &data) {
-            if (m_config.allowCommands)
-                emit commandReceived(data);
+            handleIncoming(data);
         });
         connect(link, &DataSource::closed, this, [this] {
             if (m_config.enabled) {
@@ -191,8 +190,7 @@ void ServerBridge::connectLink()
         link = socket;
         connect(link, &DataSource::opened, this, [this] { setState(State::Connected); });
         connect(link, &DataSource::bytesReceived, this, [this](const QByteArray &data) {
-            if (m_config.allowCommands)
-                emit commandReceived(data);
+            handleIncoming(data);
         });
         connect(link, &DataSource::closed, this, [this] {
             if (m_config.enabled) {
@@ -216,8 +214,7 @@ void ServerBridge::connectLink()
         link = tcp;
         connect(link, &DataSource::opened, this, [this] { setState(State::Connected); });
         connect(link, &DataSource::bytesReceived, this, [this](const QByteArray &data) {
-            if (m_config.allowCommands)
-                emit commandReceived(data);
+            handleIncoming(data);
         });
         connect(link, &DataSource::closed, this, [this] {
             if (m_config.enabled) {
@@ -233,6 +230,67 @@ void ServerBridge::connectLink()
     }
     if (m_config.upload != Config::Upload::Off)
         m_flush.start(m_config.intervalMs);
+}
+
+void ServerBridge::setRpcHandler(RpcHandler handler)
+{
+    m_rpcHandler = std::move(handler);
+}
+
+bool ServerBridge::parseRpcRequest(const QByteArray &data, QString *id, QString *tool, QJsonObject *arguments)
+{
+    const QByteArray trimmed = data.trimmed();
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}'))
+        return false;
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return false;
+    const QJsonObject obj = doc.object();
+    if (obj.value(QStringLiteral("velixRpc")).toInt() != 1)
+        return false;
+    const QString toolName = obj.value(QStringLiteral("tool")).toString().trimmed();
+    if (toolName.isEmpty())
+        return false;
+    if (id)
+        *id = obj.value(QStringLiteral("id")).toVariant().toString();
+    if (tool)
+        *tool = toolName;
+    if (arguments)
+        *arguments = obj.value(QStringLiteral("arguments")).toObject();
+    return true;
+}
+
+void ServerBridge::handleIncoming(const QByteArray &data)
+{
+    if (!m_config.allowCommands || data.isEmpty())
+        return;
+    QString id;
+    QString tool;
+    QJsonObject arguments;
+    if (m_rpcHandler && parseRpcRequest(data, &id, &tool, &arguments)) {
+        m_rpcHandler(tool, arguments, [this, id, tool](bool ok, const QString &output) {
+            sendReply(QJsonObject{
+                {QStringLiteral("velixRpcReply"), 1},
+                {QStringLiteral("id"), id},
+                {QStringLiteral("tool"), tool},
+                {QStringLiteral("ok"), ok},
+                {QStringLiteral("output"), output},
+            });
+        });
+        return;
+    }
+    emit commandReceived(data);
+}
+
+void ServerBridge::sendReply(const QJsonObject &reply)
+{
+    if (!m_link || !m_link->isOpen())
+        return;
+    const QByteArray bytes = QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n';
+    const qint64 written = m_link->write(bytes);
+    if (written > 0)
+        m_uploaded += written;
 }
 
 void ServerBridge::deviceBytesReceived(const QByteArray &data)

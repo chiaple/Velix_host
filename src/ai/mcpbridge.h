@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
@@ -13,9 +14,11 @@ class QTcpSocket;
 
 namespace Ai {
 
-// 本地 MCP(Model Context Protocol) Streamable HTTP 桥接服务：
-// 仅监听 127.0.0.1，将 Velix 内置 AI 的 ToolHost / defaultTools() 暴露给本机任意 MCP 客户端
-// （Antigravity、Claude Code、Cursor、Codex 等），让外部订阅 AI 可以直接读取实时数据并操控软件。
+// 本地 / 局域网远程控制与 MCP(Model Context Protocol) Streamable HTTP 桥接服务：
+//   - 默认仅监听 127.0.0.1；开启 allowLan 时监听 0.0.0.0（必须配置访问令牌）
+//   - POST /mcp：标准 MCP Streamable HTTP，供 Antigravity、Claude Code、Cursor 等外部 AI 接入
+//   - GET /：内置响应式 Web 控制台，手机 / 浏览器打开即可看实时通道、终端日志、发指令、运行流程
+//   - GET /api/snapshot & POST /api/tool：供 Web 控制台及后续远程 Velix 客户端复用的实时数据与控制接口
 // 属于 velixcore，不依赖 Widgets，便于在无界面单元测试里直接验证协议与权限拦截。
 class McpBridgeServer : public QObject
 {
@@ -28,18 +31,20 @@ public:
     {
         bool enabled = false;
         quint16 port = kDefaultPort;
+        bool allowLan = false;    // false = 仅 127.0.0.1；true = 0.0.0.0（局域网/内网穿透，必须设令牌）
         bool allowWrite = false;  // false = 仅只读工具；true = 允许写入配置与控制设备
         QString authToken;        // 非空时要求 HTTP Header 带 Authorization: Bearer <token>
 
         static Config load();
         void save() const;
-        QString endpointUrl(quint16 actualPort = 0) const;
+        QString endpointUrl(quint16 actualPort = 0, const QString &host = QStringLiteral("127.0.0.1")) const;
+        QString webUrl(quint16 actualPort = 0, const QString &host = QStringLiteral("127.0.0.1")) const;
     };
 
     explicit McpBridgeServer(QObject *parent = nullptr);
     ~McpBridgeServer() override;
 
-    // 每次调用工具时取最新的 ToolHost（主窗口里的各业务对象与回调）
+    // 每次调用工具或采集快照时取最新的 ToolHost（主窗口里的各业务对象与回调）
     void setHostProvider(std::function<ToolHost()> provider);
 
     Config config() const { return m_config; }
@@ -49,6 +54,9 @@ public:
     quint16 listeningPort() const;
     QString lastError() const { return m_lastError; }
     QString stateText() const;
+
+    // 列出本机活跃的非回环 IPv4 地址（用于设置页展示手机/局域网访问地址）
+    static QStringList localLanAddresses();
 
 signals:
     void stateChanged();
@@ -69,8 +77,11 @@ private:
     void stopListening();
     void onNewConnection();
     void onReadyRead(QTcpSocket *socket);
+    bool checkAuth(QTcpSocket *socket, const PendingRequest &req);
     void handleHttpRequest(QTcpSocket *socket, const PendingRequest &req);
     void handleMcpPost(QTcpSocket *socket, const PendingRequest &req);
+    void handleApiSnapshot(QTcpSocket *socket);
+    void handleApiTool(QTcpSocket *socket, const PendingRequest &req);
     void sendHttpResponse(QTcpSocket *socket, int statusCode, const QByteArray &statusText,
                           const QByteArray &body, const QByteArray &contentType = "application/json; charset=utf-8",
                           const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {});

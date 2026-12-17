@@ -110,6 +110,8 @@ qt_add_library(velixcore STATIC
     src/comm/recording.cpp
     src/comm/replaysource.h
     src/comm/replaysource.cpp
+    src/comm/remotevelixsource.h
+    src/comm/remotevelixsource.cpp
     src/comm/csvsource.h
     src/comm/csvsource.cpp
     src/comm/mqttcodec.h
@@ -660,6 +662,8 @@ qt_add_executable(appVelixHost
     src/ui/connection/networkpanels.cpp
     src/ui/connection/replaypanel.h
     src/ui/connection/replaypanel.cpp
+    src/ui/connection/remotevelixpanel.h
+    src/ui/connection/remotevelixpanel.cpp
     src/ui/connection/csvpanel.h
     src/ui/connection/csvpanel.cpp
     src/ui/connection/mqttpanel.h
@@ -775,6 +779,14 @@ qt_add_resources(appVelixHost "defaults"
     FILES
         assets/defaults/default.velix
         assets/defaults/airchico.json
+)
+
+# 内置远程控制网页(GET /)，代码里用 ":/web/remote.html" 读取
+qt_add_resources(appVelixHost "web"
+    PREFIX "/"
+    BASE assets
+    FILES
+        assets/web/remote.html
 )
 
 # 示例页面模板：「工作台」→「从模板新建页面」。代码里列 ":/templates/" 下的文件，按文件名排序
@@ -1516,6 +1528,7 @@ add_test(NAME tst_ai COMMAND tst_ai)
 
 qt_add_executable(tst_mcp tests/tst_mcp.cpp)
 target_link_libraries(tst_mcp PRIVATE velixcore Qt6::Network Qt6::Test)
+qt_add_resources(tst_mcp "tst_mcp_web" PREFIX "/" BASE assets FILES assets/web/remote.html)
 add_test(NAME tst_mcp COMMAND tst_mcp)
 
 qt_add_executable(tst_cloudfs tests/tst_cloudfs.cpp)

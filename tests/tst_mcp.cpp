@@ -5,10 +5,16 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTest>
 #include <QTimer>
 
 #include "ai/mcpbridge.h"
+#include "comm/remotevelixsource.h"
+#include "comm/serverbridge.h"
+#include "comm/streamdecoder.h"
+#include "data/channelstore.h"
 #include "data/commandstore.h"
 
 namespace {
@@ -75,6 +81,9 @@ private slots:
     void handshakeHealthAndReadOnlyList();
     void readAndWriteToolExecution();
     void bearerAuthAndErrorHandling();
+    void webConsoleAndRemoteApi();
+    void remoteVelixClientEndToEnd();
+    void serverBridgeStructuredRpc();
 };
 
 void TestMcp::handshakeHealthAndReadOnlyList()
@@ -234,6 +243,215 @@ void TestMcp::bearerAuthAndErrorHandling()
     const HttpReply badJson = sendRequest(nam, "POST", mcpUrl, "{broken", cfg.authToken);
     QCOMPARE(badJson.status, 400);
     QCOMPARE(QJsonDocument::fromJson(badJson.body).object().value("error").toObject().value("code").toInt(), -32700);
+}
+
+void TestMcp::webConsoleAndRemoteApi()
+{
+    Ai::McpBridgeServer server;
+
+    // 开放局域网但没设令牌应拒绝启动
+    Ai::McpBridgeServer::Config badLan;
+    badLan.enabled = true;
+    badLan.allowLan = true;
+    badLan.port = 0;
+    QVERIFY(!server.setConfig(badLan));
+    QVERIFY(!server.isListening());
+    QVERIFY(!server.lastError().isEmpty());
+
+    QString lastSent;
+    server.setHostProvider([&lastSent] {
+        Ai::ToolHost host;
+        host.readAppState = [] {
+            return QJsonObject{{QStringLiteral("connected"), true}, {QStringLiteral("connectionKind"), QStringLiteral("modbus")}};
+        };
+        host.readChannels = [] {
+            return QList<QPair<QString, double>>{{QStringLiteral("Speed"), 1500.5}};
+        };
+        host.readRecentTerminal = [](int) {
+            return QStringList{QStringLiteral("READY")};
+        };
+        host.sendToDevice = [&lastSent](const Command &cmd, QString *) {
+            lastSent = cmd.content;
+            return true;
+        };
+        return host;
+    });
+
+    Ai::McpBridgeServer::Config cfg;
+    cfg.enabled = true;
+    cfg.allowLan = true;
+    cfg.port = 0;
+    cfg.allowWrite = false;
+    cfg.authToken = QStringLiteral("lan-token-xyz");
+    QVERIFY(server.setConfig(cfg));
+    QVERIFY(server.isListening());
+
+    QNetworkAccessManager nam;
+    const quint16 port = server.listeningPort();
+
+    // GET / 返回内置 Web 控制台页面（无需鉴权即可加载登录壳）
+    const HttpReply page = sendRequest(nam, "GET", QUrl(cfg.webUrl(port)));
+    QCOMPARE(page.status, 200);
+    QVERIFY(page.body.contains("Velix 远程控制台"));
+
+    // GET /api/snapshot 未带令牌被拒，带正确令牌返回实时快照
+    const QUrl snapUrl(QStringLiteral("http://127.0.0.1:%1/api/snapshot").arg(port));
+    QCOMPARE(sendRequest(nam, "GET", snapUrl).status, 401);
+    const HttpReply snap = sendRequest(nam, "GET", snapUrl, {}, cfg.authToken);
+    QCOMPARE(snap.status, 200);
+    const QJsonObject snapJson = QJsonDocument::fromJson(snap.body).object();
+    QCOMPARE(snapJson.value("allowWrite").toBool(), false);
+    QCOMPARE(snapJson.value("channels").toArray().size(), 1);
+    QCOMPARE(snapJson.value("channels").toArray().first().toObject().value("name").toString(), QStringLiteral("Speed"));
+    QCOMPARE(snapJson.value("terminal").toArray().first().toString(), QStringLiteral("READY"));
+
+    // POST /api/tool 在只读模式下拒绝写操作(403)，开启写入后正常执行(200)
+    const QUrl toolUrl(QStringLiteral("http://127.0.0.1:%1/api/tool").arg(port));
+    const QByteArray sendPayload = QJsonDocument(QJsonObject{
+        {QStringLiteral("name"), QStringLiteral("send_command")},
+        {QStringLiteral("arguments"), QJsonObject{{QStringLiteral("data"), QStringLiteral("START")}}},
+    }).toJson(QJsonDocument::Compact);
+    QCOMPARE(sendRequest(nam, "POST", toolUrl, sendPayload, cfg.authToken).status, 403);
+    QVERIFY(lastSent.isEmpty());
+
+    cfg.allowWrite = true;
+    QVERIFY(server.setConfig(cfg));
+    const QUrl toolUrl2(QStringLiteral("http://127.0.0.1:%1/api/tool").arg(server.listeningPort()));
+    const HttpReply ok = sendRequest(nam, "POST", toolUrl2, sendPayload, cfg.authToken);
+    QCOMPARE(ok.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(ok.body).object().value("ok").toBool(), true);
+    QCOMPARE(lastSent, QStringLiteral("START"));
+}
+
+void TestMcp::remoteVelixClientEndToEnd()
+{
+    QString lastSent;
+    Ai::McpBridgeServer server;
+    server.setHostProvider([&lastSent] {
+        Ai::ToolHost host;
+        host.readAppState = [] { return QJsonObject{{QStringLiteral("connected"), true}}; };
+        host.readChannels = [] {
+            return QList<QPair<QString, double>>{{QStringLiteral("BusV"), 24.5}, {QStringLiteral("Temp"), 36.25}};
+        };
+        host.sendToDevice = [&lastSent](const Command &cmd, QString *) {
+            lastSent = cmd.content;
+            return true;
+        };
+        return host;
+    });
+
+    Ai::McpBridgeServer::Config cfg;
+    cfg.enabled = true;
+    cfg.port = 0;
+    cfg.allowWrite = true;
+    cfg.authToken = QStringLiteral("pair-token");
+    QVERIFY(server.setConfig(cfg));
+
+    const QString url = QStringLiteral("127.0.0.1:%1").arg(server.listeningPort());
+
+    // 错误令牌应触发 errorOccurred 且不打开
+    {
+        RemoteVelixSource badClient;
+        QString errMsg;
+        QObject::connect(&badClient, &DataSource::errorOccurred, [&](const QString &e) { errMsg = e; });
+        QVERIFY(badClient.open(url, QStringLiteral("wrong-token"), 50));
+        QTRY_VERIFY_WITH_TIMEOUT(!errMsg.isEmpty(), 3000);
+        QVERIFY(!badClient.isOpen());
+    }
+
+    // 正确令牌：拉取通道名与实时帧并送入 StreamDecoder -> ChannelStore，同时转发写指令
+    RemoteVelixSource client;
+    StreamDecoder decoder;
+    ChannelStore store;
+    QList<ChannelMeta> decodedMeta;
+    QObject::connect(&client, &DataSource::bytesReceived, &decoder, &StreamDecoder::feed);
+    QObject::connect(&decoder, &StreamDecoder::channelInfoReceived, &store, [&](const QList<ChannelMeta> &meta) {
+        decodedMeta = meta;
+    });
+    QObject::connect(&decoder, &StreamDecoder::framesDecoded, &store, &ChannelStore::appendFrames);
+
+    QString openErr;
+    QVERIFY2(client.open(url, cfg.authToken, 50, &openErr), qPrintable(openErr));
+    QTRY_VERIFY_WITH_TIMEOUT(client.isOpen(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(store.totalFrames() >= 1 && decodedMeta.size() == 2, 3000);
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(decodedMeta.at(0).name, QStringLiteral("BusV"));
+    QCOMPARE(decodedMeta.at(1).name, QStringLiteral("Temp"));
+    QVERIFY(qAbs(store.latestValue(0) - 24.5) < 0.01);
+    QVERIFY(qAbs(store.latestValue(1) - 36.25) < 0.01);
+
+    // 写入文本指令转发到远端设备
+    QVERIFY(client.write("W 40001 123\r\n") > 0);
+    QTRY_COMPARE_WITH_TIMEOUT(lastSent, QStringLiteral("W 40001 123\r\n"), 3000);
+
+    client.close();
+    QVERIFY(!client.isOpen());
+}
+
+void TestMcp::serverBridgeStructuredRpc()
+{
+    QTcpServer relay;
+    QVERIFY(relay.listen(QHostAddress::LocalHost, 0));
+    QTcpSocket *peer = nullptr;
+    QByteArray receivedFromBridge;
+    QObject::connect(&relay, &QTcpServer::newConnection, [&] {
+        peer = relay.nextPendingConnection();
+        QObject::connect(peer, &QTcpSocket::readyRead, [&] {
+            receivedFromBridge.append(peer->readAll());
+        });
+    });
+
+    ChannelStore store;
+    ServerBridge bridge(&store);
+    QByteArray rawForwarded;
+    QString rpcSent;
+    QObject::connect(&bridge, &ServerBridge::commandReceived, [&](const QByteArray &data) {
+        rawForwarded.append(data);
+    });
+    bridge.setRpcHandler([&rpcSent](const QString &tool, const QJsonObject &arguments, ServerBridge::RpcDone done) {
+        Ai::ToolHost host;
+        host.sendToDevice = [&rpcSent](const Command &cmd, QString *) {
+            rpcSent = cmd.content;
+            return true;
+        };
+        Ai::executeTool(Ai::ToolCall{QStringLiteral("rpc"), tool, arguments}, host,
+                        [done = std::move(done)](Ai::ToolResult res) { done(res.ok, res.output); });
+    });
+
+    ServerBridge::Config cfg;
+    cfg.enabled = true;
+    cfg.kind = ServerBridge::Config::Kind::Tcp;
+    cfg.host = QStringLiteral("127.0.0.1");
+    cfg.port = relay.serverPort();
+    cfg.upload = ServerBridge::Config::Upload::Off;
+    cfg.allowCommands = true;
+    bridge.setConfig(cfg);
+
+    QTRY_VERIFY_WITH_TIMEOUT(peer != nullptr && bridge.state() == ServerBridge::State::Connected, 3000);
+
+    // 1. 普通字节原样转发（向后兼容）
+    peer->write("AT\r\n");
+    peer->flush();
+    QTRY_COMPARE_WITH_TIMEOUT(rawForwarded, QByteArray("AT\r\n"), 3000);
+    QVERIFY(rpcSent.isEmpty());
+
+    // 2. 结构化 JSON RPC 执行工具并回传结果
+    const QByteArray rpcReq = QJsonDocument(QJsonObject{
+        {QStringLiteral("velixRpc"), 1},
+        {QStringLiteral("id"), QStringLiteral("r1")},
+        {QStringLiteral("tool"), QStringLiteral("send_command")},
+        {QStringLiteral("arguments"), QJsonObject{{QStringLiteral("data"), QStringLiteral("PING")}}},
+    }).toJson(QJsonDocument::Compact);
+    peer->write(rpcReq);
+    peer->flush();
+
+    QTRY_COMPARE_WITH_TIMEOUT(rpcSent, QStringLiteral("PING"), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(receivedFromBridge.contains('\n'), 3000);
+    const QJsonObject reply = QJsonDocument::fromJson(receivedFromBridge.trimmed()).object();
+    QCOMPARE(reply.value("velixRpcReply").toInt(), 1);
+    QCOMPARE(reply.value("id").toString(), QStringLiteral("r1"));
+    QCOMPARE(reply.value("tool").toString(), QStringLiteral("send_command"));
+    QCOMPARE(reply.value("ok").toBool(), true);
 }
 
 QTEST_GUILESS_MAIN(TestMcp)
