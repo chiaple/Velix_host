@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Velix 上位机 | 通用嵌入式调试与可视化平台</title>
-  <meta name="description" content="通用的嵌入式调试上位机：串口、网络、MQTT、SSH 收数据，实时波形和频谱，自由拼装的调试台，自动化流程，JavaScript 信号处理，CSV 导入导出。支持 macOS 和 Windows。">
+  <meta name="description" content="Velix 嵌入式调试上位机，支持串口、Modbus、CAN、实时波形、自动化测试、浏览器远程工作台和 MCP 接入。支持 macOS 和 Windows。">
   <link rel="icon" type="image/png" href="assets/favicon.png">
 
   <!-- Tailwind CSS CDN -->
@@ -265,6 +265,26 @@
       .story-step p { max-height: none; opacity: 1; }
       .statement .ch { color: #f5f5f7; }
     }
+  .brand img{background:#65ccff;padding:3px}.vx-hero,.vx-paths{display:grid;gap:24px}.vx-hero{grid-template-columns: .93fr 1.2fr;align-items:center;padding:clamp(54px,9vw,120px) 0;gap:4%}
+.vx-hero>*{min-width:0}.vx-kicker,.vx-paths small{font:600 12px/1.6 ui-monospace,monospace;letter-spacing:.1em;color:#70d6ff}
+.vx-hero h1{font-size:clamp(42px,5.1vw,68px);line-height:1.17;font-weight:800;letter-spacing:-.055em;margin:22px 0}
+.vx-hero h1 span{background:linear-gradient(110deg,#55e4db,#659bff 70%,#b99eff);background-clip:text;color:transparent}
+.vx-intro p,.vx-remote p{color:#abb7cc;line-height:1.85;max-width:48em}.vx-intro p{max-width:25em;font-size:17px}
+.vx-actions,.vx-row,.vx-knobs label,#vx-modes{display:flex;align-items:center;gap:12px}.vx-actions{margin:28px 0 14px;flex-wrap:wrap;font-size:14px;gap:18px}
+#hero-download{background:#3369ed;color:white;padding:13px 20px;border-radius:12px;font-weight:600}#hero-download:hover{background:#437ffc}
+#hero-meta,.vx-note{font-size:12px;color:#91a0b8}.vx-scope{background:#09111f;border:1px solid #334663;border-radius:20px;box-shadow:0 28px 100px #095eb92e;overflow:hidden;position:relative}
+.vx-row{padding:15px 20px;font-size:13px}.vx-row button{font:inherit;cursor:pointer;color:#ccdaef;padding:6px 12px;border:1px solid #314361;border-radius:8px;background:#132035}
+.vx-row button:hover,.vx-row button[aria-pressed=true]{background:#20428a;color:#fff;border-color:#5186fa}
+.vx-live{margin-right:auto;color:#57e4b6;font-size:12px}.vx-plot{height:clamp(220px,21vw,300px);background:#060c17;border-block:1px solid #1c2d46}
+#hero-canvas{display:block;width:100%;height:100%}.vx-values{font:12px monospace;color:#54e8dd}.vx-values span+span{color:#b7a1ff}
+.vx-values output{margin-left:auto;color:#fff}.vx-knobs{justify-content:space-between;border-top:1px solid #1c2d46;flex-wrap:wrap;color:#b3bfd1}
+#vx-modes{gap:5px}.vx-knobs input{width:108px;accent-color:#6096ff}.vx-remote{padding:56px 0;scroll-margin-top:54px;border-top:1px solid #253247}
+.vx-remote h2{font-weight:750;font-size:clamp(26px,3.2vw,42px);margin:10px 0 14px}.vx-paths{grid-template-columns:repeat(3,1fr);margin:30px 0 16px;gap:16px}
+.vx-paths article{border-radius:18px;padding:26px;background:linear-gradient(140deg,#111e32,#0a101b);border:1px solid #243652;transition:transform .25s,border-color .25s}
+.vx-paths article:hover{transform:translateY(-4px);border-color:#558ad7}.vx-paths article:nth-child(2) small{color:#66e3be}.vx-paths article:last-child small{color:#b7a1ff}
+.vx-paths h3{font-size:20px;font-weight:650;margin:18px 0 10px}.vx-paths p{font-size:14px}
+@media(max-width:860px){.vx-hero,.vx-paths{grid-template-columns:1fr;gap:22px}.vx-hero{padding:32px 0}.vx-hero h1{margin:14px 0}.vx-plot{height:190px}.vx-intro p{font-size:16px}.vx-row{padding:12px;gap:8px}.vx-knobs label{flex:1;min-width:130px}.vx-knobs input{flex:1;width:0}.vx-scope{border-radius:14px}.vx-actions{gap:12px}.vx-row button{padding:6px 9px}}
+@media(prefers-reduced-motion:reduce){.vx-paths article:hover{transform:none}}
   </style>
 </head>
 <body class="selection:bg-apple-glow selection:text-white">
@@ -281,12 +301,13 @@
       <span class="tracking-widest text-gradient-blue font-bold">VELIX</span>
     </a>
 
+    <a class="md:hidden text-sm text-blue-300" href="#download">下载 Velix ↓</a>
     <nav class="hidden md:flex items-center gap-8 text-xs font-medium text-gray-400">
       <a href="#features" class="hover:text-white transition-colors">功能</a>
+      <a href="#remote" class="hover:text-white transition-colors">远程调试</a>
       <a href="#connections" class="hover:text-white transition-colors">连接方式</a>
-      <a href="#upcoming" class="hover:text-white transition-colors">敬请期待</a>
       <a href="#download" class="hover:text-white transition-colors">下载</a>
-      <a id="nav-github" class="github-icon flex items-center gap-2 text-gray-300 hover:text-white transition-colors" href="#" target="_blank" rel="noopener" title="GitHub 源码">
+      <a id="nav-github" class="github-icon flex items-center gap-2 text-gray-300 hover:text-white transition-colors" href="#" target="_blank" rel="noopener" title="GitHub 发布页">
         <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
       </a>
     </nav>
@@ -295,85 +316,38 @@
 
 <main class="max-w-6xl mx-auto px-6">
 
-  <!-- Hero Product Reveal Section -->
-  <section class="hero pt-24 pb-16 text-center relative">
-    <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs text-blue-400 mb-8 backdrop-blur-lg animate-float-slow">
-      <span class="w-2 h-2 rounded-full bg-blue-400 animate-pulse"></span>
-      通用嵌入式调试上位机 · 重磅发布
+  <section class="vx-hero" aria-labelledby="intro">
+    <div class="vx-intro">
+      <a href="#remote" class="vx-kicker">VELIX &nbsp;/&nbsp; 0.14 &nbsp; · &nbsp; 远程工作台 ↗</a>
+      <h1 id="intro">设备在现场，<br><span>调试在手边。</span></h1>
+      <p>接上开发板，看波形、发指令、跑自动化流程。用手机或另一台电脑，也能接着调试。</p>
+      <div class="vx-actions" id="hero-actions">
+        <a id="hero-download" href="#download"><span id="hero-download-text">下载 Velix</span> ↓</a>
+        <a href="#remote">了解远程调试 →</a>
+      </div>
+      <div id="hero-meta">Windows · macOS</div>
     </div>
-
-    <h1 class="text-5xl sm:text-7xl font-extrabold tracking-tight mb-6 text-gradient-apple leading-tight">
-      重新定义<br><span class="text-gradient-blue">嵌入式调试体验</span>
-    </h1>
-
-    <p class="tagline text-lg sm:text-2xl text-gray-400 max-w-3xl mx-auto mb-10 font-light leading-relaxed">
-      接上设备，看实时波形与频谱，自动化下发命令。把专业调试台拼成你想要的极简姿态。
-    </p>
-
-    <div class="actions flex flex-wrap justify-center gap-5 mb-6" id="hero-actions">
-      <a class="btn primary group relative inline-flex items-center gap-3 px-8 py-4 rounded-full bg-blue-600 hover:bg-blue-500 text-white font-medium text-base shadow-2xl shadow-blue-500/30 hover:shadow-blue-500/50 hover:scale-105 active:scale-95 transition-all duration-300" id="hero-download" href="#download">
-        <svg class="w-5 h-5 transition-transform group-hover:translate-y-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
-        <span id="hero-download-text">免费下载</span>
-      </a>
-      <a class="btn inline-flex items-center gap-2 px-8 py-4 rounded-full apple-glass text-gray-300 font-medium text-base hover:text-white hover:border-gray-400 hover:scale-105 active:scale-95 transition-all" href="#features">
-        探索更多功能
-      </a>
-    </div>
-
-    <div class="meta text-xs text-gray-500 font-mono tracking-wider min-h-[1.5rem]" id="hero-meta">
-      macOS · Windows
-    </div>
-
-    <!-- 3D Spatial Interactive Hero Oscilloscope Display Card -->
-    <div class="perspective-container mt-16 mb-12">
-      <div id="spatial-card" class="hero-spatial-card apple-glass rounded-3xl overflow-hidden shadow-[0_50px_100px_-20px_rgba(0,0,0,0.9)] border border-white/15 relative transition-transform duration-200 ease-out">
-
-        <!-- Keynote Oscilloscope Header Bar -->
-        <div class="bg-black/80 px-5 py-3.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-4">
-          <div class="flex items-center gap-2">
-            <span class="w-3 h-3 rounded-full bg-red-500/80"></span>
-            <span class="w-3 h-3 rounded-full bg-yellow-500/80"></span>
-            <span class="w-3 h-3 rounded-full bg-green-500/80"></span>
-            <span class="ml-3 text-xs font-mono text-gray-400">Velix Real-time DSP Oscilloscope Visualizer</span>
-          </div>
-
-          <div class="flex items-center gap-4 text-xs font-mono">
-            <div class="flex items-center gap-2 bg-white/5 px-3 py-1 rounded-full border border-white/10">
-              <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
-              <span class="text-cyan-400">CH1: 50.0Hz Sine</span>
-            </div>
-            <div class="flex items-center gap-2 bg-white/5 px-3 py-1 rounded-full border border-white/10 hidden sm:flex">
-              <span class="w-2 h-2 rounded-full bg-purple-400"></span>
-              <span class="text-purple-400">CH2: FFT Spectrum</span>
-            </div>
-            <button id="toggle-wave-type" class="px-3 py-1 rounded-full bg-blue-500/20 hover:bg-blue-500/40 text-blue-300 border border-blue-400/30 transition-all active:scale-95">
-              信号模式: <span id="wave-mode-label">双通道正弦 + 频谱</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Live Interactive Canvas -->
-        <div class="relative w-full h-[360px] sm:h-[480px] bg-black">
-          <canvas id="hero-canvas" class="w-full h-full block cursor-crosshair"></canvas>
-
-          <noscript>
-            <picture>
-              <source srcset="assets/screenshot-light.png" media="(prefers-color-scheme: light)">
-              <img src="assets/screenshot-dark.png" class="w-full h-auto" alt="Velix 主界面：实时波形、频谱、仪表、命令行">
-            </picture>
-          </noscript>
-
-          <!-- Floating Spatial Telemetry HUD Overlay -->
-          <div class="absolute bottom-6 right-6 backdrop-blur-2xl bg-black/70 px-4 py-2 rounded-2xl border border-white/10 text-xs font-mono text-gray-300 flex items-center gap-4 shadow-2xl pointer-events-none">
-            <span>Freq: <strong class="text-blue-400" id="live-freq">50.0 Hz</strong></span>
-            <span>Vpp: <strong class="text-cyan-400">3.3 V</strong></span>
-            <span>Sampling: <strong class="text-emerald-400">2.4 kS/s</strong></span>
-            <span>Scroll Shift: <strong class="text-purple-400" id="scroll-hud">0%</strong></span>
-          </div>
-        </div>
-
+    <div class="vx-scope">
+      <div class="vx-row"><strong>示波器</strong><span class="vx-live" id="vx-live">模拟数据</span><button id="vx-pause" type="button">暂停</button></div>
+      <div class="vx-plot"><canvas id="hero-canvas" aria-label="双通道模拟信号，横轴为时间"></canvas></div>
+      <div class="vx-row vx-values"><span>● CH0 &nbsp;输入</span><span>● CH1 &nbsp;响应</span><output id="vx-freq">50 Hz</output></div>
+      <div class="vx-row vx-knobs">
+        <div id="vx-modes" role="group" aria-label="输入信号"><button aria-pressed="true">正弦</button><button aria-pressed="false">方波</button><button aria-pressed="false">三角波</button></div>
+        <label>频率 <input type="range" min="10" max="100" value="50" step="5" aria-label="模拟频率（Hz）" id="vx-range"></label>
       </div>
     </div>
+  </section>
+
+  <section id="remote" class="vx-remote">
+    <div class="vx-kicker">V0.14.0 &nbsp; / &nbsp; 远程调试</div>
+    <h2>一台设备，三种接入方式</h2>
+    <p>现场电脑连接下位机，在「设置 → 远程控制」启用服务。跨设备访问时，选择局域网 IP 并设置令牌。</p>
+    <div class="vx-paths">
+      <article><small>01 &nbsp; / &nbsp; WEB</small><h3>手机扫码看波形</h3><p>用同一局域网的手机扫描二维码，单独输入令牌。浏览器加载完整工作台，无需安装客户端。</p></article>
+      <article><small>02 &nbsp; / &nbsp; DESKTOP</small><h3>两台电脑同步调试</h3><p>在另一台电脑选择「远程 Velix」，按帧号接收连续采样。切换到远端页面，拖动控件时两端同步，本地布局独立保留。</p></article>
+      <article><small>03 &nbsp; / &nbsp; MCP</small><h3>让 AI 读取现场数据</h3><p>复制 MCP 配置到受信任的客户端，查询实时通道与终端日志。默认只读，需要控制设备时再开启写入。</p></article>
+    </div>
+    <p class="vx-note">远程功能需要 v0.14.0 或更高版本。可在远程控制页面查看最近 30 秒活跃的客户端。</p>
   </section>
 
   <!-- 钉住的分段展示：往下滚，左边的文字一条条切换，右边的画面跟着变 -->
@@ -462,7 +436,7 @@
   <!-- Features Section -->
   <section id="features" class="py-24">
     <div class="text-center mb-20">
-      <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">极致功能。全能调校。</h2>
+      <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">从采集到回放</h2>
       <p class="lead text-gray-400 max-w-2xl mx-auto font-light text-lg">
         从看波形到批量烧录，调板子常做的事，全收录在一个优雅的窗口里。
       </p>
@@ -745,7 +719,7 @@
   <!-- Connections Section -->
   <section id="connections" class="py-20 scroll-reveal">
     <div class="text-center mb-16">
-      <h2 class="text-4xl font-extrabold tracking-tight mb-4 text-gradient-apple">广泛兼容。无缝串联。</h2>
+      <h2 class="text-4xl font-extrabold tracking-tight mb-4 text-gradient-apple">连接你的设备</h2>
       <p class="lead text-gray-400 max-w-xl mx-auto font-light text-base">
         工具栏切换连接类型，波形、命令行与自动化流程无缝兼容所有接口。
       </p>
@@ -758,50 +732,33 @@
       <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">UDP Single/Multicast</span>
       <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">WebSocket</span>
       <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">MQTT</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">Modbus RTU / TCP</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">CAN 总线</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">J-Link RTT</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">远程 Velix</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">CSV 文件</span>
       <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">SSH Terminal</span>
       <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">离线录制回放</span>
       <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">内置测试数据源</span>
 
-      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">蓝牙 BLE (敬请期待)</span>
-      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">CAN 总线 (敬请期待)</span>
-      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">Modbus RTU/TCP (敬请期待)</span>
-      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">USB HID (敬请期待)</span>
-      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">J-Link RTT (敬请期待)</span>
     </div>
   </section>
 
   <!-- Upcoming Section -->
   <section id="upcoming" class="py-24 scroll-reveal">
     <div class="text-center mb-20">
-      <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">敬请期待。演进不息。</h2>
+      <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">开发计划</h2>
       <p class="lead text-gray-400 max-w-xl mx-auto font-light text-lg">
-        即将发布的革新特性。每一个新功能的完成，都将推进行业效率边界。
+        以下功能仍在规划中，具体以发布说明为准。
       </p>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
-        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">SDK Roadmap</span>
-        <h3 class="text-lg font-bold mb-2 pr-20 text-white">控件插件 SDK</h3>
-        <p class="text-gray-400 text-sm leading-relaxed font-light">开放全套 C++ 控件 API 与样例程序，任何开发者均可编译原生 UI 控件扩展，丰富社区生态。</p>
-      </div>
 
       <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
         <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Wireless</span>
         <h3 class="text-lg font-bold mb-2 pr-20 text-white">蓝牙 BLE</h3>
         <p class="text-gray-400 text-sm leading-relaxed font-light">扫描并无缝绑定低功耗蓝牙设备，实时订阅 Characteristic 接收波形或写入调参指令。</p>
-      </div>
-
-      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
-        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Automotive</span>
-        <h3 class="text-lg font-bold mb-2 pr-20 text-white">CAN 总线</h3>
-        <p class="text-gray-400 text-sm leading-relaxed font-light">对接 USB-CAN 适配器，解包 CANopen / J1939 报文，直接解析为可视化物理信号波形。</p>
-      </div>
-
-      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
-        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Industrial</span>
-        <h3 class="text-lg font-bold mb-2 pr-20 text-white">Modbus RTU / TCP</h3>
-        <p class="text-gray-400 text-sm leading-relaxed font-light">主站模式下自动轮询保持寄存器，读取工业传感器数据并实时绘制多曲线走势。</p>
       </div>
 
       <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
@@ -811,28 +768,11 @@
       </div>
 
       <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
-        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Debugger</span>
-        <h3 class="text-lg font-bold mb-2 pr-20 text-white">J-Link RTT 与内存直读</h3>
-        <p class="text-gray-400 text-sm leading-relaxed font-light">通过 SWD 调试通道高速抓取 RTT 动态日志；载入 ELF 符号表后直接按变量名监控内存。</p>
-      </div>
-
-      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
-        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Cloud</span>
-        <h3 class="text-lg font-bold mb-2 pr-20 text-white">数据上传服务器</h3>
-        <p class="text-gray-400 text-sm leading-relaxed font-light">把实时波形与日志转发到自己的服务器，异地查看、长期存档；也能经服务器远程接收数据、下发命令。</p>
-      </div>
-
-      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
         <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Cross-Platform</span>
         <h3 class="text-lg font-bold mb-2 pr-20 text-white">Linux 版</h3>
         <p class="text-gray-400 text-sm leading-relaxed font-light">原生构建 AppImage 独立软件包，开箱即用无缝支持 Ubuntu、Arch 等常见发行版。</p>
       </div>
 
-      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
-        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Mobile</span>
-        <h3 class="text-lg font-bold mb-2 pr-20 text-white">移动轻量版</h3>
-        <p class="text-gray-400 text-sm leading-relaxed font-light">率先支持 Android：通过 Wi-Fi/网络或蓝牙轻松查看离线波形与快捷控制下发。</p>
-      </div>
     </div>
   </section>
 
@@ -938,7 +878,7 @@
   <div class="max-w-6xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4">
     <span>Velix 上位机 · 基于 Qt 6 和 C++ 卓越驱动</span>
     <div class="footer-links flex items-center gap-8">
-      <a id="footer-github" href="#" target="_blank" rel="noopener" class="hover:text-gray-300 transition-colors">GitHub 源码</a>
+      <a id="footer-github" href="#" target="_blank" rel="noopener" class="hover:text-gray-300 transition-colors">GitHub 发布页</a>
       <a id="all-releases" href="#" class="hover:text-gray-300 transition-colors">所有历史版本与 Changelog</a>
     </div>
   </div>
@@ -1050,35 +990,6 @@
           });
 
   // -------------------------------------------------------------
-  // Apple-Style Smooth Scroll-Driven Animations & 3D Spatial Transforms
-  // -------------------------------------------------------------
-  const spatialCard = document.getElementById('spatial-card');
-  const scrollHud = document.getElementById('scroll-hud');
-
-  let scrollProgress = 0;
-
-  function handleScrollAnimations() {
-    const scrollY = window.scrollY || window.pageYOffset;
-    const windowH = window.innerHeight;
-
-    // Calculate scroll ratio relative to hero height
-    scrollProgress = Math.min(Math.max(scrollY / (windowH * 0.8), 0), 1);
-
-    if (spatialCard) {
-      // Apple Keynote dynamic scale & 3D tilt interaction on scroll
-      const rotateX = (1 - scrollProgress) * 12; // Starts tilted, flattens as you scroll down
-      const scale = 0.92 + (scrollProgress * 0.08); // Scales up smoothly from 0.92 to 1.0
-      const opacity = 0.6 + (scrollProgress * 0.4);
-
-      spatialCard.style.transform = `rotateX(${rotateX}deg) scale(${scale})`;
-      spatialCard.style.opacity = opacity;
-    }
-
-    if (scrollHud) {
-      scrollHud.textContent = `${Math.round(scrollProgress * 100)}%`;
-    }
-  }
-
   // ---- 钉住的分段展示、大字点亮：都按"这一段滚到了百分之几"来算 ----
   // 页面上有两组(#story、#workbench)，每组各算各的
   const stories = [...document.querySelectorAll('.story')].map(section => ({
@@ -1212,14 +1123,14 @@
     scrollQueued = true;
     requestAnimationFrame(() => {
       scrollQueued = false;
-      handleScrollAnimations();
+
       stories.forEach(updateStory);
       updateStatement();
     });
   }
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll);
-  handleScrollAnimations();
+
   stories.forEach(updateStory);
   updateStatement();
 
@@ -1274,125 +1185,63 @@
   });
 
   // -------------------------------------------------------------
-  // Apple Live DSP Waveform & Spectrum Visualizer Canvas Engine
-  // -------------------------------------------------------------
-  (function initOscilloscopeCanvas() {
-    const canvas = document.getElementById('hero-canvas');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-
-    let waveMode = 0;
-    const modeBtn = document.getElementById('toggle-wave-type');
-    const modeLabel = document.getElementById('wave-mode-label');
-    const freqLabel = document.getElementById('live-freq');
-
-    const modes = [
-      { name: '双通道正弦 + 频谱', freq: '50.0 Hz' },
-      { name: '方波响应 + 噪声', freq: '100.0 Hz' },
-      { name: '扫频调制与 FFT 谐波', freq: '142.8 Hz' }
-    ];
-
-    if (modeBtn) {
-      modeBtn.addEventListener('click', () => {
-        waveMode = (waveMode + 1) % modes.length;
-        modeLabel.textContent = modes[waveMode].name;
-        freqLabel.textContent = modes[waveMode].freq;
-      });
+(() => {
+  const el = id => document.getElementById(id);
+  const canvas = el('hero-canvas'), ctx = canvas.getContext('2d');
+  const pause = el('vx-pause'), range = el('vx-range');
+  let mode=0, phase=0, last=0, frame=0, visible=true;
+  let paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function draw() {
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if (!w || !h) return;
+    const scale=Math.min(devicePixelRatio || 1, 2);
+    if (canvas.width!==Math.round(w*scale)||canvas.height!==Math.round(h*scale)) {
+      canvas.width=Math.round(w*scale); canvas.height=Math.round(h*scale);
     }
-
-    function resizeCanvas() {
-      const rect = canvas.parentElement.getBoundingClientRect();
-      canvas.width = rect.width * (window.devicePixelRatio || 1);
-      canvas.height = rect.height * (window.devicePixelRatio || 1);
+    ctx.setTransform(scale,0,0,scale,0,0);
+    ctx.clearRect(0,0,w,h);
+    for(let i=0;i<=10;i++){
+      ctx.fillStyle=i===5?'#354965':'#17243a';
+      ctx.fillRect(Math.round(i*w/10),0,1,h);
+      ctx.fillRect(0,Math.round(i*h/10),w,1);
     }
-    resizeCanvas();
-    window.addEventListener('resize', resizeCanvas);
-
-    let t = 0;
-    function renderLoop() {
-      // Dynamic speed based on scroll speed ratio
-      t += 0.025 + (scrollProgress * 0.03);
-      const w = canvas.width;
-      const h = canvas.height;
-      const cy = h / 2;
-
-      ctx.fillStyle = '#050508';
-      ctx.fillRect(0, 0, w, h);
-
-      // Grid lines
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-      ctx.lineWidth = 1;
-      const gridStepX = w / 12;
-      const gridStepY = h / 8;
-
-      for (let x = 0; x < w; x += gridStepX) {
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-      }
-      for (let y = 0; y < h; y += gridStepY) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-      }
-
-      // Mid Zero Line
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-      ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
-
-      // Oscilloscope Wave 1: Cyan High Frequency Sine Signal
-      ctx.shadowBlur = 15;
-      ctx.shadowColor = '#2997ff';
-      ctx.strokeStyle = '#2997ff';
-      ctx.lineWidth = 3 * (window.devicePixelRatio || 1);
-      ctx.beginPath();
-
-      const scrollFreqMultiplier = 1 + (scrollProgress * 1.5);
-
-      for (let x = 0; x < w; x++) {
-        const normX = x / w;
-        let y = cy;
-
-        if (waveMode === 0) {
-          y += Math.sin(normX * 14 * scrollFreqMultiplier + t) * (h * 0.24) + (Math.random() - 0.5) * 4;
-        } else if (waveMode === 1) {
-          const sq = Math.sin(normX * 10 * scrollFreqMultiplier + t) > 0 ? 1 : -1;
-          y += sq * (h * 0.22) + (Math.random() - 0.5) * 8;
-        } else {
-          y += Math.sin(normX * (6 + normX * 30 * scrollFreqMultiplier) + t) * (h * 0.25);
-        }
-
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-
-      // Oscilloscope Wave 2: Purple Secondary Signal
-      ctx.shadowBlur = 10;
-      ctx.shadowColor = '#bf5af2';
-      ctx.strokeStyle = 'rgba(191, 90, 242, 0.75)';
-      ctx.lineWidth = 2 * (window.devicePixelRatio || 1);
-      ctx.beginPath();
-
-      for (let x = 0; x < w; x += 2) {
-        const normX = x / w;
-        let y = cy + Math.cos(normX * 18 * scrollFreqMultiplier - t * 1.4) * (h * 0.16);
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-
-      // FFT Frequency Spectrum Bars (Bottom Layer)
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = 'rgba(41, 151, 255, 0.18)';
-      const barCount = 40;
-      const barWidth = w / barCount;
-      for (let i = 0; i < barCount; i++) {
-        const barHeight = Math.abs(Math.sin(i * 0.3 + t * 1.5)) * (h * 0.22) * (1 + scrollProgress * 0.5);
-        ctx.fillRect(i * barWidth + 2, h - barHeight, barWidth - 4, barHeight);
-      }
-
-      requestAnimationFrame(renderLoop);
+    const TAU=Math.PI*2, f=+range.value;
+    const input=[], response=[];
+    let y=0;
+    for(let x=-w;x<=w;x++){
+      const t=TAU*f*.08*x/w-phase, s=Math.sin(t);
+      const v=mode===0?s:mode===1?Math.sign(s):2*Math.asin(s)/Math.PI;
+      y+=(v-y)*(1-Math.exp(-40/w));
+      if(x>=0){input.push(v);response.push(y)}
     }
-
-    renderLoop();
-  })();
+    for (const [values,color] of [[input,'#54e8dd'],[response,'#ad90ff']]){
+      ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2;ctx.shadowColor=color;ctx.shadowBlur=6;
+      values.forEach((v,x)=>ctx.lineTo(x,h*(.5-.32*v)));ctx.stroke();ctx.shadowBlur=0;
+    }
+    ctx.fillStyle='#91a5c6';ctx.font='11px monospace';ctx.fillText('8 ms/div',12,h-12);
+    el('vx-freq').textContent=f+' Hz';
+  }
+  function tick(now){
+    if(now-last>=30){phase+=Math.min(64,now-last)*.002;last=now;draw()}
+    frame=requestAnimationFrame(tick);
+  }
+  function refresh(){
+    cancelAnimationFrame(frame);draw();
+    pause.textContent=paused?'继续':'暂停';
+    el('vx-live').textContent=paused?'模拟已暂停':'模拟数据';
+    if(visible&&!paused&&!document.hidden) frame=requestAnimationFrame(tick);
+  }
+  pause.onclick=()=>{paused=!paused;refresh()};
+  range.oninput=draw;
+  const buttons=el('vx-modes').querySelectorAll('button');
+  buttons.forEach((btn,i)=>btn.onclick=()=>{
+    mode=i;buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));draw();
+  });
+  new ResizeObserver(draw).observe(canvas);
+  new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;refresh()}).observe(canvas);
+  document.addEventListener('visibilitychange',refresh);
+  refresh();
+})();
 </script>
 </body>
 </html>
