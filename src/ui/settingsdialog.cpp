@@ -940,9 +940,34 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
     mcpStatus->setProperty("role", "hint");
     mcpStatus->setWordWrap(true);
 
+    auto *lanBox = new QComboBox(widget);
+    lanBox->setToolTip(tr("仅用于打开和复制地址，不限制服务监听的网卡。所选地址不可用时自动回退。"));
+    auto *refreshLan = new QPushButton(tr("刷新"), widget);
+    auto *lanRow = new QHBoxLayout;
+    lanRow->addWidget(lanBox, 1);
+    lanRow->addWidget(refreshLan);
+    auto fillLan = [lanBox](const QString &selected) {
+        QStringList labels;
+        const auto ips = Ai::McpBridgeServer::localLanAddresses(&labels);
+        lanBox->clear();
+        lanBox->addItem(ips.isEmpty() ? tr("自动 · 仅本机") : tr("自动 · %1 (%2)").arg(ips.first(), labels.first()), QString());
+        for (int i = 0; i < ips.size(); ++i)
+            lanBox->addItem(QStringLiteral("%1 (%2)").arg(ips.at(i), labels.at(i)), ips.at(i));
+        if (!selected.isEmpty() && !ips.contains(selected))
+            lanBox->addItem(tr("%1 不可用 · 暂用自动").arg(selected), selected);
+        lanBox->setCurrentIndex(lanBox->findData(selected));
+    };
+    fillLan(currentMcp.lanIp);
+    lanBox->setEnabled(currentMcp.allowLan);
+    refreshLan->setEnabled(currentMcp.allowLan);
+    connect(mcpAllowLan, &QCheckBox::toggled, lanBox, &QWidget::setEnabled);
+    connect(mcpAllowLan, &QCheckBox::toggled, refreshLan, &QWidget::setEnabled);
+    connect(refreshLan, &QPushButton::clicked, widget, [=] { fillLan(lanBox->currentData().toString()); });
+
     auto readMcpConfig = [=]() -> Ai::McpBridgeServer::Config {
         Ai::McpBridgeServer::Config cfg;
         cfg.enabled = mcpEnabled->isChecked();
+        cfg.lanIp = lanBox->currentData().toString();
         cfg.allowLan = mcpAllowLan->isChecked();
         cfg.port = quint16(mcpPort->value());
         cfg.allowWrite = mcpAllowWrite->isChecked();
@@ -951,12 +976,7 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
     };
 
     auto preferredHost = [](const Ai::McpBridgeServer::Config &cfg) -> QString {
-        if (cfg.allowLan) {
-            const QStringList ips = Ai::McpBridgeServer::localLanAddresses();
-            if (!ips.isEmpty())
-                return ips.first();
-        }
-        return QStringLiteral("127.0.0.1");
+        return cfg.preferredHost(Ai::McpBridgeServer::localLanAddresses());
     };
 
     auto *openWebBtn = new QPushButton(tr("打开网页控制台"), widget);
@@ -970,9 +990,9 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
     auto *copyFeedback = new QLabel(widget);
     copyFeedback->setProperty("role", "hint");
 
-    connect(openWebBtn, &QPushButton::clicked, widget, [readMcpConfig] {
+    connect(openWebBtn, &QPushButton::clicked, widget, [readMcpConfig, preferredHost] {
         const auto cfg = readMcpConfig();
-        QDesktopServices::openUrl(QUrl(cfg.webUrl()));
+        QDesktopServices::openUrl(QUrl(cfg.webUrl(0, preferredHost(cfg))));
     });
     connect(copyWebBtn, &QPushButton::clicked, widget, [readMcpConfig, preferredHost, copyFeedback] {
         const auto cfg = readMcpConfig();
@@ -1013,6 +1033,7 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
 
     mcpForm->addRow(QString(), mcpEnabled);
     mcpForm->addRow(QString(), mcpAllowLan);
+    mcpForm->addRow(tr("局域网 IP"), lanRow);
     mcpForm->addRow(tr("监听端口"), mcpPort);
     mcpForm->addRow(tr("权限"), mcpAllowWrite);
     mcpForm->addRow(tr("访问令牌"), tokenRow);

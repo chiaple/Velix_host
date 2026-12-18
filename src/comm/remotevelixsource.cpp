@@ -144,7 +144,7 @@ void RemoteVelixSource::poll()
     QUrl url = m_baseUrl;
     url.setPath(QStringLiteral("/api/snapshot"));
     QUrlQuery query;
-    if (m_mirror) {
+    {
         query.addQueryItem("samples", "1");
         if (m_nextFrame >= 0) {
             query.addQueryItem("session", m_deviceSession);
@@ -251,9 +251,16 @@ void RemoteVelixSource::handleSnapshotReply(QNetworkReply *reply)
     // 1. 通道头(#CH / #DT)与实时采样帧(JustFloat)
     const QJsonArray channels = snap.value(QStringLiteral("channels")).toArray();
     const auto waveform = snap.value("waveform").toObject();
-    const bool waitingForData = m_mirror && waveform.value("totalFrames").toInteger(-1) == 0;
+    const bool waitingForData = waveform.value("totalFrames").toInteger(-1) == 0;
     bool catchUp = false;
-    if (m_mirror && waveform.contains("samplesF32LE")) {
+    if (!m_mirror) {
+        const auto session = snap.value("state").toObject().value("connection").toObject().value("session").toString();
+        if (session != m_deviceSession) {
+            m_deviceSession = session;
+            m_nextFrame = -1;
+        }
+    }
+    if (waveform.contains("samplesF32LE")) {
         const qint64 first = waveform.value("firstFrame").toInteger(-1);
         const int count = waveform.value("count").toInt(-1);
         const qint64 total = waveform.value("totalFrames").toInteger(-1);
@@ -312,7 +319,10 @@ void RemoteVelixSource::handleSnapshotReply(QNetworkReply *reply)
         termLines.append(v.toString());
     emitTerminalDiff(termLines);
 
-    const int remaining = int(qMax<qint64>(10, m_intervalMs - m_cycleClock.elapsed()));
+    const bool dragging = (m_dragActivity.isValid() && m_dragActivity.elapsed() < 250)
+                          || !snap.value("workspace").toObject().value("dragPreview").toObject().isEmpty();
+    const int period = dragging ? qMin(32, m_intervalMs) : m_intervalMs;
+    const int remaining = int(qMax<qint64>(10, period - m_cycleClock.elapsed()));
     m_pollTimer->start(catchUp ? 0 : remaining);
 }
 
@@ -394,7 +404,9 @@ void RemoteVelixSource::callTool(const QString &name, const QJsonObject &args,
         req.setRawHeader("Authorization", "Bearer " + m_authToken.toUtf8());
 
     QNetworkReply *reply = m_nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, name, done = std::move(done)] {
+    const bool preview = args.value("action").toString() == "preview_drag";
+    if (preview) m_dragActivity.start();
+    connect(reply, &QNetworkReply::finished, this, [this, reply, name, preview, done = std::move(done)] {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         const QString errStr = reply->errorString();
@@ -403,7 +415,7 @@ void RemoteVelixSource::callTool(const QString &name, const QJsonObject &args,
         const auto obj = QJsonDocument::fromJson(body).object();
         const bool ok = err == QNetworkReply::NoError && status == 200 && obj.value("ok").toBool();
         // 避免把写入前发出的轮询结果套回刚提交的布局或连接参数。
-        if (ok && m_pollReply && (name == "manage_workspace_tile" || name == "control_connection" || name == "control_automation"))
+        if (ok && !preview && m_pollReply && (name == "manage_workspace_page" || name == "manage_workspace_tile" || name == "control_connection" || name == "control_automation"))
             m_pollReply->setProperty("beforeWrite", true);
         done(ok, obj.value("output").toString(ok ? QString() : errStr));
     });

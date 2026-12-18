@@ -83,15 +83,34 @@ class TestMcp : public QObject
     Q_OBJECT
 
 private slots:
+    void lanHostSelection();
     void handshakeHealthAndReadOnlyList();
     void readAndWriteToolExecution();
     void bearerAuthAndErrorHandling();
     void webConsoleAndRemoteApi();
     void remoteVelixClientEndToEnd();
     void mirrorKeepsSessionBetweenDevices();
+    void mirrorTransfersContiguousSamples_data();
     void mirrorTransfersContiguousSamples();
     void serverBridgeStructuredRpc();
 };
+
+void TestMcp::lanHostSelection()
+{
+    Ai::McpBridgeServer::Config cfg;
+    const QStringList ips{QStringLiteral("192.168.1.23"), QStringLiteral("172.18.0.1")};
+    QCOMPARE(cfg.preferredHost(ips), QStringLiteral("127.0.0.1"));
+    cfg.allowLan = true;
+    QCOMPARE(cfg.preferredHost(ips), ips.first());
+    cfg.lanIp = ips.last();
+    QCOMPARE(cfg.preferredHost(ips), ips.last());
+    QCOMPARE(cfg.preferredHost({ips.first()}), ips.first());
+    QCOMPARE(cfg.preferredHost({}), QStringLiteral("127.0.0.1"));
+    QStringList labels;
+    const auto local = Ai::McpBridgeServer::localLanAddresses(&labels);
+    QCOMPARE(local.size(), labels.size());
+    qInfo() << "LAN order:" << labels << local;
+}
 
 void TestMcp::handshakeHealthAndReadOnlyList()
 {
@@ -322,13 +341,15 @@ void TestMcp::webConsoleAndRemoteApi()
     QNetworkAccessManager nam;
     const quint16 port = server.listeningPort();
 
-    // GET / 返回内置 Web 控制台页面，GET /lite 始终返回轻量 HTML 版
+    QTemporaryDir missing;
+    QVERIFY(missing.isValid());
+    server.setWasmDir(missing.path());
     const HttpReply page = sendRequest(nam, "GET", QUrl(cfg.webUrl(port)));
-    QCOMPARE(page.status, 200);
-    QVERIFY(page.body.contains("Velix 远程控制台"));
+    QCOMPARE(page.status, 503);
+    QVERIFY(page.body.contains("VELIX_WASM_DIR"));
     const HttpReply lite = sendRequest(nam, "GET", QUrl(QStringLiteral("http://127.0.0.1:%1/lite").arg(port)));
-    QCOMPARE(lite.status, 200);
-    QVERIFY(lite.body.contains("Velix 远程控制台"));
+    QCOMPARE(lite.status, 404);
+    QCOMPARE(sendRequest(nam, "GET", QUrl(cfg.webUrl(port)).resolved(QUrl("/lite.html"))).status, 404);
 
     // GET /api/config-bundle 需鉴权并返回桌面配置快照
     const QUrl cfgUrl(QStringLiteral("http://127.0.0.1:%1/api/config-bundle").arg(port));
@@ -348,9 +369,20 @@ void TestMcp::webConsoleAndRemoteApi()
         QVERIFY(f2.open(QIODevice::WriteOnly));
         f2.write("window.Velix_entry = () => {};");
     }
+    QFile stale(fakeWasm.filePath(QStringLiteral("lite.html")));
+    QVERIFY(stale.open(QIODevice::WriteOnly));
+    stale.write("old");
+    stale.close();
     server.setWasmDir(fakeWasm.path());
+    QCOMPARE(sendRequest(nam, "GET", QUrl(cfg.webUrl(port))).status, 503);
+    QFile loader(fakeWasm.filePath(QStringLiteral("qtloader.js")));
+    QVERIFY(loader.open(QIODevice::WriteOnly));
+    loader.write("// loader");
+    loader.close();
     const HttpReply wasmIndex = sendRequest(nam, "GET", QUrl(cfg.webUrl(port)));
     QCOMPARE(wasmIndex.status, 200);
+    QCOMPARE(sendRequest(nam, "GET", QUrl(cfg.webUrl(port)).resolved(QUrl("/lite.html"))).status, 404);
+    QVERIFY(!wasmIndex.body.contains("/lite"));
     QVERIFY(wasmIndex.body.contains("Velix 远程控制台"));
     QVERIFY(wasmIndex.body.contains("Velix.js"));
     const HttpReply wasmBin = sendRequest(nam, "GET", QUrl(QStringLiteral("http://127.0.0.1:%1/Velix.wasm").arg(port)));
@@ -469,6 +501,13 @@ void TestMcp::remoteVelixClientEndToEnd()
     QVERIFY(!client.isOpen());
 }
 
+void TestMcp::mirrorTransfersContiguousSamples_data()
+{
+    QTest::addColumn<bool>("webMirror");
+    QTest::newRow("desktop") << false;
+    QTest::newRow("web") << true;
+}
+
 void TestMcp::mirrorTransfersContiguousSamples()
 {
     ChannelStore desktop(5000), browser(5000);
@@ -491,7 +530,8 @@ void TestMcp::mirrorTransfersContiguousSamples()
     cfg.port = 0;
     QVERIFY(server.setConfig(cfg));
     RemoteVelixSource mirror;
-    mirror.setMirrorMode(true);
+    QFETCH(bool, webMirror);
+    mirror.setMirrorMode(webMirror);
     int batches = 0;
     connect(&mirror, &RemoteVelixSource::mirrorSamples, this,
             [&](qint64 first, const QJsonArray &channels, const QList<float> &samples, double dt) {

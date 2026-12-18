@@ -14,7 +14,7 @@
 - **通信与安全**：
   - 仅本机（`127.0.0.1`）或局域网（`0.0.0.0`），局域网与外网（配合 Tailscale / FRP / Cloudflare Tunnel）强制 Bearer 令牌鉴权。
   - 只读 / 可写入两档权限，统一经由 `Ai::executeTool()` 与 `Ai::toolRequiresApproval()` 校验。
-- **前端界面（`assets/web/remote.html` 及后续模块化资源）**：
+- **前端界面（Qt WebAssembly 工作台）**：
   - 完整还原桌面端布局与深色圆角卡片风格，同时适配手机窄屏。
 
 ## 已完成基础（阶段一～三）

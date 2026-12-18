@@ -326,11 +326,12 @@ QList<ToolSpec> defaultTools()
         // ---- 工作台页面与控件操控 ----
         {
             QStringLiteral("manage_workspace_page"),
-            QStringLiteral("Manage workspace pages and layout state. action: add | add_template | save_template | remove_template | switch | rename | close | set_screen | set_locked | reset_default | undo | redo. "
+            QStringLiteral("Manage workspace pages and layout state. action: select_group | add | add_template | save_template | remove_template | switch | rename | close | set_screen | set_locked | reset_default | undo | redo. "
                            "save_template stores a page (tiles, positions, settings) as a user template on this computer (same name overwrites); "
                            "remove_template deletes a user template (built-in ones cannot be removed). Templates are listed in get_workspace_layout.pageTemplates (custom=true for user templates)."),
             makeSchema({
-                {QStringLiteral("action"), stringProp(QStringLiteral("One of: add, add_template, save_template, remove_template, switch, rename, close, set_screen, set_locked, reset_default, undo, redo"))},
+                {QStringLiteral("action"), stringProp(QStringLiteral("One of: select_group, add, add_template, save_template, remove_template, switch, rename, close, set_screen, set_locked, reset_default, undo, redo"))},
+                {QStringLiteral("remote"), boolProp(QStringLiteral("For select_group: true for remote pages, false for local pages"))},
                 {QStringLiteral("page"), intProp(QStringLiteral("Target page index (0-based, omit or -1 for current page)"))},
                 {QStringLiteral("name"), stringProp(QStringLiteral("Page name (for add/rename) or template name (for add_template/save_template/remove_template)"))},
                 {QStringLiteral("description"), stringProp(QStringLiteral("Optional template description (for save_template)"))},

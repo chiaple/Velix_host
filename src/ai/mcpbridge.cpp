@@ -21,6 +21,8 @@
 #include <QUuid>
 
 #include <cmath>
+#include <QRegularExpression>
+#include <algorithm>
 
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
@@ -44,14 +46,6 @@ bool hasToolNamed(const QString &name)
             return true;
     }
     return false;
-}
-
-QByteArray loadWebConsoleHtml()
-{
-    QFile file(QStringLiteral(":/web/remote.html"));
-    if (file.open(QIODevice::ReadOnly))
-        return file.readAll();
-    return QByteArrayLiteral("<!doctype html><html><body><h3>Velix Remote Console resource missing</h3></body></html>");
 }
 
 QByteArray wasmShellHtml(const QString &wasmDir)
@@ -103,12 +97,6 @@ QByteArray wasmShellHtml(const QString &wasmDir)
   }
   .v-auth button:hover { background: #4b8ef7; }
   .v-err { color: #ff8f93; font-size: 12px; min-height: 16px; }
-  .v-lite {
-    margin-top: 6px; padding: 6px 14px; border-radius: 999px; font-size: 12px;
-    color: #9bb8e8; border: 1px solid #283347; background: rgba(59,130,246,0.08);
-    text-decoration: none;
-  }
-  .v-lite:hover { background: rgba(59,130,246,0.18); color: #fff; }
 </style>
 </head>
 <body onload="init()">
@@ -122,7 +110,6 @@ QByteArray wasmShellHtml(const QString &wasmDir)
       <div id="vErr" class="v-err"></div>
       <button id="vGo" type="button">验证并进入完整工作台</button>
     </div>
-    <a class="v-lite" href="/lite">切换到轻量移动版 (/lite)</a>
     <noscript>请启用 JavaScript 以使用 Velix 网页工作台。</noscript>
   </figure>
   <div id="screen"></div>
@@ -206,7 +193,7 @@ QByteArray wasmShellHtml(const QString &wasmDir)
           }
         });
       } catch (e) {
-        status.textContent = '加载失败：' + (e && e.message ? e.message : String(e)) + '（可点击下方切换轻量版）';
+        status.textContent = '加载失败：' + (e && e.message ? e.message : String(e)) + '（请检查网页资源并刷新）';
         console.error(e);
       }
     }
@@ -265,7 +252,12 @@ bool isValidWasmDir(const QString &dirPath)
     if (dirPath.isEmpty())
         return false;
     const QDir dir(dirPath);
-    return dir.exists(QStringLiteral("Velix.wasm")) && dir.exists(QStringLiteral("Velix.js"));
+    for (const auto &name : {"Velix.wasm", "Velix.js", "qtloader.js"}) {
+        const QFileInfo file(dir.filePath(QString::fromLatin1(name)));
+        if (!file.isFile() || !file.isReadable() || file.size() == 0)
+            return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -277,6 +269,7 @@ McpBridgeServer::Config McpBridgeServer::Config::load()
     c.enabled = s.value(QStringLiteral("mcp/enabled"), false).toBool();
     const int port = s.value(QStringLiteral("mcp/port"), int(kDefaultPort)).toInt();
     c.port = (port >= 1 && port <= 65535) ? quint16(port) : kDefaultPort;
+    c.lanIp = s.value(QStringLiteral("mcp/lanIp")).toString();
     c.allowLan = s.value(QStringLiteral("mcp/allowLan"), false).toBool();
     c.allowWrite = s.value(QStringLiteral("mcp/allowWrite"), false).toBool();
     c.authToken = s.value(QStringLiteral("mcp/authToken")).toString().trimmed();
@@ -288,6 +281,7 @@ void McpBridgeServer::Config::save() const
     QSettings s;
     s.setValue(QStringLiteral("mcp/enabled"), enabled);
     s.setValue(QStringLiteral("mcp/port"), int(port));
+    s.setValue(QStringLiteral("mcp/lanIp"), lanIp);
     s.setValue(QStringLiteral("mcp/allowLan"), allowLan);
     s.setValue(QStringLiteral("mcp/allowWrite"), allowWrite);
     s.setValue(QStringLiteral("mcp/authToken"), authToken.trimmed());
@@ -305,26 +299,54 @@ QString McpBridgeServer::Config::webUrl(quint16 actualPort, const QString &host)
     return QStringLiteral("http://%1:%2/").arg(host, QString::number(p));
 }
 
-QStringList McpBridgeServer::localLanAddresses()
+QString McpBridgeServer::Config::preferredHost(const QStringList &ips) const
 {
-    QStringList ips;
+    if (!allowLan || ips.isEmpty())
+        return QStringLiteral("127.0.0.1");
+    return ips.contains(lanIp) ? lanIp : ips.first();
+}
+
+QStringList McpBridgeServer::localLanAddresses(QStringList *labels)
+{
+    struct Entry { int rank; QString ip; QString label; };
+    QList<Entry> entries;
 #if QT_CONFIG(networkinterface)
-    for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
+    static const QRegularExpression virtualName(
+        QStringLiteral("virtual|vmware|vbox|vethernet|hyper-v|sing[-_ ]?box|wintun|wireguard|tailscale|zerotier|vpn|docker|隧道|虚拟|(?:^|[^a-z])(?:tun|tap|wg|utun|veth|vmnet)(?:[^a-z]|$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    for (const auto &iface : QNetworkInterface::allInterfaces()) {
         const auto flags = iface.flags();
         if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning)
-            || (flags & QNetworkInterface::IsLoopBack)) {
+            || (flags & QNetworkInterface::IsLoopBack))
             continue;
-        }
-        for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
-            const QHostAddress addr = entry.ip();
-            if (addr.protocol() == QAbstractSocket::IPv4Protocol && !addr.isLoopback()) {
-                const QString ip = addr.toString();
-                if (!ip.startsWith(QLatin1String("169.254.")) && !ips.contains(ip))
-                    ips.append(ip);
-            }
+        const auto type = iface.type();
+        const auto name = iface.humanReadableName();
+        const bool tunnel = type == QNetworkInterface::Virtual || (flags & QNetworkInterface::IsPointToPoint)
+            || virtualName.match(name + QLatin1Char(' ') + iface.name()).hasMatch();
+        const bool physical = type == QNetworkInterface::Wifi || type == QNetworkInterface::Ethernet;
+        for (const auto &entry : iface.addressEntries()) {
+            const auto addr = entry.ip();
+            if (addr.protocol() != QAbstractSocket::IPv4Protocol || addr.isLoopback()
+                || addr.isLinkLocal() || addr == QHostAddress::AnyIPv4)
+                continue;
+            const int rank = (tunnel ? 4 : physical ? 0 : 2) + (addr.isPrivateUse() ? 0 : 1);
+            entries.append(Entry{rank, addr.toString(), name});
         }
     }
 #endif
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+        return a.rank < b.rank;
+    });
+    QStringList ips;
+    if (labels)
+        labels->clear();
+    for (const auto &entry : entries) {
+        if (ips.contains(entry.ip))
+            continue;
+        ips.append(entry.ip);
+        if (labels)
+            labels->append(entry.label);
+    }
     return ips;
 }
 
@@ -381,6 +403,13 @@ void McpBridgeServer::setHostProvider(std::function<ToolHost()> provider)
 
 bool McpBridgeServer::setConfig(const Config &config)
 {
+    if (isListening() && config.enabled && config.port == m_config.port
+        && config.allowLan == m_config.allowLan && config.allowWrite == m_config.allowWrite
+        && config.authToken.trimmed() == m_config.authToken && config.lanIp != m_config.lanIp) {
+        m_config.lanIp = config.lanIp;
+        emit stateChanged();
+        return true;
+    }
     m_config = config;
     m_config.authToken = m_config.authToken.trimmed();
     m_lastError.clear();
@@ -438,7 +467,7 @@ QString McpBridgeServer::stateText() const
         const QString perm = m_config.allowWrite ? tr("允许写入与控制设备") : tr("仅只读");
         if (m_config.allowLan) {
             const QStringList ips = localLanAddresses();
-            const QString host = ips.isEmpty() ? QStringLiteral("127.0.0.1") : ips.first();
+            const QString host = m_config.preferredHost(ips);
             return tr("运行中（局域网）：%1（%2）").arg(m_config.webUrl(p, host), perm);
         }
         return tr("运行中（仅本机）：%1（%2）").arg(m_config.webUrl(p), perm);
@@ -566,11 +595,6 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         return;
     }
 
-    if (req.method == "GET" && (req.path == "/lite" || req.path == "/lite.html")) {
-        sendHttpResponse(socket, 200, "OK", loadWebConsoleHtml(), "text/html; charset=utf-8");
-        return;
-    }
-
     if (req.method == "GET" && (req.path == "/" || req.path == "/index.html")) {
         const QString wasmDir = effectiveWasmDir();
         if (!wasmDir.isEmpty()) {
@@ -578,7 +602,13 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
                              {{"Cache-Control", "no-store"}});
             return;
         }
-        sendHttpResponse(socket, 200, "OK", loadWebConsoleHtml(), "text/html; charset=utf-8",
+        sendHttpResponse(socket, 503, "Service Unavailable",
+                         QByteArrayLiteral("<!doctype html><html lang=zh-CN><meta charset=utf-8>"
+                                           "<meta name=viewport content='width=device-width,initial-scale=1'>"
+                                           "<title>Velix 网页工作台未部署</title><h1>Velix 网页工作台未部署</h1>"
+                                           "<p>请在运行 Velix 的电脑上将同一次构建生成的 Velix.wasm、Velix.js 和 qtloader.js "
+                                           "放入程序旁的 wasm 目录，或用 VELIX_WASM_DIR 指定资源目录。</p>"
+                                           "<p>使用安装包时，请重新完整解压或安装。补齐文件后刷新本页。</p></html>"), "text/html; charset=utf-8",
                          {{"Cache-Control", "no-store"}});
         return;
     }
@@ -734,7 +764,7 @@ void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket, const PendingRequest
         waveform.insert(QStringLiteral("paused"), host.timeWindow ? host.timeWindow->isPaused() : false);
         waveform.insert(QStringLiteral("frameIntervalUs"), host.timeWindow ? host.timeWindow->frameIntervalUs() : 0.0);
 
-        // 完整工作台使用绝对帧号续传。预览曲线仍供轻量版使用，不能当作原始采样。
+        // 完整工作台使用绝对帧号续传。预览曲线已降采样，不能当作原始采样。
         if (query.queryItemValue("samples") == "1" && host.channels->count() > 0) {
             const int width = host.channels->count();
             const qint64 limit = qBound(1, 262144 / width, 16384); // 每批最多 1 MiB float32
@@ -906,7 +936,9 @@ bool McpBridgeServer::tryServeWasmFile(QTcpSocket *socket, const PendingRequest 
     if (wasmDir.isEmpty() || !req.path.startsWith('/'))
         return false;
     const QString rel = QString::fromUtf8(req.path.mid(1));
-    if (rel.isEmpty() || rel.contains(QLatin1String("..")) || rel.contains(QLatin1Char('\\')) || rel.contains(QLatin1Char('/')))
+    // build-wasm also contains build logs and CMake cache files.
+    if (rel != QStringLiteral("Velix.js") && rel != QStringLiteral("Velix.wasm")
+        && rel != QStringLiteral("qtloader.js"))
         return false;
 
     const QFileInfo info(QDir(wasmDir).filePath(rel));

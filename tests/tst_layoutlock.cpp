@@ -27,6 +27,7 @@ class TestLayoutLock : public QObject
 {
     Q_OBJECT
 private slots:
+    void remotePreviewIsTransient();
     void doubleClickOnlyOpensCatalogOnBlankCanvas();
     void lockedButtonStillSends();
     void closeUndoKeepsStateAndLifetime();
@@ -40,6 +41,34 @@ private slots:
     void moveAndArrangeTilesUndoAtomically();
     void dragOutFloatsAndDragBackDocks();     // 拖出窗口变成独立窗口，拖回页面上放回；在独立窗口里关掉可撤销
 };
+
+void TestLayoutLock::remotePreviewIsTransient()
+{
+    TileCanvas canvas;
+    canvas.resize(960, 400);
+    auto *tile = new ButtonTile("preview");
+    const QRect original(0, 0, 80, 30);
+    canvas.addTile(tile, original);
+    canvas.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+    const QRect initial = tile->geometry();
+    const QJsonObject preview{{"tile", 0}, {"type", tile->typeName()}, {"x", 100}, {"y", 15}, {"w", 90}, {"h", 32}};
+    canvas.previewRemote(preview);
+    QCOMPARE(tile->geometry(), initial);
+    QTRY_VERIFY(tile->x() > initial.x() + 300);
+    QCOMPARE(tile->gridRect(), original);
+    QVERIFY(canvas.dragPreview().isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(tile->geometry(), initial, 1500);
+    canvas.previewRemote(preview);
+    QTest::qWait(40);
+    const auto intermediate = tile->geometry();
+    const QRect finalCells(120, 20, 80, 30);
+    canvas.syncPosition(tile, finalCells);
+    QCOMPARE(tile->geometry(), intermediate);
+    QCOMPARE(tile->gridRect(), finalCells);
+    QTRY_COMPARE(tile->x(), initial.x() + 480);
+    QCOMPARE(canvas.undoStack()->count(), 0);
+}
 
 void TestLayoutLock::doubleClickOnlyOpensCatalogOnBlankCanvas()
 {

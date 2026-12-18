@@ -754,6 +754,12 @@ Ai::ToolHost MainWindow::makeAgentHost()
         const int rawPage = args.contains(QStringLiteral("page")) ? args.value(QStringLiteral("page")).toInt(-1) : -1;
         const int page = (rawPage < 0) ? m_workspace->currentPageIndex() : rawPage;
 
+        if (action == "page.preview_drag")
+            return m_workspace->syncRemotePages({{"preview", args.value("preview")}, {"page", args.value("page")}}, error);
+        if (action == "page.sync_pages")
+            return m_workspace->syncRemotePages({{"layout", args.value("layout")}, {"base", args.value("base")}}, error);
+        if (action == "page.select_group")
+            return m_workspace->selectWorkspaceGroup(args.value("remote").toBool());
         if (action == QLatin1String("page.add")) {
             if (m_workspace->isLayoutLocked()) {
                 if (error) *error = tr("工作台布局已锁定");

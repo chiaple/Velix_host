@@ -1,5 +1,6 @@
 // 主窗口的连接：当前连接方式、连接 / 断开、连接状态和收发统计、数据解析协议的切换
 #include "ui/mainwindow.h"
+#include "comm/remotevelixsource.h"
 
 #include <QComboBox>
 #ifdef __EMSCRIPTEN__
@@ -11,7 +12,6 @@
 #include "ui/filepanel.h"
 #include "data/timewindow.h"
 #include <QScopedValueRollback>
-#include "comm/remotevelixsource.h"
 #include "ui/connection/serialpanel.h"
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
@@ -394,7 +394,13 @@ void MainWindow::updateLinkStats()
     if (m_web) return;  // 网页轮询的速率和现场采集速率不同
 #endif
     updateReceiveStatus();
-    const StreamDecoder::Stats now = m_decoder->stats();
+    auto now = m_decoder->stats();
+    // Continuous remote batches bypass StreamDecoder. Count the delivered samples,
+    // not the number of HTTP responses or the absolute remote frame number.
+    const bool continuous = qobject_cast<RemoteVelixSource *>(activeSource())
+        && m_framesSinceOpen > 0 && !m_decoder->lockedChannels();
+    if (continuous)
+        now.frames = m_framesSinceOpen;
     const StreamDecoder::Stats &last = m_lastStats;
 
     if (const auto *modbus = modbusForStats()) {
@@ -415,7 +421,10 @@ void MainWindow::updateLinkStats()
                            .arg(now.lines - last.lines)
                            .arg(now.unknownBytes - last.unknownBytes)
                            .arg((now.bytes - last.bytes) / 1024.0, 0, 'f', 1);
-        if (m_decoder->lockedChannels() > 0)
+        if (continuous)
+            text = tr("远端 %1 通道 · %L2 帧/s · 文字 %L3 行/s")
+                .arg(m_store->count()).arg(qMax<qint64>(0, now.frames - last.frames)).arg(now.lines - last.lines);
+        else if (m_decoder->lockedChannels() > 0)
             text.prepend(tr("JustFloat %1 通道 · ").arg(m_decoder->lockedChannels()));
 
         // 认不出的字节每秒 1 KB 以上、占收到的一半以上，连着 3 秒：多半是协议或波特率选错了。

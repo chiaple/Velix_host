@@ -55,7 +55,7 @@ RemoteVelixPanel::RemoteVelixPanel(QWidget *parent)
     m_interval->setSingleStep(50);
     m_interval->setValue(100);
     m_interval->setSuffix(tr(" ms"));
-    m_interval->setToolTip(tr("从远端拉取实时通道与终端日志的间隔"));
+    m_interval->setToolTip(tr("按帧号连续拉取样本和日志的间隔，不改变采样率"));
 
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);

@@ -781,14 +781,6 @@ qt_add_resources(appVelixHost "defaults"
         assets/defaults/airchico.json
 )
 
-# 内置远程控制网页(GET /)，代码里用 ":/web/remote.html" 读取
-qt_add_resources(appVelixHost "web"
-    PREFIX "/"
-    BASE assets
-    FILES
-        assets/web/remote.html
-)
-
 # 示例页面模板：「工作台」→「从模板新建页面」。代码里列 ":/templates/" 下的文件，按文件名排序
 qt_add_resources(appVelixHost "templates"
     PREFIX "/"
@@ -1536,7 +1528,6 @@ add_test(NAME tst_ai COMMAND tst_ai)
 
 qt_add_executable(tst_mcp tests/tst_mcp.cpp)
 target_link_libraries(tst_mcp PRIVATE velixcore Qt6::Network Qt6::Test)
-qt_add_resources(tst_mcp "tst_mcp_web" PREFIX "/" BASE assets FILES assets/web/remote.html)
 add_test(NAME tst_mcp COMMAND tst_mcp)
 
 qt_add_executable(tst_remotevelixpanel tests/tst_remotevelixpanel.cpp

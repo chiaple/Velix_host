@@ -1,4 +1,8 @@
 #include "ui/workspace.h"
+#include "comm/remotevelixsource.h"
+#include <QCryptographicHash>
+#include <QToolTip>
+#include <memory>
 #include "ui/undoshortcuts.h"
 
 #include <QStandardPaths>
@@ -1219,7 +1223,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 //   "console": {"quietMs": 150, "idleFlushMs": 100}   命令行设置，也是主窗口加进来(见 ConsolePanel::saveSettings)
 //   "profiles": {...}, "automation": {...}, "files": [...]   方案和当前方案的流程、文件区(见 ProfileStore::save)
 // }
-QJsonObject Workspace::saveLayout() const
+QJsonObject Workspace::pageState() const
 {
     QJsonArray pages;
     for (int i = 0; i < m_tabBar->count(); ++i) {
@@ -1240,14 +1244,21 @@ QJsonObject Workspace::saveLayout() const
         pages.append(page);
     }
 
+    return {{"pages", pages}, {"currentPage", currentPageIndex()}, {"layoutLocked", m_layoutLocked},
+            {"windowFrames", int(m_window->size())}, {"paused", m_window->isPaused()}};
+}
+
+QJsonObject Workspace::saveLayout() const
+{
+    const auto saved = m_localPages.isEmpty() ? pageState() : m_localPages;
     QJsonObject layout{
         {"version", kLayoutVersion},
-        {"layoutLocked", m_layoutLocked},
-        {"currentPage", m_tabBar->currentIndex()},
-        {"windowFrames", int(m_window->size())},
+        {"layoutLocked", saved.value("layoutLocked")},
+        {"currentPage", saved.value("currentPage")},
+        {"windowFrames", saved.value("windowFrames")},
         {"frameIntervalUs", m_window->manualFrameIntervalUs()},  // 0 = 没设 Δt(老布局没有这一项，也按 0 读)
         {"trigger", m_window->triggerToJson()},            // 波形触发(老布局没有这一项，读出来是没开)
-        {"pages", pages},
+        {"pages", saved.value("pages")},
     };
     // 通道方案：现在的名字先记到当前代号下(设置了代号才存这一项)
     m_profiles->capture(*m_store);
@@ -2013,6 +2024,10 @@ QJsonObject Workspace::inspectLayout() const
     }
 
     return QJsonObject{
+        {"windowFrames", int(m_window->size())},
+        {"paused", m_window->isPaused()},
+        {"dragPreview", currentCanvas() ? currentCanvas()->dragPreview() : QJsonObject{}},
+        {"group", m_localPages.isEmpty() ? "local" : "remote"},
         {QStringLiteral("columns"), TileCanvas::kColumns},
         {QStringLiteral("rowHeightPx"), TileCanvas::kRowHeight},
         {QStringLiteral("visibleRows"), visibleRows},
@@ -2297,4 +2312,237 @@ bool Workspace::redoLayout()
         return false;
     m_layoutHistory->redo();
     return true;
+}
+
+// A workspace group carries pages only. Device settings, functions and acquisition
+// history belong to the connection and must survive a group change.
+namespace {
+QJsonObject sharedPages(const QJsonObject &layout)
+{
+    QJsonArray pages;
+    for (auto v : layout.value("pages").toArray()) {
+        const auto page = v.toObject();
+        QJsonArray tiles;
+        for (auto t : page.value("tiles").toArray()) {
+            auto tile = t.toObject();
+            for (auto key : {"index", "minW", "minH", "floating", "on"})
+                tile.remove(key);
+            tiles.append(tile);
+        }
+        pages.append(QJsonObject{{"name", page.value("name")}, {"screen", page.value("screen").toBool()}, {"tiles", tiles}});
+    }
+    return {{"pages", pages}, {"layoutLocked", layout.value("layoutLocked").toBool()},
+            {"windowFrames", layout.value("windowFrames").toInt(5000)},
+            {"paused", layout.value("paused").toBool()},
+            {"currentPage", layout.value("currentPage").toInt()}};
+}
+
+QString pageRevision(const QJsonObject &state)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(state).toJson(QJsonDocument::Compact),
+                                                       QCryptographicHash::Sha256).toHex());
+}
+}
+
+void Workspace::loadPageState(const QJsonObject &state)
+{
+    const auto pages = state.value("pages").toArray();
+    if (pages.isEmpty()) return;
+    const bool enabled = updatesEnabled();
+    setUpdatesEnabled(false);
+    setLayoutLocked(false);
+    removeAllPages();
+    for (auto value : pages) {
+        const auto page = value.toObject();
+        addPage(page.value("name").toString());
+        if (auto *canvas = currentCanvas()) canvas->setScreen(page.value("screen").toBool());
+        addTilesFromJson(page.value("tiles").toArray());
+    }
+    switchToPage(state.value("currentPage").toInt());
+    setLayoutLocked(state.value("layoutLocked").toBool());
+    m_window->setSize(state.value("windowFrames").toInt(5000));
+    if (m_window->isPaused() != state.value("paused").toBool()) m_window->setPaused(state.value("paused").toBool());
+    setUpdatesEnabled(enabled);
+}
+
+bool Workspace::syncRemotePages(const QJsonObject &args, QString *error)
+{
+    if (args.contains("preview")) {
+        if (!currentCanvas() || args.value("page").toInt(-1) != currentPageIndex() || m_layoutLocked)
+            return false;
+        currentCanvas()->previewRemote(args.value("preview").toObject());
+        return true;
+    }
+    const auto before = sharedPages(pageState());
+    const auto after = sharedPages(args.value("layout").toObject());
+    auto fail = [error](const QString &message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (pageRevision(before) != args.value("base").toString())
+        return fail(tr("工作台已更新，请在最新布局上重试"));
+    const auto pages = after.value("pages").toArray();
+    const int selected = after.value("currentPage").toInt();
+    if (pages.isEmpty() || pages.size() > 128 || selected < 0 || selected >= pages.size())
+        return fail(tr("远端页面无效"));
+    const auto old = before.value("pages").toArray();
+    bool rebuild = pages.size() != old.size();
+    int count = 0;
+    for (int p = 0; p < pages.size(); ++p) {
+        const auto tiles = pages.at(p).toObject().value("tiles").toArray();
+        const auto previous = old.at(p).toObject().value("tiles").toArray();
+        if (tiles.size() != previous.size()) rebuild = true;
+        for (int t = 0; t < tiles.size(); ++t) {
+            const auto tile = tiles.at(t).toObject();
+            const int x = tile.value("x").toInt(-1), y = tile.value("y").toInt(-1);
+            const int w = tile.value("w").toInt(), h = tile.value("h").toInt();
+            if (++count > 2048 || x < 0 || y < 0 || y > 100000 || w < 1 || w > TileCanvas::kColumns
+                || x > TileCanvas::kColumns - w || h < 1 || h > 10000 || tile.value("type").toString().isEmpty())
+                return fail(tr("远端控件无效"));
+            if (tile.value("type") != previous.at(t).toObject().value("type")) rebuild = true;
+        }
+    }
+    if (!args.contains("incoming") && m_layoutLocked && pages != old)
+        return fail(tr("服务端工作台已锁定"));
+    if (rebuild) {
+        loadPageState(after);
+        return true;
+    }
+    // Keep live plots, focus and undo history for edits that don't change the tile list.
+    for (int p = 0; p < pages.size(); ++p) {
+        const auto page = pages.at(p).toObject(), prev = old.at(p).toObject();
+        if (page == prev) continue;
+        m_tabBar->setTabText(p, page.value("name").toString());
+        auto *canvas = canvasAt(p);
+        canvas->setScreen(page.value("screen").toBool());
+        const auto tiles = page.value("tiles").toArray();
+        const auto previous = prev.value("tiles").toArray();
+        for (int t = 0; t < tiles.size(); ++t) {
+            const auto tile = tiles.at(t).toObject(), prior = previous.at(t).toObject();
+            if (tile == prior) continue;
+            const QRect cells(tile.value("x").toInt(), tile.value("y").toInt(),
+                              tile.value("w").toInt(), tile.value("h").toInt());
+            auto *widget = canvas->tiles().at(t);
+            if (widget->gridRect() != cells) syncTilePosition(p, t, cells);
+            auto settings = tile.value("settings").toObject(), priorSettings = prior.value("settings").toObject();
+            if (settings == priorSettings && tile.value("title") == prior.value("title")) continue;
+            const auto value = settings.take("value");
+            priorSettings.remove("value");
+            if (value.isDouble() && settings == priorSettings && tile.value("title") == prior.value("title")
+                && syncSliderAt(p, t, tile.value("type").toString(), value.toDouble())) continue;
+            widget->loadJson(tile);
+        }
+    }
+    m_window->setSize(after.value("windowFrames").toInt(5000));
+    if (m_window->isPaused() != after.value("paused").toBool()) m_window->setPaused(after.value("paused").toBool());
+    if (selected != currentPageIndex()) switchToPage(selected);
+    if (isLayoutLocked() != after.value("layoutLocked").toBool()) setLayoutLocked(after.value("layoutLocked").toBool());
+    return true;
+}
+
+bool Workspace::selectWorkspaceGroup(bool remote)
+{
+    if (!m_groupBox || m_groupBox->isHidden()) return !remote;
+    m_groupBox->setCurrentIndex(remote ? 1 : 0);
+    return remote == !m_localPages.isEmpty();
+}
+
+void Workspace::attachRemoteWorkspace(RemoteVelixSource *source)
+{
+    struct Sync {
+        QJsonObject server, applied;
+        bool busy = false, reload = false, previewPending = false, sentPreview = false;
+        int generation = 0;
+    };
+    auto sync = std::make_shared<Sync>();
+    m_groupBox = new QComboBox(this);
+    m_groupBox->addItems({tr("本地"), tr("远端")});
+    m_groupBox->setToolTip(tr("本地页面独立保存，远端页面与现场 Velix 双向同步"));
+    m_header->insertWidget(2, m_groupBox);
+    m_groupBox->hide();
+    connect(m_groupBox, &QComboBox::currentIndexChanged, this, [this, sync, source](int index) {
+        ++sync->generation;
+        sync->busy = sync->reload = sync->previewPending = sync->sentPreview = false;
+        if (index == 1 && !sync->server.isEmpty()) {
+            m_localPages = pageState();
+            loadPageState(sync->server);
+            if (!source->writable()) setLayoutLocked(true);
+            sync->applied = sharedPages(pageState());
+        } else if (!m_localPages.isEmpty()) {
+            const auto local = m_localPages;
+            loadPageState(local);
+            m_localPages = {};
+        }
+    });
+    connect(source, &RemoteVelixSource::sessionClosed, this, [this, sync] {
+        m_groupBox->setCurrentIndex(0);
+        m_groupBox->hide();
+        sync->server = {};
+    });
+    connect(source, &RemoteVelixSource::snapshotReceived, this, [this, source, sync](const QJsonObject &snapshot) {
+        const auto layout = snapshot.value("workspace").toObject();
+        if (layout.value("pages").toArray().isEmpty() || sync->busy) return;
+        auto incoming = sharedPages(layout);
+        if (!source->writable()) incoming.insert("layoutLocked", true);
+        if (m_localPages.isEmpty()) {
+            sync->server = incoming;
+            if (m_groupBox->isHidden()) {
+                m_groupBox->show();
+                selectWorkspaceGroup(true);
+            }
+            return;
+        }
+        auto *canvas = currentCanvas();
+        const auto drag = canvas ? canvas->dragPreview() : QJsonObject{};
+        // A committed move supersedes its preview. Sending an empty preview
+        // first would animate back to the starting cell for one poll interval.
+        if (drag.isEmpty() && sync->sentPreview) {
+            if (sync->previewPending) return;
+            if (sharedPages(pageState()) != sync->applied) sync->sentPreview = false;
+        }
+        if (!drag.isEmpty() || sync->sentPreview) {
+            if (source->writable() && !sync->previewPending && incoming == sync->server) {
+                sync->previewPending = true;
+                sync->sentPreview = !drag.isEmpty();
+                const int generation = sync->generation;
+                source->callTool("manage_workspace_page",
+                    {{"action", "preview_drag"}, {"page", currentPageIndex()}, {"preview", drag}},
+                    [sync, generation](bool, const QString &) {
+                        if (generation == sync->generation) sync->previewPending = false;
+                    });
+            }
+            if (!drag.isEmpty() || sync->previewPending) return;
+            sync->sentPreview = false;
+        }
+        if (canvas && currentPageIndex() == layout.value("currentPage").toInt())
+            canvas->previewRemote(layout.value("dragPreview").toObject());
+        if (QApplication::mouseButtons() || QApplication::activeModalWidget() || QApplication::activePopupWidget()) return;
+        const auto local = sharedPages(pageState());
+        const bool changed = local != sync->applied;
+        if (sync->reload || incoming != sync->server || (changed && !source->writable())) {
+            if (changed && !sync->reload && incoming != sync->server && local != incoming)
+                QToolTip::showText(m_groupBox->mapToGlobal(QPoint()), tr("两端同时编辑，已采用服务端最新布局"), m_groupBox);
+            if (sync->reload || !syncRemotePages({{"incoming", true}, {"layout", incoming}, {"base", pageRevision(local)}}, nullptr))
+                loadPageState(incoming);
+            if (!source->writable()) setLayoutLocked(true);
+            sync->applied = sharedPages(pageState());
+            sync->server = incoming;
+            sync->reload = false;
+        } else if (changed) {
+            sync->busy = true;
+            const int generation = sync->generation;
+            source->callTool("manage_workspace_page",
+                {{"action", "sync_pages"}, {"base", pageRevision(sync->server)}, {"layout", local}},
+                [guard = QPointer<Workspace>(this), sync, local, generation](bool ok, const QString &message) {
+                    if (!guard || generation != sync->generation) return;
+                    sync->busy = false;
+                    if (ok) {
+                        sync->server = sync->applied = local;
+                    } else {
+                        sync->reload = true;
+                        QToolTip::showText(guard->mapToGlobal(QPoint()), message, guard);
+                    }
+                });
+        }
+    });
 }

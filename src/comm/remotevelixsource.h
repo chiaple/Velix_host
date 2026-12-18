@@ -15,7 +15,7 @@ class QTimer;
 
 // 远程 Velix 数据源（两台电脑 Velix 互联）：
 // 连接到现场电脑上开启了「远程控制与 MCP 服务」的 Velix 实例：
-//   - 定时拉取 GET /api/snapshot，将远端通道名/单位(#CH)、实时数值(JustFloat 帧)与新增终端行送入本地解码器
+//   - 定时拉取 GET /api/snapshot，将远端连续样本按绝对帧号写入通道缓冲区，旧服务回退到 JustFloat 快照
 //   - 本地发送的指令(write)通过 POST /api/tool(send_command) 转发到远端 Velix 及其连接的设备
 // 属于 velixcore，不依赖 Widgets。
 class RemoteVelixSource : public DataSource
@@ -59,6 +59,7 @@ private:
     QTimer *m_pollTimer = nullptr;
     QPointer<QNetworkReply> m_pollReply;
     QElapsedTimer m_cycleClock;
+    QElapsedTimer m_dragActivity;
 
     QUrl m_baseUrl;
     QString m_authToken;

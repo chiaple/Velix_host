@@ -60,11 +60,50 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$file" --generate-notes
 
+  web:
+    name: 编译网页工作台
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装 Qt 和 Emscripten
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgl1 libegl1 libxkbcommon0
+          python -m pip install aqtinstall==3.3.0
+          python -m aqt install-qt linux desktop 6.12.0 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
+          python -m aqt install-qt all_os wasm 6.12.0 wasm_singlethread -O "$RUNNER_TEMP/Qt" -m qtwebsockets
+          git clone --depth 1 --branch 5.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 5.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 5.0.5
+      - name: 生成工作台资源
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          qt="$RUNNER_TEMP/Qt/6.12.0"
+          "$qt/wasm_singlethread/bin/qt-cmake" -S . -B build-wasm -G Ninja \
+            -DQT_HOST_PATH="$qt/gcc_64" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O1
+          cmake --build build-wasm --target appVelixHost --parallel 3
+          mkdir web-dist
+          for f in Velix.wasm Velix.js qtloader.js; do
+            test -s "build-wasm/$f"
+            cp "build-wasm/$f" web-dist/
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: velix-web
+          path: web-dist/
+          retention-days: 1
+          if-no-files-found: error
+
   build:
     name: 编译打包 (${{ matrix.name }})
-    needs: prepare
+    needs: [prepare, web]
     # 手动运行时 prepare 跳过了，照样打包
-    if: ${{ !cancelled() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.web.result == 'success' && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
     strategy:
       fail-fast: false  # 一个系统失败了，另一个照样跑完，方便一次看清问题
       matrix:
@@ -87,6 +126,11 @@ jobs:
     steps:
       - name: 取代码
         uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: velix-web
+          path: web-dist
 
       - name: 算版本号
         id: version
@@ -126,6 +170,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           # -codesign=-：本地签名(不需要开发者账号)，M 芯片的 Mac 没签名的程序打不开
+          mkdir -p build/Velix.app/Contents/Resources/wasm
+          cp web-dist/* build/Velix.app/Contents/Resources/wasm/
           macdeployqt build/Velix.app -libpath="$QT_ROOT_DIR/lib" -codesign=- -dmg
           mkdir dist
           mv build/Velix.dmg "dist/Velix-${{ steps.version.outputs.version }}-macOS.dmg"
@@ -186,6 +232,7 @@ jobs:
         run: |
           $name = "Velix-${{ steps.version.outputs.version }}-Windows"
           New-Item -ItemType Directory -Path "pkg/$name" | Out-Null
+          Copy-Item -Recurse web-dist "pkg/$name/wasm"
           Copy-Item build/Velix.exe "pkg/$name/"
           # vcpkg 编译时已经把 libssh、OpenSSL 的 DLL 复制到 exe 旁边，一起带上
           Copy-Item build/*.dll "pkg/$name/"

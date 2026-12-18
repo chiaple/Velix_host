@@ -375,11 +375,53 @@ void TileCanvas::syncPosition(Tile *tile, const QRect &cells)
 {
     if (!tile || !m_tiles.contains(tile) || tile == m_dragTile)
         return;
-    if (QPropertyAnimation *animation = m_settling.take(tile))
-        animation->stop();
+    if (m_previewTile == tile) {
+        m_previewTile.clear();
+        m_previewExpiry.stop();
+    }
     tile->setGridRect(cells);
+    if (!m_floating.contains(tile) && tile->isVisible())
+        settle(tile, 130);
     layoutTiles();
     update();
+}
+
+// Drag coordinates are transient. Never feed them to collision detection, undo or persistence.
+QJsonObject TileCanvas::dragPreview() const
+{
+    if (!m_dragTile || !m_dragTile->isVisible() || columnWidth() <= 0) return {};
+    const QRect rect = m_dragTile->geometry().adjusted(-kGap/2, -kGap/2, kGap/2, kGap/2);
+    return {{"tile", m_tiles.indexOf(m_dragTile)}, {"type", m_dragTile->typeName()},
+            {"x", rect.x()/columnWidth()}, {"y", double(rect.y())/kRowHeight},
+            {"w", rect.width()/columnWidth()}, {"h", double(rect.height())/kRowHeight}};
+}
+
+void TileCanvas::previewRemote(const QJsonObject &preview)
+{
+    auto *tile = m_tiles.value(preview.value("tile").toInt(-1));
+    if (m_previewTile && m_previewTile != tile) {
+        auto *old = m_previewTile.data();
+        m_previewTile.clear();
+        if (old != m_dragTile && m_tiles.contains(old) && !m_floating.contains(old))
+            settle(old, 120);
+    }
+    if (!tile || m_dragTile || m_layoutLocked || !tile->isVisible() || m_floating.contains(tile)
+        || tile->typeName() != preview.value("type").toString()) return;
+    const double x = preview.value("x").toDouble(), y = preview.value("y").toDouble();
+    const double w = preview.value("w").toDouble(), h = preview.value("h").toDouble();
+    if (qAbs(x) > kColumns || qAbs(y) > 100000 || w <= 0 || w > kColumns + 1 || h <= 0 || h > 10000) return;
+    if (!m_previewExpiry.isSingleShot()) {
+        m_previewExpiry.setSingleShot(true);
+        connect(&m_previewExpiry, &QTimer::timeout, this, [this] { previewRemote({}); });
+    }
+    if (m_previewTile != tile) tile->raise();
+    m_previewTile = tile;
+    m_previewExpiry.start(650);
+    const QRect target = QRect(qRound(x*columnWidth()), qRound(y*kRowHeight),
+                               qRound(w*columnWidth()), qRound(h*kRowHeight))
+                             .adjusted(kGap/2, kGap/2, -kGap/2, -kGap/2);
+    if (auto *running = m_settling.value(tile).data(); running && running->endValue().toRect() == target) return;
+    if (target.isValid()) animateTo(tile, target, 85, QEasingCurve::OutQuad);
 }
 
 bool TileCanvas::moveTile(Tile *tile, QRect cells, bool record)
@@ -509,7 +551,7 @@ bool TileCanvas::arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, boo
 void TileCanvas::layoutTiles()
 {
     for (Tile *tile : m_tiles) {
-        if (tile == m_dragTile || m_floating.contains(tile))
+        if (tile == m_dragTile || tile == m_previewTile || m_floating.contains(tile))
             continue;  // 正在拖的那个跟着鼠标走，独立窗口里的不在画布上
         const QRect target = cellsToPixels(tile->gridRect());
         if (QPropertyAnimation *animation = m_settling.value(tile))
@@ -796,6 +838,10 @@ void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
 {
     if (m_layoutLocked || m_floating.contains(tile))
         return;
+    if (m_previewTile == tile) {
+        m_previewTile.clear();
+        m_previewExpiry.stop();
+    }
     m_dragMode = mode;
     m_grabOffset = tile->mapFromGlobal(globalPos);
     m_dragTile = tile;
@@ -951,7 +997,11 @@ void TileCanvas::endDrag()
 
 void TileCanvas::settle(Tile *tile, int durationMs, QEasingCurve::Type easing)
 {
-    const QRect target = cellsToPixels(tile->gridRect());
+    animateTo(tile, cellsToPixels(tile->gridRect()), durationMs, easing);
+}
+
+void TileCanvas::animateTo(Tile *tile, const QRect &target, int durationMs, QEasingCurve::Type easing)
+{
     if (QPropertyAnimation *running = m_settling.take(tile))
         running->stop();  // DeleteWhenStopped：停下就删；下面从现在的位置接着滑
     if (tile->geometry() == target)

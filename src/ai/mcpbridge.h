@@ -35,6 +35,8 @@ public:
         bool allowWrite = false;  // false = 仅只读工具；true = 允许写入配置与控制设备
         QString authToken;        // 非空时要求 HTTP Header 带 Authorization: Bearer <token>
 
+        QString lanIp; // 空值自动选择，仅影响展示和分享地址
+        QString preferredHost(const QStringList &ips) const;
         static Config load();
         void save() const;
         QString endpointUrl(quint16 actualPort = 0, const QString &host = QStringLiteral("127.0.0.1")) const;
@@ -56,7 +58,7 @@ public:
     QString stateText() const;
 
     // 列出本机活跃的非回环 IPv4 地址（用于设置页展示手机/局域网访问地址）
-    static QStringList localLanAddresses();
+    static QStringList localLanAddresses(QStringList *labels = nullptr);
     // 自动查找已编译的 Qt WebAssembly 网页版目录（VELIX_WASM_DIR / 程序旁 wasm / build-wasm）
     static QString findWasmDir();
     void setWasmDir(const QString &dir) { m_wasmDirOverride = dir; }

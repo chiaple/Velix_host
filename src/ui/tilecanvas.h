@@ -5,6 +5,8 @@
 #include <QHash>
 #include <QList>
 #include <QPointer>
+#include <QJsonObject>
+#include <QTimer>
 #include <QRect>
 #include <QWidget>
 #include <memory>
@@ -44,6 +46,8 @@ public:
     // 放一个控件进来。cells 能放就放在那里，放不下(或者没给)就找第一个空位
     void addTile(Tile *tile, QRect cells = {}, bool record = false);
     void syncPosition(Tile *tile, const QRect &cells);
+    QJsonObject dragPreview() const;
+    void previewRemote(const QJsonObject &preview);
     bool moveTile(Tile *tile, QRect cells, bool record = true);
     bool arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, bool record = true);
     void removeTile(Tile *tile);
@@ -88,6 +92,9 @@ private:
     QRect dragOverlayRect() const;  // 拖动时画布上要重画的那块(落点框 + 参考线)
     bool previewShown() const;      // 落点离控件现在的位置远(想放的地方被占了)才画落点框
     // 控件从现在的位置滑到它格子的位置。正在滑的先停下，从当前位置接着滑(不会两段动画抢着改大小)
+    void animateTo(Tile *tile, const QRect &target, int durationMs, QEasingCurve::Type easing);
+    QPointer<Tile> m_previewTile;
+    QTimer m_previewExpiry;
     void settle(Tile *tile, int durationMs = 200, QEasingCurve::Type easing = QEasingCurve::OutCubic);
     void layoutTiles();
     void growToMinimum(Tile *tile);

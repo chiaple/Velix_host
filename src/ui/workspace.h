@@ -60,6 +60,15 @@ class Workspace : public QWidget
 public:
     explicit Workspace(ChannelStore *store, FunctionManager *functions, QWidget *parent = nullptr);
     ~Workspace() override;
+    void attachRemoteWorkspace(class RemoteVelixSource *source);
+    bool syncRemotePages(const QJsonObject &args, QString *error);
+    bool selectWorkspaceGroup(bool remote);
+private:
+    QJsonObject pageState() const;
+    void loadPageState(const QJsonObject &state);
+    QJsonObject m_localPages;
+    QComboBox *m_groupBox = nullptr;
+public:
 
     // 往当前页面加一个控件。type 是控件的类型名("waveform" / "button" / "value")，
     // cells 是想放的格子，空的就自动找空位

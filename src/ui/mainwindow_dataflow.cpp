@@ -213,6 +213,28 @@ void MainWindow::connectSources()
     // 每种连接方式的数据源接法完全一样：用基类指针 DataSource* 统一处理，这就是多态的用处
     for (ConnectionPanel *panel : std::as_const(m_panels)) {
         DataSource *source = panel->source();
+#ifndef __EMSCRIPTEN__
+        if (auto *remote = qobject_cast<RemoteVelixSource *>(source)) {
+            m_workspace->attachRemoteWorkspace(remote);
+            connect(remote, &RemoteVelixSource::mirrorSamples, this,
+                    [this, remote](qint64 first, const QJsonArray &channels, const QList<float> &samples, double us) {
+                if (activeSource() != remote) return;
+                auto *clock = m_workspace->timeWindow();
+                clock->setExternalFrameClock(true);
+                if (us > 0 && us != clock->frameIntervalUs()) clock->setFrameIntervalUs(us);
+                m_store->appendMirrorBatch(first, channels, samples);
+                if (!samples.isEmpty()) {
+                    m_lastReceive.start();
+                    m_framesSinceOpen += samples.size() / channels.size();
+                    m_workspace->channelProfiles()->noteFrameWidth(m_store->actualChannelCount());
+                    clock->noteLiveFrames();
+                }
+            });
+            connect(remote, &RemoteVelixSource::sessionClosed, this, [this] {
+                m_workspace->timeWindow()->setExternalFrameClock(false);
+            });
+        }
+#endif
         if (auto *replayPanel = qobject_cast<ReplayPanel *>(panel)) {
             auto *replay = qobject_cast<ReplaySource *>(source);
             connect(replayPanel, &ReplayPanel::seekRequested, this, [this, replay](quint32 timeMs) {
