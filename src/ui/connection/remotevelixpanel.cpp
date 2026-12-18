@@ -27,7 +27,7 @@ void selectByData(QComboBox *box, const QVariant &value, int fallbackIndex = 0)
 QJsonObject diffObject(const QJsonObject &current, const QJsonObject &baseline)
 {
     QJsonObject patch;
-    for (auto it = current.cbegin(); it != current.cend(); ++it) {
+    for (auto it = current.constBegin(); it != current.constEnd(); ++it) {
         if (it.value() != baseline.value(it.key()))
             patch.insert(it.key(), it.value());
     }

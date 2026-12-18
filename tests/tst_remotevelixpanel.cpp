@@ -97,7 +97,7 @@ void RemoteVelixPanelTest::controlsRemoteDeviceConnectionAndProtocol()
                     desktopA.kind = kind;
                 if (!settings.isEmpty()) {
                     QJsonObject cur = desktopA.panelSettings.value(desktopA.kind).toObject();
-                    for (auto it = settings.cbegin(); it != settings.cend(); ++it)
+                    for (auto it = settings.constBegin(); it != settings.constEnd(); ++it)
                         cur.insert(it.key(), it.value());
                     desktopA.panelSettings.insert(desktopA.kind, cur);
                 }
