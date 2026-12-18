@@ -84,7 +84,10 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           qt="$RUNNER_TEMP/Qt/6.12.0"
-          "$qt/wasm_singlethread/bin/qt-cmake" -S . -B build-wasm -G Ninja \
+          # aqt 安装的跨平台 qt-cmake 脚本可能没有执行位。直接加载同一个工具链。
+          toolchain="$qt/wasm_singlethread/lib/cmake/Qt6/qt.toolchain.cmake"
+          test -r "$toolchain"
+          cmake -S . -B build-wasm -G Ninja -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
             -DQT_HOST_PATH="$qt/gcc_64" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O1
           cmake --build build-wasm --target appVelixHost --parallel 3
           mkdir web-dist
