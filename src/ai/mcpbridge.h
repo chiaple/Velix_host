@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -56,6 +57,13 @@ public:
     quint16 listeningPort() const;
     QString lastError() const { return m_lastError; }
     QString stateText() const;
+    struct ClientInfo {
+        QString address;
+        QString kind;
+        QElapsedTimer lastSeen;
+    };
+    static constexpr int kActiveSeconds = 30;
+    QList<ClientInfo> activeClients() const;
 
     // 列出本机活跃的非回环 IPv4 地址（用于设置页展示手机/局域网访问地址）
     static QStringList localLanAddresses(QStringList *labels = nullptr);
@@ -100,6 +108,8 @@ private:
     void sendJsonRpcError(QTcpSocket *socket, const QJsonValue &id, int code, const QString &message,
                           int httpStatus = 200, const QByteArray &sessionId = {});
 
+    void noteClient(QTcpSocket *socket, const PendingRequest &req);
+    QHash<QByteArray, ClientInfo> m_clients;
     Config m_config;
     QTcpServer *m_server = nullptr;
     std::function<ToolHost()> m_hostProvider;

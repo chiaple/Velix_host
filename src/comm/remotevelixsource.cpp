@@ -1,4 +1,5 @@
 #include "comm/remotevelixsource.h"
+#include <QUuid>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -38,6 +39,14 @@ bool isPrintableUtf8Text(const QByteArray &data)
 }
 
 } // namespace
+
+#ifndef __EMSCRIPTEN__
+static const QByteArray &desktopClientId()
+{
+    static const auto id = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    return id;
+}
+#endif
 
 RemoteVelixSource::RemoteVelixSource(QObject *parent)
     : DataSource(parent)
@@ -157,6 +166,9 @@ void RemoteVelixSource::poll()
     }
     url.setQuery(query);
     QNetworkRequest req(url);
+#ifndef __EMSCRIPTEN__
+    req.setRawHeader("X-Velix-Client", desktopClientId());
+#endif
     req.setTransferTimeout(qMax(3000, m_intervalMs * 5));
     if (!m_authToken.isEmpty())
         req.setRawHeader("Authorization", "Bearer " + m_authToken.toUtf8());
@@ -398,6 +410,9 @@ void RemoteVelixSource::callTool(const QString &name, const QJsonObject &args,
     QUrl url = m_baseUrl;
     url.setPath(QStringLiteral("/api/tool"));
     QNetworkRequest req(url);
+#ifndef __EMSCRIPTEN__
+    req.setRawHeader("X-Velix-Client", desktopClientId());
+#endif
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setTransferTimeout(name == "run_flow" ? 120000 : 10000);
     if (!m_authToken.isEmpty())

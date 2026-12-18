@@ -916,6 +916,8 @@ void MainWindow::openSettingsDialog(bool focusAi)
         config.save();
         m_mcpBridge->setConfig(config);
     };
+    actions.mcpListening = [this] { return m_mcpBridge->isListening(); };
+    actions.mcpClients = [this] { return m_mcpBridge->activeClients(); };
     actions.mcpState = [this] { return m_mcpBridge->stateText(); };
     actions.functionMaxDelay = [this] { return m_functions->maxDelayMs(); };
     actions.setFunctionMaxDelay = [this](int ms) {

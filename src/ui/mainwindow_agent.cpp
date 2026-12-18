@@ -1739,7 +1739,7 @@ void MainWindow::initWasmRemoteMode()
                 auto *dlg = new QInputDialog(this);
                 dlg->setAttribute(Qt::WA_DeleteOnClose);
                 dlg->setWindowTitle(tr("需要访问令牌"));
-                dlg->setLabelText(tr("请输入桌面 Velix「设置 → AI 助手」中的访问令牌："));
+                dlg->setLabelText(tr("请输入桌面 Velix「设置 → 远程控制」中的访问令牌："));
                 dlg->setTextEchoMode(QLineEdit::Password);
                 dlg->setTextValue(state->token);
                 connect(dlg, &QInputDialog::textValueSelected, this, [state, fetchConfigAndStart](const QString &entered) {

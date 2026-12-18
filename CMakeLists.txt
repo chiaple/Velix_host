@@ -441,6 +441,8 @@ qt_add_executable(appVelixHost
     src/ui/shortcuts.h
     src/ui/shortcuts.cpp
     src/ui/settingsdialog.h
+    third_party/qrcodegen/qrcodegen.c
+    third_party/qrcodegen/qrcodegen.h
     src/ui/settingsdialog.cpp
     src/ui/pluginpackagepanel.h
     src/ui/pluginpackagepanel.cpp
@@ -676,7 +678,7 @@ qt_add_executable(appVelixHost
 )
 
 # 插件接口的公开头文件(sdk/include/velix/velixplugin.h)：插件开发者只拿这一个头文件
-target_include_directories(appVelixHost PRIVATE sdk/include)
+target_include_directories(appVelixHost PRIVATE sdk/include third_party/qrcodegen)
 
 # J-Link RTT 的连接面板：网页版没有 RTT 数据源(见上面 velixcore 的 VELIX_HAS_RTT)
 if(NOT EMSCRIPTEN)

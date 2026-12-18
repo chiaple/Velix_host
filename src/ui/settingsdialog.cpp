@@ -8,6 +8,10 @@
 
 #include <QCheckBox>
 #include <QClipboard>
+#include <QHeaderView>
+#include <QTableWidget>
+#include <QPainter>
+#include "qrcodegen.h"
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -112,14 +116,16 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         {tr("数据"), makeDataPage(actions)},
         {tr("日志"), makeLogPage()},
         {tr("服务器"), makeServerPage(actions)},
-        {tr("AI 助手"), makeAiPage(actions)},
+        {tr("远程控制"), makeRemotePage(actions)},
+        {tr("AI 助手"), makeAiPage()},
         {tr("插件"), makePluginPage(actions)},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
         {tr("关于"), makeAboutPage()},
     };
-    m_aiPageRow = 7;
+
     for (const auto &[title, widget] : pages) {
+        if (title == tr("AI 助手")) m_aiPageRow = m_categories->count();
         m_categories->addItem(title);
         if (widget == m_appearance) {
             m_pages->addWidget(widget); // 外观页自己有整页滚动区域。
@@ -153,6 +159,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
             m_applyDeveloper();
         if (m_applyAi)
             m_applyAi();
+        if (m_applyRemote)
+            m_applyRemote();
         if (m_timelineSmooth)
             Smoothing::setTimeline(m_timelineSmooth->isChecked());
         if (m_axisSmooth)
@@ -766,7 +774,7 @@ void SettingsDialog::selectAiPage()
         m_categories->setCurrentRow(m_aiPageRow);
 }
 
-QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
+QWidget *SettingsDialog::makeAiPage()
 {
     auto *widget = page(
         tr("AI 助手"),
@@ -884,16 +892,34 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
 
     layout->insertLayout(layout->count() - 1, form);
 
-    // ---- 远程控制与 MCP 桥接服务（网页远程控制台 + 外部 AI 接入） ----
-    auto *mcpTitle = new QLabel(tr("远程控制与 MCP 服务"), widget);
-    mcpTitle->setObjectName(QStringLiteral("settingsSectionTitle"));
-    auto *mcpDesc = new QLabel(
-        tr("启用后提供内置网页远程控制台（手机 / 浏览器打开即可查看实时通道、终端日志、发指令与运行流程）"
-           "以及标准 MCP Streamable HTTP 接口（接入 Antigravity、Claude Code、Cursor 等客户端）。"),
-        widget);
-    mcpDesc->setProperty("role", "hint");
-    mcpDesc->setWordWrap(true);
+    m_applyAi = [readConfig] { readConfig().save(); };
+    return widget;
+}
 
+static QPixmap remoteQr(const QString &url)
+{
+    constexpr int version = 5;
+    uint8_t temp[qrcodegen_BUFFER_LEN_FOR_VERSION(version)], code[qrcodegen_BUFFER_LEN_FOR_VERSION(version)];
+    if (!qrcodegen_encodeText(url.toUtf8().constData(), temp, code, qrcodegen_Ecc_MEDIUM,
+                             1, version, qrcodegen_Mask_AUTO, true))
+        return {};
+    const int size = qrcodegen_getSize(code);
+    const int cell = 172 / (size + 8);
+    const int margin = (172 - size * cell) / 2;
+    QPixmap image(172, 172);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x)
+            if (qrcodegen_getModule(code, x, y))
+                painter.fillRect(margin + x * cell, margin + y * cell, cell, cell, Qt::black);
+    return image;
+}
+
+QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
+{
+    auto *widget = page(tr("远程控制"), tr("通过浏览器、另一台 Velix 或 MCP 客户端访问本机工作台。"), m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
     const Ai::McpBridgeServer::Config currentMcp =
         actions.mcpConfig ? actions.mcpConfig() : Ai::McpBridgeServer::Config::load();
 
@@ -934,6 +960,15 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
     tokenRow->setContentsMargins(0, 0, 0, 0);
     tokenRow->setSpacing(6);
     tokenRow->addWidget(mcpToken, 1);
+    mcpToken->setEchoMode(QLineEdit::Password);
+    auto *showToken = new QPushButton(tr("显示"), widget);
+    showToken->setCheckable(true);
+    showToken->setProperty("size", "small");
+    connect(showToken, &QPushButton::toggled, widget, [=](bool visible) {
+        mcpToken->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
+        showToken->setText(visible ? tr("隐藏") : tr("显示"));
+    });
+    tokenRow->addWidget(showToken);
     tokenRow->addWidget(genTokenBtn);
 
     auto *mcpStatus = new QLabel(actions.mcpState ? actions.mcpState() : tr("未启用"), widget);
@@ -1019,42 +1054,146 @@ QWidget *SettingsDialog::makeAiPage(const SettingsActions &actions)
         const QJsonObject root{{QStringLiteral("mcpServers"), QJsonObject{{QStringLiteral("velix"), server}}}};
         if (QClipboard *cb = QGuiApplication::clipboard())
             cb->setText(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
-        copyFeedback->setText(tr("已复制 JSON 配置"));
+        copyFeedback->setText(tr("已复制 MCP 配置，请妥善保管访问令牌"));
     });
 
-    auto *copyRow = new QHBoxLayout;
-    copyRow->setContentsMargins(0, 0, 0, 0);
-    copyRow->setSpacing(6);
-    copyRow->addWidget(openWebBtn);
-    copyRow->addWidget(copyWebBtn);
-    copyRow->addWidget(copyUrlBtn);
-    copyRow->addWidget(copyJsonBtn);
-    copyRow->addStretch(1);
-
+    auto section = [=](const QString &title) {
+        auto *label = new QLabel(title, widget);
+        label->setObjectName(QStringLiteral("settingsSectionTitle"));
+        layout->insertWidget(layout->count() - 1, label);
+        return label;
+    };
+    section(tr("服务设置"));
     mcpForm->addRow(QString(), mcpEnabled);
     mcpForm->addRow(QString(), mcpAllowLan);
     mcpForm->addRow(tr("局域网 IP"), lanRow);
     mcpForm->addRow(tr("监听端口"), mcpPort);
-    mcpForm->addRow(tr("权限"), mcpAllowWrite);
-    mcpForm->addRow(tr("访问令牌"), tokenRow);
     mcpForm->addRow(tr("状态"), mcpStatus);
-    mcpForm->addRow(QString(), copyRow);
-    mcpForm->addRow(QString(), copyFeedback);
-
-    layout->insertSpacing(layout->count() - 1, 16);
-    layout->insertWidget(layout->count() - 1, mcpTitle);
-    layout->insertWidget(layout->count() - 1, mcpDesc);
     layout->insertLayout(layout->count() - 1, mcpForm);
 
-    m_applyAi = [readConfig, readMcpConfig, actions, mcpStatus] {
-        readConfig().save();
-        const auto mcpCfg = readMcpConfig();
-        if (actions.setMcpConfig)
-            actions.setMcpConfig(mcpCfg);
-        else
-            mcpCfg.save();
-        if (actions.mcpState)
-            mcpStatus->setText(actions.mcpState());
+    section(tr("访问安全"));
+    auto *security = new QFormLayout;
+    security->addRow(tr("权限"), mcpAllowWrite);
+    security->addRow(tr("访问令牌"), tokenRow);
+    layout->insertLayout(layout->count() - 1, security);
+
+    auto *access = new QHBoxLayout;
+    auto *links = new QVBoxLayout;
+    auto addTitle = [=](const QString &text) {
+        auto *title = new QLabel(text, widget);
+        title->setObjectName(QStringLiteral("settingsSectionTitle"));
+        links->addWidget(title);
+    };
+    auto addLink = [=](QPushButton *first, QPushButton *second) {
+        auto *url = new QLabel(widget);
+        url->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        links->addWidget(url);
+        auto *buttons = new QHBoxLayout;
+        buttons->addWidget(first);
+        buttons->addWidget(second);
+        buttons->addStretch();
+        links->addLayout(buttons);
+        return url;
+    };
+    addTitle(tr("网页控制台"));
+    auto *webUrl = addLink(openWebBtn, copyWebBtn);
+    addTitle(tr("MCP 接入"));
+    auto *mcpUrl = addLink(copyUrlBtn, copyJsonBtn);
+    copyJsonBtn->setToolTip(tr("配置包含访问令牌，请仅粘贴到受信任的客户端。"));
+    access->addLayout(links, 1);
+    auto *qr = new QLabel(widget);
+    qr->setAlignment(Qt::AlignCenter);
+    qr->setFixedSize(172, 172);
+    qr->setAccessibleName(tr("网页控制台二维码"));
+    qr->setToolTip(tr("二维码仅包含网页地址，不包含访问令牌。"));
+    auto *qrHint = new QLabel(widget);
+    qrHint->setAlignment(Qt::AlignCenter);
+    qrHint->setWordWrap(true);
+    qrHint->setFixedWidth(188);
+    auto *scan = new QVBoxLayout;
+    scan->addWidget(qr, 0, Qt::AlignHCenter);
+    scan->addWidget(qrHint);
+    access->addLayout(scan);
+    layout->insertLayout(layout->count() - 1, access);
+    layout->insertWidget(layout->count() - 1, copyFeedback);
+    copyFeedback->hide();
+    connect(copyWebBtn, &QPushButton::clicked, copyFeedback, &QWidget::show);
+    connect(copyUrlBtn, &QPushButton::clicked, copyFeedback, &QWidget::show);
+    connect(copyJsonBtn, &QPushButton::clicked, copyFeedback, &QWidget::show);
+
+    auto *online = section(tr("在线客户端"));
+    auto *clients = new QTableWidget(0, 3, widget);
+    clients->setHorizontalHeaderLabels({tr("来源 IP"), tr("客户端类型"), tr("最后活动")});
+    clients->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    clients->verticalHeader()->hide();
+    clients->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    clients->setSelectionBehavior(QAbstractItemView::SelectRows);
+    clients->setMaximumHeight(170);
+    clients->setMinimumHeight(112);
+    layout->insertWidget(layout->count() - 1, clients);
+    auto *empty = new QLabel(tr("暂无在线客户端"), widget);
+    layout->insertWidget(layout->count() - 1, empty);
+    auto *hint = new QLabel(tr("显示最近 %1 秒内通过访问校验的客户端。同一 IP 下的同类客户端可能合并显示。")
+        .arg(Ai::McpBridgeServer::kActiveSeconds), widget);
+    hint->setWordWrap(true);
+    hint->setProperty("role", "hint");
+    layout->insertWidget(layout->count() - 1, hint);
+
+    auto updateLinks = [=] {
+        const auto cfg = readMcpConfig();
+        const auto host = preferredHost(cfg);
+        const auto url = cfg.webUrl(0, host);
+        webUrl->setText(url);
+        mcpUrl->setText(cfg.endpointUrl(0, host));
+        const auto running = actions.mcpConfig ? actions.mcpConfig() : currentMcp;
+        const bool applied = actions.mcpListening && actions.mcpListening()
+            && running.port == cfg.port && running.allowLan == cfg.allowLan && cfg.enabled;
+        const bool show = applied && cfg.allowLan && host != "127.0.0.1";
+        qr->setVisible(show);
+        if (show && qr->property("url").toString() != url) {
+            qr->setPixmap(remoteQr(url));
+            qr->setProperty("url", url);
+        }
+        qrHint->setText(!cfg.enabled ? tr("请先启用远程服务") :
+                        !cfg.allowLan ? tr("启用局域网访问后可扫码") :
+                        !applied ? tr("请应用设置并确认服务已启动") :
+                        !show ? tr("暂无可用的局域网地址") : tr("同一局域网扫码，另输令牌"));
+    };
+    auto updateClients = [=] {
+        if (!actions.mcpClients) return;
+        const auto rows = actions.mcpClients();
+        online->setText(tr("在线客户端 · %1").arg(rows.size()));
+        clients->setVisible(!rows.isEmpty());
+        empty->setVisible(rows.isEmpty());
+        clients->setRowCount(rows.size());
+        for (int i = 0; i < rows.size(); ++i) {
+            const auto &c = rows.at(i);
+            const auto seconds = c.lastSeen.elapsed() / 1000;
+            const QStringList values{c.address, c.kind, seconds ? tr("%1 秒前").arg(seconds) : tr("刚刚")};
+            for (int col = 0; col < 3; ++col) {
+                if (!clients->item(i, col)) clients->setItem(i, col, new QTableWidgetItem);
+                clients->item(i, col)->setText(values.at(col));
+            }
+        }
+    };
+    connect(mcpEnabled, &QCheckBox::toggled, widget, updateLinks);
+    connect(mcpAllowLan, &QCheckBox::toggled, widget, updateLinks);
+    connect(mcpPort, &QSpinBox::valueChanged, widget, updateLinks);
+    connect(lanBox, &QComboBox::currentIndexChanged, widget, updateLinks);
+    auto *timer = new QTimer(widget);
+    connect(timer, &QTimer::timeout, widget, [=] {
+        if (widget->isVisible()) updateClients();
+    });
+    timer->start(1000);
+    updateLinks();
+    updateClients();
+    m_applyRemote = [=] {
+        const auto cfg = readMcpConfig();
+        if (actions.setMcpConfig) actions.setMcpConfig(cfg);
+        else cfg.save();
+        if (actions.mcpState) mcpStatus->setText(actions.mcpState());
+        updateLinks();
+        updateClients();
     };
     return widget;
 }

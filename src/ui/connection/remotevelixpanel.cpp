@@ -49,7 +49,7 @@ RemoteVelixPanel::RemoteVelixPanel(QWidget *parent)
 
     m_token->setEchoMode(QLineEdit::Password);
     m_token->setPlaceholderText(tr("远端访问令牌（仅本机可留空）"));
-    m_token->setToolTip(tr("与远端 Velix「设置 → AI 助手」里设置的访问令牌一致"));
+    m_token->setToolTip(tr("与远端 Velix「设置 → 远程控制」里设置的访问令牌一致"));
 
     m_interval->setRange(30, 5000);
     m_interval->setSingleStep(50);

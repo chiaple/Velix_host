@@ -32,6 +32,8 @@ struct SettingsActions
     std::function<Ai::McpBridgeServer::Config()> mcpConfig;         // 本地 MCP 服务设置
     std::function<void(const Ai::McpBridgeServer::Config &)> setMcpConfig;
     std::function<QString()> mcpState;
+    std::function<bool()> mcpListening;
+    std::function<QList<Ai::McpBridgeServer::ClientInfo>()> mcpClients;
     std::function<QStringList()> pluginsLoaded;    // 加载了的插件(一行一个)
     std::function<QStringList()> pluginErrors;     // 加载不了的插件和原因
     std::function<int()> functionMaxDelay;            // function 最长延时(毫秒，0 = 当场算)
@@ -62,11 +64,13 @@ private:
     QWidget *makeAboutPage();
     QWidget *makeLogPage();
     QWidget *makeServerPage(const SettingsActions &actions);
-    QWidget *makeAiPage(const SettingsActions &actions);
+    QWidget *makeAiPage();
+    QWidget *makeRemotePage(const SettingsActions &actions);
     QWidget *makeDeveloperModeCard(QWidget *parent);
     QWidget *makePluginPage(const SettingsActions &actions);
     std::function<void()> m_applyServer;  // 「应用」「确定」时把服务器页的设置存下来
     std::function<void()> m_applyAi;
+    std::function<void()> m_applyRemote;
     std::function<void()> m_applyDeveloper;  // 「应用」「确定」时保存开发者模式
     std::function<bool()> m_applyAll;        // 「应用」做的事：开发者模式的「重新启动」先调它      // 「应用」「确定」时把 AI 助手设置存下来
     int m_aiPageRow = -1;

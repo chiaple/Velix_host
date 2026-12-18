@@ -1,6 +1,7 @@
 #include "ai/mcpbridge.h"
 
 #include <QCoreApplication>
+#include <QTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -105,7 +106,7 @@ QByteArray wasmShellHtml(const QString &wasmDir)
     <div id="vBar" class="v-bar"></div>
     <div id="qtstatus">正在连接桌面 Velix…</div>
     <div id="vAuth" class="v-auth">
-      <div style="font-size:13px;color:#cfd4dc">请输入 Velix「设置 → AI 助手」中的访问令牌：</div>
+      <div style="font-size:13px;color:#cfd4dc">请输入 Velix「设置 → 远程控制」中的访问令牌：</div>
       <input id="vToken" type="password" placeholder="粘贴访问令牌…">
       <div id="vErr" class="v-err"></div>
       <button id="vGo" type="button">验证并进入完整工作台</button>
@@ -389,6 +390,11 @@ McpBridgeServer::McpBridgeServer(QObject *parent)
     : QObject(parent)
     , m_sessionId(QUuid::createUuid().toByteArray(QUuid::WithoutBraces))
 {
+    auto *expiry = new QTimer(this);
+    connect(expiry, &QTimer::timeout, this, [this] {
+        m_clients.removeIf([](auto it) { return it.value().lastSeen.elapsed() >= kActiveSeconds * 1000; });
+    });
+    expiry->start(5000);
 }
 
 McpBridgeServer::~McpBridgeServer()
@@ -405,7 +411,7 @@ bool McpBridgeServer::setConfig(const Config &config)
 {
     if (isListening() && config.enabled && config.port == m_config.port
         && config.allowLan == m_config.allowLan && config.allowWrite == m_config.allowWrite
-        && config.authToken.trimmed() == m_config.authToken && config.lanIp != m_config.lanIp) {
+        && config.authToken.trimmed() == m_config.authToken) {
         m_config.lanIp = config.lanIp;
         emit stateChanged();
         return true;
@@ -477,6 +483,7 @@ QString McpBridgeServer::stateText() const
 
 void McpBridgeServer::stopListening()
 {
+    m_clients.clear();
     const auto sockets = m_pending.keys();
     m_pending.clear();
     for (QTcpSocket *socket : sockets) {
@@ -588,6 +595,43 @@ bool McpBridgeServer::checkAuth(QTcpSocket *socket, const PendingRequest &req)
     return false;
 }
 
+QList<McpBridgeServer::ClientInfo> McpBridgeServer::activeClients() const
+{
+    QList<ClientInfo> result;
+    for (const auto &c : m_clients)
+        if (c.lastSeen.elapsed() < kActiveSeconds * 1000) result.append(c);
+    std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
+        return a.lastSeen > b.lastSeen;
+    });
+    return result;
+}
+
+void McpBridgeServer::noteClient(QTcpSocket *socket, const PendingRequest &req)
+{
+    // HTTP requests are short-lived. Count authenticated activity, never static assets.
+    const auto address = socket->peerAddress().toString();
+    const auto agent = req.headers.value("user-agent").left(256);
+    const auto id = req.headers.value("x-velix-client").left(48);
+    const bool mcp = req.path == "/mcp";
+    const auto kind = mcp ? tr("MCP") : agent.contains("Mozilla/") ? tr("浏览器")
+                      : !id.isEmpty() || agent.contains("Qt") ? tr("Velix 桌面端") : tr("远程 API");
+    const auto key = address.toUtf8() + '\0' + kind.toUtf8() + '\0' + (id.isEmpty() ? agent : id);
+    if (req.method == "DELETE") {
+        m_clients.remove(key);
+        return;
+    }
+    if (m_clients.size() >= 128 && !m_clients.contains(key)) {
+        auto oldest = m_clients.begin();
+        for (auto it = oldest; it != m_clients.end(); ++it)
+            if (it->lastSeen < oldest->lastSeen) oldest = it;
+        m_clients.erase(oldest);
+    }
+    auto &client = m_clients[key];
+    client.address = address;
+    client.kind = kind;
+    client.lastSeen.start();
+}
+
 void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest &req)
 {
     if (req.method == "OPTIONS") {
@@ -642,6 +686,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         }
         if (!checkAuth(socket, req))
             return;
+        noteClient(socket, req);
         handleApiConfigBundle(socket);
         return;
     }
@@ -653,6 +698,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         }
         if (!checkAuth(socket, req))
             return;
+        noteClient(socket, req);
         handleApiSnapshot(socket, req);
         return;
     }
@@ -664,6 +710,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         }
         if (!checkAuth(socket, req))
             return;
+        noteClient(socket, req);
         handleApiTool(socket, req);
         return;
     }
@@ -679,6 +726,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
     if (!checkAuth(socket, req))
         return;
 
+    if (req.method == "POST" || req.method == "DELETE") noteClient(socket, req);
     if (req.method == "DELETE") {
         sendHttpResponse(socket, 204, "No Content", {}, "text/plain");
         return;
@@ -986,7 +1034,7 @@ void McpBridgeServer::handleApiTool(QTcpSocket *socket, const PendingRequest &re
         emit toolCalled(name, false);
         const QJsonObject err{
             {QStringLiteral("ok"), false},
-            {QStringLiteral("output"), tr("当前远程服务处于仅只读模式，请在 Velix「设置 → AI 助手」中开启「允许写入配置与控制设备」。")},
+            {QStringLiteral("output"), tr("当前远程服务处于仅只读模式，请在 Velix「设置 → 远程控制」中开启「允许写入配置与控制设备」。")},
         };
         sendHttpResponse(socket, 403, "Forbidden", QJsonDocument(err).toJson(QJsonDocument::Compact));
         return;
@@ -1101,7 +1149,7 @@ void McpBridgeServer::handleMcpPost(QTcpSocket *socket, const PendingRequest &re
                 {QStringLiteral("content"), QJsonArray{QJsonObject{
                     {QStringLiteral("type"), QStringLiteral("text")},
                     {QStringLiteral("text"), tr("当前远程 MCP 服务处于仅只读模式，已拒绝写入或设备控制操作「%1」。"
-                                                "请在 Velix「设置 → AI 助手」中开启「允许写入配置与控制设备」。").arg(name)},
+                                                "请在 Velix「设置 → 远程控制」中开启「允许写入配置与控制设备」。").arg(name)},
                 }}},
                 {QStringLiteral("isError"), true},
             };

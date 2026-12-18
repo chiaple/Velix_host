@@ -247,6 +247,7 @@ void TestMcp::bearerAuthAndErrorHandling()
     QCOMPARE(sendRequest(nam, "POST", mcpUrl, rpcBody(1, QStringLiteral("ping"))).status, 401);
     QCOMPARE(sendRequest(nam, "POST", mcpUrl, rpcBody(1, QStringLiteral("ping")), QStringLiteral("wrong")).status, 401);
 
+    QVERIFY(server.activeClients().isEmpty());
     // 正确 Token 正常响应
     const HttpReply ok = sendRequest(nam, "POST", mcpUrl, rpcBody(1, QStringLiteral("ping")), cfg.authToken);
     QCOMPARE(ok.status, 200);
@@ -257,6 +258,11 @@ void TestMcp::bearerAuthAndErrorHandling()
     QCOMPARE(unknownMethod.status, 200);
     QCOMPARE(QJsonDocument::fromJson(unknownMethod.body).object().value("error").toObject().value("code").toInt(), -32601);
 
+    QCOMPARE(server.activeClients().size(), 1);
+    QCOMPARE(server.activeClients().first().address, QStringLiteral("127.0.0.1"));
+    QCOMPARE(server.activeClients().first().kind, QStringLiteral("MCP"));
+    QCOMPARE(sendRequest(nam, "DELETE", mcpUrl, {}, cfg.authToken).status, 204);
+    QVERIFY(server.activeClients().isEmpty());
     // 未知工具返回 -32602
     const HttpReply unknownTool = sendRequest(
         nam, "POST", mcpUrl,
