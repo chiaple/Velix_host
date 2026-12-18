@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(VelixHost VERSION 0.13.2 LANGUAGES C CXX)  # C：third_party/libvterm 是 C 写的
+project(VelixHost VERSION 0.14.0 LANGUAGES C CXX)  # C：third_party/libvterm 是 C 写的
 # macOS 上还有一个 Objective-C++ 文件(src/ui/macwindow.mm，调系统原生的窗口接口)
 if(APPLE)
     enable_language(OBJCXX)
