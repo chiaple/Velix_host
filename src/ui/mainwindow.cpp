@@ -156,23 +156,50 @@ namespace {
 class ToolbarTaskSpace : public QWidget
 {
 public:
-    explicit ToolbarTaskSpace(QWidget *parent)
-        : QWidget(parent), task(new QWidget(this))
+    ToolbarTaskSpace(QWidget *parent, QWidget *controls)
+        : QWidget(parent), task(new QWidget(this)), m_controls(controls)
     {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        if (controls)
+            controls->installEventFilter(this);
     }
 
     QWidget *const task;
 
-protected:
-    void resizeEvent(QResizeEvent *event) override
+    void positionTask()
     {
-        QWidget::resizeEvent(event);
-        constexpr int rightPadding = 8;
-        const int available = qMax(0, width() - rightPadding);
+        // 按实际按钮边界裁出可用区域，样式已留出的空间不重复扣除。
+        int right = width();
+        if (m_controls && !m_controls->isHidden())
+            right = qMin(right, m_controls->x() - x());
+        const int available = qMax(0, right - 8);
         const int taskWidth = qMin(available, 336);
         task->setGeometry(available - taskWidth, 0, taskWidth, height());
     }
+
+protected:
+    bool eventFilter(QObject *obj, QEvent *event) override
+    {
+        if (obj == m_controls && (event->type() == QEvent::Move || event->type() == QEvent::Resize
+                                 || event->type() == QEvent::Show || event->type() == QEvent::Hide))
+            positionTask();
+        return QWidget::eventFilter(obj, event);
+    }
+
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        positionTask();
+    }
+
+    void moveEvent(QMoveEvent *event) override
+    {
+        QWidget::moveEvent(event);
+        positionTask();
+    }
+
+private:
+    QPointer<QWidget> m_controls;
 };
 
 #ifdef Q_OS_WIN
@@ -798,7 +825,7 @@ void MainWindow::setupToolBar()
     bar->addWidget(m_recordButton);
 
     // 空闲时右边留给拖动窗口，运行流程时借这块空间显示任务。
-    auto *spacer = new ToolbarTaskSpace(bar);
+    auto *spacer = new ToolbarTaskSpace(bar, m_winControls);
     spacer->setAttribute(Qt::WA_TransparentForMouseEvents);
     bar->addWidget(spacer);
 
@@ -859,6 +886,7 @@ void MainWindow::setupToolBar()
         } else {
             taskTimer->stop();
         }
+        spacer->positionTask();
         task->setVisible(running);
         spacer->setAttribute(Qt::WA_TransparentForMouseEvents, !running);
     });
