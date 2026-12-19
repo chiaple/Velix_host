@@ -55,7 +55,7 @@ private:
     RemoteVelixSource *m_source;
     QLineEdit *m_url;
     QLineEdit *m_token;
-    QSpinBox *m_interval;
+    int m_intervalMs = 100;
 
     // 远端设备连接控制区（连上远端 Velix 后展开，网页镜像模式不显示以免与顶栏重复）
     QWidget *m_remoteGroup = nullptr;

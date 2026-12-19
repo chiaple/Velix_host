@@ -32,6 +32,7 @@
 #include <emscripten.h>
 #include <emscripten/val.h>
 #include "comm/remotevelixsource.h"
+#include "comm/remoteaccess.h"
 #include "ui/connection/remotevelixpanel.h"
 #endif
 
@@ -1443,7 +1444,7 @@ QString wasmReadStoredToken()
     const auto storage = emscripten::val::global("window")["localStorage"];
     if (storage.isUndefined() || storage.isNull())
         return {};
-    const auto v = storage.call<emscripten::val>("getItem", std::string("velix_remote_token"));
+    const auto v = storage.call<emscripten::val>("getItem", std::string("velix_direct_token_v1"));
     return v.isString() ? QString::fromStdString(v.as<std::string>()) : QString();
 }
 
@@ -1452,7 +1453,7 @@ void wasmWriteStoredToken(const QString &token)
     const auto storage = emscripten::val::global("window")["localStorage"];
     if (storage.isUndefined() || storage.isNull())
         return;
-    storage.call<void>("setItem", std::string("velix_remote_token"), token.toStdString());
+    storage.call<void>("setItem", std::string("velix_direct_token_v1"), token.toStdString());
 }
 
 QHash<QPair<int, int>, QRect> extractTileRects(const QJsonObject &layout)
@@ -1501,7 +1502,21 @@ void MainWindow::initWasmRemoteMode()
     auto state = std::make_shared<WasmSyncState>();
     state->nam = new QNetworkAccessManager(this);
     state->origin = origin;
-    state->token = wasmReadStoredToken();
+    auto win = emscripten::val::global("window");
+    const auto path = QString::fromStdString(win["location"]["pathname"].as<std::string>());
+    const bool relay = path.startsWith("/d/");
+    if (relay) {
+        QUrl link(origin);
+        link.setPath(path);
+        state->origin = link.toString();
+        state->token = QString::fromStdString(win["__velixRelayKey"].as<std::string>());
+        win.set("__velixRelayKey", std::string());
+    } else {
+        const auto entered = win["__velixDirectKey"];
+        state->token = entered.isString() ? RemoteAccess::directToken(QString::fromStdString(entered.as<std::string>()))
+                                          : wasmReadStoredToken();
+        win.set("__velixDirectKey", std::string());
+    }
 
     auto applyWasmCjkFont = [this, state](bool repolish) {
         if (state->cjkFamily.isEmpty() || state->applyingFont)
@@ -1624,7 +1639,32 @@ void MainWindow::initWasmRemoteMode()
         });
     }
 
-    auto startRemoteSession = [this, state]() {
+    auto applyBundle = [this, applyWasmCjkFont](const QJsonObject &bundle) {
+        QString err;
+        const QJsonObject parts = ConfigBundle::parts(bundle, &err);
+        if (!parts.isEmpty()) {
+            const QList<ConfigBundle::Part> toApply = {
+                ConfigBundle::Part::Appearance,
+                ConfigBundle::Part::Workspace,
+                ConfigBundle::Part::PageTemplates,
+                ConfigBundle::Part::Channels,
+                // 桌面快照已含计算通道，浏览器不再重复执行计算。
+                ConfigBundle::Part::Commands,
+                ConfigBundle::Part::Flows,
+                ConfigBundle::Part::Console,
+            };
+            QList<ConfigBundle::Part> present;
+            for (auto p : toApply) {
+                if (parts.contains(ConfigBundle::key(p)))
+                    present.append(p);
+            }
+            if (!present.isEmpty()) {
+                applyConfig(ConfigBundle::withoutSecrets(parts), present);
+                applyWasmCjkFont(false);
+            }
+        }
+    };
+    auto startRemoteSession = [this, state, relay, applyBundle]() {
         RemoteVelixPanel *remotePanel = nullptr;
 
         for (int i = 0; i < m_panels.size(); ++i) {
@@ -1637,6 +1677,22 @@ void MainWindow::initWasmRemoteMode()
         if (!remotePanel)
             return;
 
+        if (relay) {
+            connect(remotePanel->remoteSource(), &RemoteVelixSource::remoteConfigReceived, this,
+                    [this, state, applyBundle](const QJsonObject &bundle) {
+                applyBundle(bundle);
+                if (m_workspace) state->lastRects = extractTileRects(m_workspace->inspectLayout());
+            }, Qt::SingleShotConnection);
+            connect(remotePanel->remoteSource(), &DataSource::errorOccurred, this,
+                    [remotePanel](const QString &message) {
+                if (remotePanel->remoteSource()->online()) return;
+                const QByteArray utf8 = message.toUtf8();
+                EM_ASM({
+                    sessionStorage.setItem("velix_relay_error", UTF8ToString($0));
+                    window.location.reload();
+                }, utf8.constData());
+            });
+        }
         setupWebControls(remotePanel->remoteSource());
         remotePanel->setEndpoint(state->origin, state->token, 80);
         updateConnectionChip();
@@ -1723,63 +1779,34 @@ void MainWindow::initWasmRemoteMode()
         });
     };
 
-    auto fetchConfigAndStart = std::make_shared<std::function<void()>>();
-    *fetchConfigAndStart = [this, state, startRemoteSession, fetchConfigAndStart, applyWasmCjkFont]() {
+    if (relay) {
+        startRemoteSession();
+        return;
+    }
+    auto fetchConfigAndStart = [this, state, startRemoteSession, applyBundle]() {
         QUrl url(state->origin);
         url.setPath(QStringLiteral("/api/config-bundle"));
         QNetworkRequest req(url);
         if (!state->token.isEmpty())
             req.setRawHeader("Authorization", "Bearer " + state->token.toUtf8());
         QNetworkReply *reply = state->nam->get(req);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, state, startRemoteSession, fetchConfigAndStart, applyWasmCjkFont]() {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, state, startRemoteSession, applyBundle]() {
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const QByteArray body = reply->readAll();
             reply->deleteLater();
             if (status == 401) {
-                auto *dlg = new QInputDialog(this);
-                dlg->setAttribute(Qt::WA_DeleteOnClose);
-                dlg->setWindowTitle(tr("需要访问令牌"));
-                dlg->setLabelText(tr("请输入桌面 Velix「设置 → 远程控制」中的访问令牌："));
-                dlg->setTextEchoMode(QLineEdit::Password);
-                dlg->setTextValue(state->token);
-                connect(dlg, &QInputDialog::textValueSelected, this, [state, fetchConfigAndStart](const QString &entered) {
-                    const QString trimmed = entered.trimmed();
-                    if (!trimmed.isEmpty()) {
-                        state->token = trimmed;
-                        wasmWriteStoredToken(trimmed);
-                        (*fetchConfigAndStart)();
-                    }
+                // 回到同一个双输入框，避免错误的密钥进入缓存。
+                EM_ASM({
+                    localStorage.removeItem("velix_direct_token_v1");
+                    sessionStorage.setItem("velix_direct_auth_error", "1");
+                    window.location.reload();
                 });
-                dlg->open();
                 return;
             }
             if (status == 200) {
+                wasmWriteStoredToken(state->token);
                 const QJsonDocument doc = QJsonDocument::fromJson(body);
-                if (doc.isObject()) {
-                    QString err;
-                    const QJsonObject parts = ConfigBundle::parts(doc.object(), &err);
-                    if (!parts.isEmpty()) {
-                        const QList<ConfigBundle::Part> toApply = {
-                            ConfigBundle::Part::Appearance,
-                            ConfigBundle::Part::Workspace,
-                            ConfigBundle::Part::PageTemplates,
-                            ConfigBundle::Part::Channels,
-                            // 桌面快照已含计算通道，浏览器不再重复执行计算。
-                            ConfigBundle::Part::Commands,
-                            ConfigBundle::Part::Flows,
-                            ConfigBundle::Part::Console,
-                        };
-                        QList<ConfigBundle::Part> present;
-                        for (auto p : toApply) {
-                            if (parts.contains(ConfigBundle::key(p)))
-                                present.append(p);
-                        }
-                        if (!present.isEmpty()) {
-                            applyConfig(ConfigBundle::withoutSecrets(parts), present);
-                            applyWasmCjkFont(false);
-                        }
-                    }
-                }
+                if (doc.isObject()) applyBundle(doc.object());
             }
             startRemoteSession();
         });
@@ -1799,7 +1826,7 @@ void MainWindow::initWasmRemoteMode()
         if (obj.value(QStringLiteral("app")).toString() != QLatin1String("Velix"))
             return;
 
-        (*fetchConfigAndStart)();
+        fetchConfigAndStart();
     });
 }
 #endif

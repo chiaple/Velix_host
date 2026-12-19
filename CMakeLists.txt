@@ -348,6 +348,9 @@ qt_add_library(velixcore STATIC
 )
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
+if(NOT EMSCRIPTEN)
+    qt_add_resources(velixcore "remote_shell" PREFIX "/remote" BASE relay FILES relay/index.html)
+endif()
 target_include_directories(velixcore PUBLIC src sdk/include)  # sdk/include：协议、信号处理插件的公开接口
 target_link_libraries(velixcore PRIVATE vterm)  # 终端屏幕(TerminalScreen)用；头文件里不露 libvterm，所以 PRIVATE
 target_link_libraries(velixcore PRIVATE ${CMAKE_DL_LIBS})  # dladdr：插件崩溃检测认出崩在哪个库
@@ -374,7 +377,11 @@ endif()
 
 # 可选模块：找到了就把对应的数据源编进来，并定义 VELIX_HAS_xxx，界面那边据此决定登不登记这种连接方式
 if(TARGET Qt6::WebSockets)
-    target_sources(velixcore PRIVATE src/comm/websocketsource.h src/comm/websocketsource.cpp)
+    set(VELIX_OFFICIAL_RELAY_URL "" CACHE STRING "Official Velix relay HTTPS origin")
+    set_property(SOURCE src/ai/mcpbridge.cpp APPEND PROPERTY COMPILE_DEFINITIONS VELIX_OFFICIAL_RELAY_URL="${VELIX_OFFICIAL_RELAY_URL}")
+    set_property(SOURCE src/comm/relaychannel.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
+    target_sources(velixcore PRIVATE src/comm/websocketsource.h src/comm/websocketsource.cpp
+        src/comm/relaychannel.h src/comm/relaychannel.cpp third_party/monocypher/monocypher.c)
     target_link_libraries(velixcore PUBLIC Qt6::WebSockets)
     target_compile_definitions(velixcore PUBLIC VELIX_HAS_WEBSOCKETS)
 endif()

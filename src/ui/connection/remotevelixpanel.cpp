@@ -39,37 +39,27 @@ QJsonObject diffObject(const QJsonObject &current, const QJsonObject &baseline)
 RemoteVelixPanel::RemoteVelixPanel(QWidget *parent)
     : ConnectionPanel(parent)
     , m_source(new RemoteVelixSource(this))
-    , m_url(new QLineEdit(QStringLiteral("http://192.168.1.100:27410"), this))
+    , m_url(new QLineEdit(this))
     , m_token(new QLineEdit(this))
-    , m_interval(new QSpinBox(this))
 {
-    m_url->setMinimumWidth(240);
-    m_url->setPlaceholderText(QStringLiteral("http://192.168.1.100:27410"));
-    m_url->setToolTip(tr("远端 Velix 开启「远程控制与 MCP 服务」后的地址"));
-
+    m_url->setObjectName("remoteAddress");
+    m_token->setObjectName("remoteSecret");
+    m_url->setMinimumWidth(300);
+    m_url->setPlaceholderText(tr("局域网地址、中转域名或分享链接"));
+    m_url->setClearButtonEnabled(true);
     m_token->setEchoMode(QLineEdit::Password);
-    m_token->setPlaceholderText(tr("远端访问令牌（仅本机可留空）"));
-    m_token->setToolTip(tr("与远端 Velix「设置 → 远程控制」里设置的访问令牌一致"));
-
-    m_interval->setRange(30, 5000);
-    m_interval->setSingleStep(50);
-    m_interval->setValue(100);
-    m_interval->setSuffix(tr(" ms"));
-    m_interval->setToolTip(tr("按帧号连续拉取样本和日志的间隔，不改变采样率"));
+    m_token->setPlaceholderText(tr("现场端提供的访问密钥"));
+    connect(m_url, &QLineEdit::textEdited, m_token, &QLineEdit::clear);
 
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(10);
-
     auto *topGrid = new QGridLayout;
-    topGrid->setHorizontalSpacing(8);
-    topGrid->setVerticalSpacing(8);
+    topGrid->setSpacing(8);
     topGrid->addWidget(new QLabel(tr("远端地址"), this), 0, 0);
-    topGrid->addWidget(m_url, 0, 1, 1, 3);
-    topGrid->addWidget(new QLabel(tr("访问令牌"), this), 1, 0);
+    topGrid->addWidget(m_url, 0, 1);
+    topGrid->addWidget(new QLabel(tr("访问密钥"), this), 1, 0);
     topGrid->addWidget(m_token, 1, 1);
-    topGrid->addWidget(new QLabel(tr("拉取间隔"), this), 1, 2);
-    topGrid->addWidget(m_interval, 1, 3);
     topGrid->setColumnStretch(1, 1);
     root->addLayout(topGrid);
 
@@ -364,43 +354,39 @@ void RemoteVelixPanel::setEndpoint(const QString &url, const QString &authToken,
 {
     m_url->setText(url.trimmed());
     m_token->setText(authToken.trimmed());
-    m_interval->setValue(qBound(30, intervalMs, 5000));
+    m_intervalMs = qBound(30, intervalMs, 5000);
 }
 
 bool RemoteVelixPanel::open(QString *error)
 {
-    return m_source->open(m_url->text(), m_token->text(), m_interval->value(), error);
+    return m_source->open(m_url->text(), m_token->text(), m_intervalMs, error);
 }
 
 void RemoteVelixPanel::setConnected(bool connected)
 {
     m_url->setEnabled(!connected);
     m_token->setEnabled(!connected);
-    m_interval->setEnabled(!connected);
     if (!connected)
         clearRemoteDeviceState();
 }
 
 QJsonObject RemoteVelixPanel::saveSettings() const
 {
-    // 令牌不写入明文布局/导出，仅保留地址与间隔
-    return {
-        {QStringLiteral("url"), m_url->text().trimmed()},
-        {QStringLiteral("intervalMs"), m_interval->value()},
-    };
+    // 保留旧版的直连轮询间隔，密钥和非法地址中的凭据不写入配置。
+    const auto address = m_url->text().trimmed();
+    return {{"url", RemoteVelixSource::normalizeBaseUrl(address).isValid() ? address : QString()},
+            {"intervalMs", m_intervalMs}};
 }
 
 void RemoteVelixPanel::loadSettings(const QJsonObject &settings)
 {
-    m_url->setText(settings.value(QStringLiteral("url")).toString(m_url->text()));
-    m_interval->setValue(qBound(30, settings.value(QStringLiteral("intervalMs")).toInt(100), 5000));
+    setEndpoint(settings.value("url").toString(m_url->text()), {}, settings.value("intervalMs").toInt(100));
 }
 
 QString RemoteVelixPanel::brief() const
 {
     const QUrl url = RemoteVelixSource::normalizeBaseUrl(m_url->text());
-    if (!url.isValid())
-        return m_url->text().trimmed();
+    if (!url.isValid()) return {};
     return url.port() > 0 ? QStringLiteral("%1:%2").arg(url.host()).arg(url.port()) : url.host();
 }
 

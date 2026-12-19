@@ -221,7 +221,7 @@ void MainWindow::connectSources()
                 if (activeSource() != remote) return;
                 auto *clock = m_workspace->timeWindow();
                 clock->setExternalFrameClock(true);
-                if (us > 0 && us != clock->frameIntervalUs()) clock->setFrameIntervalUs(us);
+                clock->setFrameIntervalUs(us);
                 m_store->appendMirrorBatch(first, channels, samples);
                 if (!samples.isEmpty()) {
                     m_lastReceive.start();

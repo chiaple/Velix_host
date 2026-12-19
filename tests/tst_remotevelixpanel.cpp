@@ -8,6 +8,7 @@
 
 #include "ai/mcpbridge.h"
 #include "comm/remotevelixsource.h"
+#include "comm/remoteaccess.h"
 #include "ui/connection/remotevelixpanel.h"
 
 class RemoteVelixPanelTest : public QObject
@@ -15,9 +16,48 @@ class RemoteVelixPanelTest : public QObject
     Q_OBJECT
 
 private slots:
+#ifdef VELIX_HAS_WEBSOCKETS
+    void relayForm();
+#endif
     void controlsRemoteDeviceConnectionAndProtocol();
     void readOnlyRemoteDisablesEditingButShowsStatus();
 };
+
+#ifdef VELIX_HAS_WEBSOCKETS
+void RemoteVelixPanelTest::relayForm()
+{
+    RemoteVelixPanel panel;
+    auto *address = panel.findChild<QLineEdit *>("remoteAddress");
+    auto *key = panel.findChild<QLineEdit *>("remoteSecret");
+    QVERIFY(address && key);
+    QVERIFY(!panel.findChild<QComboBox *>("remoteRoute"));
+    QVERIFY(!panel.findChild<QLineEdit *>("remoteDeviceId"));
+    QCOMPARE(key->echoMode(), QLineEdit::Password);
+    panel.setEndpoint("localhost:27410", "direct-token", 140);
+    address->selectAll();
+    address->insert("relay.example.com");
+    QVERIFY(key->text().isEmpty());
+    key->setText("private-key");
+    const auto saved = panel.saveSettings();
+    QCOMPARE(saved.value("url").toString(), "relay.example.com");
+    QCOMPARE(saved.value("intervalMs").toInt(), 140);
+    QVERIFY(!QJsonDocument(saved).toJson().contains("private-key"));
+    const QString link = "https://relay.example.com/d/0123456789abcdef01234567";
+    address->selectAll();
+    address->insert(link);
+    QCOMPARE(panel.saveSettings().value("url").toString(), link);
+    QString error;
+    QVERIFY(!panel.open(&error));
+    QVERIFY(!error.isEmpty());
+    panel.loadSettings(saved);
+    QCOMPARE(address->text(), "relay.example.com");
+    panel.setConnected(true);
+    QVERIFY(!address->isEnabled() && !key->isEnabled());
+    panel.setConnected(false);
+    panel.loadSettings({{"url","127.0.0.1:27410"}});
+    QCOMPARE(address->text(), "127.0.0.1:27410");
+}
+#endif
 
 void RemoteVelixPanelTest::controlsRemoteDeviceConnectionAndProtocol()
 {
@@ -135,7 +175,8 @@ void RemoteVelixPanelTest::controlsRemoteDeviceConnectionAndProtocol()
     cfg.enabled = true;
     cfg.port = 0;
     cfg.allowWrite = true;
-    cfg.authToken = QStringLiteral("tok123");
+    cfg.accessKey = RemoteAccess::generate();
+    cfg.requireLocalKey = true;
     QVERIFY(server.setConfig(cfg));
     QVERIFY(server.isListening());
 
@@ -155,7 +196,7 @@ void RemoteVelixPanelTest::controlsRemoteDeviceConnectionAndProtocol()
     QVERIFY(!section->isVisible());
 
     panel.setEndpoint(QStringLiteral("http://127.0.0.1:%1").arg(server.listeningPort()),
-                      QStringLiteral("tok123"), 50);
+                      cfg.accessKey, 50);
     QString err;
     QVERIFY(panel.open(&err));
 

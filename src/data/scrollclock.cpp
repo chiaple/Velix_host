@@ -93,3 +93,72 @@ void LiveScrollClock::observe(qint64 frames, double nowMs)
     m_latest = frames;
     m_start = nowMs;
 }
+
+double RemoteScrollClock::position(double nowMs) const
+{
+    if (m_stepMs <= 0) return double(m_latest);
+    const double elapsed = std::max(0.0, nowMs - m_startMs);
+    return std::min(double(m_latest), m_anchor + elapsed * m_speed / m_stepMs);
+}
+
+void RemoteScrollClock::observe(qint64 frames, double nowMs, double intervalUs, qsizetype buffered)
+{
+    if (frames <= 0 || buffered <= 0 || !std::isfinite(nowMs) || frames == m_latest) return;
+    const bool reset = !m_latest || frames < m_latest || nowMs < m_lastMs;
+    const double gap = nowMs - m_lastMs;
+    const double before = reset ? 0.0 : position(nowMs);
+    const double previousStep = m_stepMs;
+    const bool restart = reset || gap > std::max(1500.0, 3 * previousStep);
+    if (restart) {
+        m_rateFrame = frames;
+        m_rateMs = nowMs;
+        m_stepMs = 0;
+        m_extraMs = 0;
+    }
+    if (std::isfinite(intervalUs) && intervalUs > 0) {
+        m_stepMs = intervalUs / 1000.0;
+    } else if (frames > m_rateFrame && nowMs > m_rateMs) {
+        // 没有 Δt 时用累计帧数估速，避免拿单个网络包的间隔当作采样间隔。
+        const double span = nowMs - m_rateMs;
+        if (span >= 250 || (m_stepMs == 0 && span >= 50))
+            m_stepMs = span / double(frames - m_rateFrame);
+        if (span >= 2000) {
+            m_rateMs = nowMs;
+            m_rateFrame = frames;
+        }
+    }
+    const double remaining = (double(m_latest) - before) * previousStep;
+    m_lastMs = nowMs;
+    m_latest = frames;
+    if (m_stepMs <= 0) return;
+
+    // 稀疏输入至少另留一个采样间隔，保证两点之间也能连续滚动。
+    const double base = m_stepMs >= 40 ? m_stepMs + 50.0 : 50.0;
+    const double ahead = (double(frames) - before) * m_stepMs;
+    const bool relock = restart || previousStep <= 0 || ahead > base + 1500.0;
+    if (relock) {
+        const double oldest = double(frames) - double(buffered) + 1;
+        m_anchor = std::max({before, oldest, double(frames) - base / m_stepMs});
+        m_startMs = nowMs + std::max(0.0, base - (double(frames) - m_anchor) * m_stepMs);
+        m_speed = 1;
+        m_extraMs = 0;
+        return;
+    }
+
+    m_anchor = before;
+    if (nowMs < m_startMs) return; // 启动/欠载时等待原定开播时刻，不能每次收包都延后
+    m_startMs = nowMs;
+    if (remaining <= 0 && gap > 0) {
+        // 已画到最后一帧。先补足余量，不外推不存在的样本，也不向后倒退。
+        // 补帧已带回足够的数据时立即走，单次卡顿不应再额外延迟一包。
+        m_extraMs = std::max(m_extraMs, std::clamp(gap - base, 0.0, 250.0));
+        m_startMs += std::max(0.0, base + m_extraMs - ahead);
+        m_speed = 1;
+        return;
+    }
+    m_extraMs *= std::exp(-gap / 10000.0);
+    // 小幅抖动只消耗缓冲。长期相位偏差才缓慢调速，最大 ±1%。
+    const double error = ahead - base - m_extraMs;
+    const double correction = std::abs(error) < 12 ? 0.0 : std::clamp(error / 5000.0, -0.01, 0.01);
+    m_speed += (1.0 + correction - m_speed) * (1.0 - std::exp(-gap / 500.0));
+}

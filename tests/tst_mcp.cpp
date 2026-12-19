@@ -11,11 +11,20 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QSettings>
+#include <QScopeGuard>
+#include <QUuid>
 #include <QTest>
 #include <QTimer>
+#ifdef VELIX_HAS_WEBSOCKETS
+#include <QWebSocket>
+#include "comm/relaychannel.h"
+#include <QtEndian>
+#endif
 
 #include "ai/mcpbridge.h"
 #include "comm/remotevelixsource.h"
+#include "comm/remoteaccess.h"
 #include "comm/serverbridge.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
@@ -84,16 +93,96 @@ class TestMcp : public QObject
 
 private slots:
     void lanHostSelection();
+    void rotateSharedKey();
+    void sharedKeyMigration();
     void handshakeHealthAndReadOnlyList();
     void readAndWriteToolExecution();
     void bearerAuthAndErrorHandling();
     void webConsoleAndRemoteApi();
     void remoteVelixClientEndToEnd();
     void mirrorKeepsSessionBetweenDevices();
+#ifdef VELIX_HAS_WEBSOCKETS
+    void streamBackpressureAndReadOnly();
+    void relayEndpoints();
+#endif
     void mirrorTransfersContiguousSamples_data();
     void mirrorTransfersContiguousSamples();
     void serverBridgeStructuredRpc();
 };
+
+void TestMcp::sharedKeyMigration()
+{
+    const auto org = QCoreApplication::organizationName();
+    const auto app = QCoreApplication::applicationName();
+    QCoreApplication::setOrganizationName("VelixRemoteTest");
+    QCoreApplication::setApplicationName(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const auto cleanup = qScopeGuard([&] {
+        QSettings().clear();
+        QCoreApplication::setOrganizationName(org);
+        QCoreApplication::setApplicationName(app);
+    });
+    using Config = Ai::McpBridgeServer::Config;
+    QSettings settings;
+    auto first = Config::load();
+    QVERIFY(RemoteAccess::valid(first.accessKey));
+    QCOMPARE(first.accessKey, Config::load().accessKey);
+    QVERIFY(first.directToken().isEmpty());
+    settings.clear();
+    settings.setValue("mcp/relaySecret", first.accessKey);
+    QCOMPARE(Config::load().accessKey, first.accessKey);
+    settings.clear();
+    settings.setValue("mcp/authToken", "old-lan-token");
+    settings.setValue("mcp/relaySecret", first.accessKey);
+    settings.setValue("mcp/relayHostKey", "registration");
+    auto merged = Config::load();
+    QVERIFY(RemoteAccess::valid(merged.accessKey));
+    QVERIFY(merged.accessKey != first.accessKey);
+    QVERIFY(!merged.directToken().isEmpty());
+    QVERIFY(!settings.contains("mcp/authToken"));
+    QVERIFY(!settings.contains("mcp/relaySecret"));
+    merged.accessKey = RemoteAccess::generate();
+    merged.save();
+    QCOMPARE(Config::load().accessKey, merged.accessKey);
+    QCOMPARE(Config::load().relayHostKey, "registration");
+}
+
+void TestMcp::rotateSharedKey()
+{
+    Ai::McpBridgeServer server;
+    Ai::McpBridgeServer::Config cfg;
+    cfg.enabled = cfg.requireLocalKey = cfg.selfHosted = true;
+    cfg.port = 0;
+    cfg.relayUrl = "https://relay.example.com";
+    cfg.accessKey = RemoteAccess::generate();
+    const auto old = cfg.accessKey;
+    const auto bearer = cfg.directToken();
+    const auto link = cfg.shareUrl();
+    QVERIFY(old != bearer);
+    QVERIFY(!link.contains(old));
+    QVERIFY(server.setConfig(cfg));
+    QNetworkAccessManager nam;
+    auto check = [&](const QString &token) {
+        return sendRequest(nam, "GET", QUrl(cfg.webUrl(server.listeningPort()) + "api/snapshot"), {}, token).status;
+    };
+    QCOMPARE(check(old), 401);
+    QCOMPARE(check(bearer), 200);
+    RemoteVelixSource viewer;
+    QVERIFY(viewer.open(cfg.webUrl(server.listeningPort()), old));
+    QTRY_VERIFY(viewer.online());
+    cfg.accessKey = RemoteAccess::generate();
+    QVERIFY(server.setConfig(cfg));
+    QVERIFY(cfg.directToken() != bearer);
+    QCOMPARE(check(bearer), 401);
+    QCOMPARE(check(cfg.directToken()), 200);
+#ifdef VELIX_HAS_WEBSOCKETS
+    QVERIFY(cfg.shareUrl() != link);
+    QTRY_VERIFY(!viewer.streaming());
+    QVERIFY(!viewer.open(link, cfg.accessKey));
+    QVERIFY(!viewer.open(cfg.shareUrl(), old));
+#endif
+    QVERIFY(viewer.open(cfg.webUrl(server.listeningPort()), cfg.accessKey));
+    QTRY_VERIFY(viewer.online());
+}
 
 void TestMcp::lanHostSelection()
 {
@@ -237,7 +326,8 @@ void TestMcp::bearerAuthAndErrorHandling()
     Ai::McpBridgeServer::Config cfg;
     cfg.enabled = true;
     cfg.port = 0;
-    cfg.authToken = QStringLiteral("secret-token-123");
+    cfg.accessKey = RemoteAccess::generate();
+    cfg.requireLocalKey = true;
     QVERIFY(server.setConfig(cfg));
 
     QNetworkAccessManager nam;
@@ -249,30 +339,30 @@ void TestMcp::bearerAuthAndErrorHandling()
 
     QVERIFY(server.activeClients().isEmpty());
     // 正确 Token 正常响应
-    const HttpReply ok = sendRequest(nam, "POST", mcpUrl, rpcBody(1, QStringLiteral("ping")), cfg.authToken);
+    const HttpReply ok = sendRequest(nam, "POST", mcpUrl, rpcBody(1, QStringLiteral("ping")), cfg.directToken());
     QCOMPARE(ok.status, 200);
     QVERIFY(QJsonDocument::fromJson(ok.body).object().contains(QStringLiteral("result")));
 
     // 未知方法返回 -32601
-    const HttpReply unknownMethod = sendRequest(nam, "POST", mcpUrl, rpcBody(2, QStringLiteral("no/such")), cfg.authToken);
+    const HttpReply unknownMethod = sendRequest(nam, "POST", mcpUrl, rpcBody(2, QStringLiteral("no/such")), cfg.directToken());
     QCOMPARE(unknownMethod.status, 200);
     QCOMPARE(QJsonDocument::fromJson(unknownMethod.body).object().value("error").toObject().value("code").toInt(), -32601);
 
     QCOMPARE(server.activeClients().size(), 1);
     QCOMPARE(server.activeClients().first().address, QStringLiteral("127.0.0.1"));
     QCOMPARE(server.activeClients().first().kind, QStringLiteral("MCP"));
-    QCOMPARE(sendRequest(nam, "DELETE", mcpUrl, {}, cfg.authToken).status, 204);
+    QCOMPARE(sendRequest(nam, "DELETE", mcpUrl, {}, cfg.directToken()).status, 204);
     QVERIFY(server.activeClients().isEmpty());
     // 未知工具返回 -32602
     const HttpReply unknownTool = sendRequest(
         nam, "POST", mcpUrl,
         rpcBody(3, QStringLiteral("tools/call"), QJsonObject{{QStringLiteral("name"), QStringLiteral("nope")}}),
-        cfg.authToken);
+        cfg.directToken());
     QCOMPARE(unknownTool.status, 200);
     QCOMPARE(QJsonDocument::fromJson(unknownTool.body).object().value("error").toObject().value("code").toInt(), -32602);
 
     // 无效 JSON 返回 400 / -32700
-    const HttpReply badJson = sendRequest(nam, "POST", mcpUrl, "{broken", cfg.authToken);
+    const HttpReply badJson = sendRequest(nam, "POST", mcpUrl, "{broken", cfg.directToken());
     QCOMPARE(badJson.status, 400);
     QCOMPARE(QJsonDocument::fromJson(badJson.body).object().value("error").toObject().value("code").toInt(), -32700);
 }
@@ -340,7 +430,7 @@ void TestMcp::webConsoleAndRemoteApi()
     cfg.allowLan = true;
     cfg.port = 0;
     cfg.allowWrite = false;
-    cfg.authToken = QStringLiteral("lan-token-xyz");
+    cfg.accessKey = RemoteAccess::generate();
     QVERIFY(server.setConfig(cfg));
     QVERIFY(server.isListening());
 
@@ -360,7 +450,7 @@ void TestMcp::webConsoleAndRemoteApi()
     // GET /api/config-bundle 需鉴权并返回桌面配置快照
     const QUrl cfgUrl(QStringLiteral("http://127.0.0.1:%1/api/config-bundle").arg(port));
     QCOMPARE(sendRequest(nam, "GET", cfgUrl).status, 401);
-    const HttpReply cfgReply = sendRequest(nam, "GET", cfgUrl, {}, cfg.authToken);
+    const HttpReply cfgReply = sendRequest(nam, "GET", cfgUrl, {}, cfg.directToken());
     QCOMPARE(cfgReply.status, 200);
     QCOMPARE(QJsonDocument::fromJson(cfgReply.body).object().value("velix").toString(), QStringLiteral("config"));
 
@@ -401,7 +491,7 @@ void TestMcp::webConsoleAndRemoteApi()
     // GET /api/snapshot 未带令牌被拒，带正确令牌返回实时快照
     const QUrl snapUrl(QStringLiteral("http://127.0.0.1:%1/api/snapshot").arg(port));
     QCOMPARE(sendRequest(nam, "GET", snapUrl).status, 401);
-    const HttpReply snap = sendRequest(nam, "GET", snapUrl, {}, cfg.authToken);
+    const HttpReply snap = sendRequest(nam, "GET", snapUrl, {}, cfg.directToken());
     QCOMPARE(snap.status, 200);
     const QJsonObject snapJson = QJsonDocument::fromJson(snap.body).object();
     QCOMPARE(snapJson.value("allowWrite").toBool(), false);
@@ -418,7 +508,7 @@ void TestMcp::webConsoleAndRemoteApi()
 
     // 支持 span 查询参数控制波形采样窗口
     const QUrl snapSpanUrl(QStringLiteral("http://127.0.0.1:%1/api/snapshot?span=20&points=20").arg(port));
-    const HttpReply snapSpan = sendRequest(nam, "GET", snapSpanUrl, {}, cfg.authToken);
+    const HttpReply snapSpan = sendRequest(nam, "GET", snapSpanUrl, {}, cfg.directToken());
     QCOMPARE(snapSpan.status, 200);
     const QJsonObject wfSpan = QJsonDocument::fromJson(snapSpan.body).object().value("waveform").toObject();
     QCOMPARE(wfSpan.value("frames").toArray().size(), 20);
@@ -430,13 +520,13 @@ void TestMcp::webConsoleAndRemoteApi()
         {QStringLiteral("name"), QStringLiteral("send_command")},
         {QStringLiteral("arguments"), QJsonObject{{QStringLiteral("data"), QStringLiteral("START")}}},
     }).toJson(QJsonDocument::Compact);
-    QCOMPARE(sendRequest(nam, "POST", toolUrl, sendPayload, cfg.authToken).status, 403);
+    QCOMPARE(sendRequest(nam, "POST", toolUrl, sendPayload, cfg.directToken()).status, 403);
     QVERIFY(lastSent.isEmpty());
 
     cfg.allowWrite = true;
     QVERIFY(server.setConfig(cfg));
     const QUrl toolUrl2(QStringLiteral("http://127.0.0.1:%1/api/tool").arg(server.listeningPort()));
-    const HttpReply ok = sendRequest(nam, "POST", toolUrl2, sendPayload, cfg.authToken);
+    const HttpReply ok = sendRequest(nam, "POST", toolUrl2, sendPayload, cfg.directToken());
     QCOMPARE(ok.status, 200);
     QCOMPARE(QJsonDocument::fromJson(ok.body).object().value("ok").toBool(), true);
     QCOMPARE(lastSent, QStringLiteral("START"));
@@ -463,7 +553,8 @@ void TestMcp::remoteVelixClientEndToEnd()
     cfg.enabled = true;
     cfg.port = 0;
     cfg.allowWrite = true;
-    cfg.authToken = QStringLiteral("pair-token");
+    cfg.accessKey = RemoteAccess::generate();
+    cfg.requireLocalKey = true;
     QVERIFY(server.setConfig(cfg));
 
     const QString url = QStringLiteral("127.0.0.1:%1").arg(server.listeningPort());
@@ -490,9 +581,12 @@ void TestMcp::remoteVelixClientEndToEnd()
     QObject::connect(&decoder, &StreamDecoder::framesDecoded, &store, &ChannelStore::appendFrames);
 
     QString openErr;
-    QVERIFY2(client.open(url, cfg.authToken, 50, &openErr), qPrintable(openErr));
+    QVERIFY2(client.open(url, cfg.accessKey, 50, &openErr), qPrintable(openErr));
     QTRY_VERIFY_WITH_TIMEOUT(client.isOpen(), 3000);
     QTRY_VERIFY_WITH_TIMEOUT(store.totalFrames() >= 1 && decodedMeta.size() == 2, 3000);
+#ifdef VELIX_HAS_WEBSOCKETS
+    QVERIFY(client.streaming());
+#endif
     QCOMPARE(store.count(), 2);
     QCOMPARE(decodedMeta.at(0).name, QStringLiteral("BusV"));
     QCOMPARE(decodedMeta.at(1).name, QStringLiteral("Temp"));
@@ -507,11 +601,105 @@ void TestMcp::remoteVelixClientEndToEnd()
     QVERIFY(!client.isOpen());
 }
 
+#ifdef VELIX_HAS_WEBSOCKETS
+void TestMcp::relayEndpoints()
+{
+    Ai::McpBridgeServer::Config cfg;
+    cfg.selfHosted = true;
+    cfg.accessKey = RelayChannel::newSecret();
+    QVERIFY(!cfg.publicEnabled && !cfg.relayWrite);
+    for (const auto url : {"http://example.com", "https://a:b@example.com", "https://example.com/sub",
+                           "https://example.com?password=123", "ws://localhost"}) {
+        cfg.relayUrl = url;
+        QVERIFY(cfg.shareUrl().isEmpty());
+    }
+    cfg.relayUrl = "relay.example.com";
+    QCOMPARE(cfg.relayBase(), "https://relay.example.com");
+    cfg.relayUrl = "https://example.com/";
+    const auto link = cfg.shareUrl();
+    QVERIFY(link.startsWith("https://example.com/d/"));
+    QVERIFY(!link.contains(cfg.accessKey));
+    QCOMPARE(RemoteVelixSource::normalizeBaseUrl("relay.example.com").toString(), "https://relay.example.com/");
+    QCOMPARE(RemoteVelixSource::normalizeBaseUrl("192.168.1.10").toString(), "http://192.168.1.10:27410/");
+    QCOMPARE(RemoteVelixSource::normalizeBaseUrl("localhost:8111").toString(), "http://localhost:8111/");
+    QCOMPARE(RemoteVelixSource::normalizeBaseUrl(link + "/").toString(), link);
+    QVERIFY(!RemoteVelixSource::normalizeBaseUrl("https://example.com/d/123").isValid());
+    RemoteVelixSource viewer;
+    QVERIFY(!viewer.open(link, RelayChannel::newSecret()));
+    QVERIFY(!viewer.open(link, {}));
+    QVERIFY(!viewer.open(link + "?key=demo", cfg.accessKey));
+    QVERIFY(!viewer.open("http" + link.mid(5), cfg.accessKey));
+}
+
+void TestMcp::streamBackpressureAndReadOnly()
+{
+    ChannelStore store;
+    store.appendFrames({{1.f}});
+    Ai::McpBridgeServer server;
+    server.setHostProvider([&] {
+        Ai::ToolHost host;
+        host.channels = &store;
+        return host;
+    });
+    Ai::McpBridgeServer::Config config;
+    config.enabled = true;
+    config.port = 0;
+    config.accessKey = RemoteAccess::generate();
+    config.requireLocalKey = true;
+    QVERIFY(server.setConfig(config));
+    QWebSocket client;
+    int packets = 0;
+    QJsonObject reply;
+    connect(&client, &QWebSocket::textMessageReceived, this, [&](const QString &message) {
+        reply = QJsonDocument::fromJson(message.toUtf8()).object();
+    });
+    connect(&client, &QWebSocket::binaryMessageReceived, this, [&](const QByteArray &packet) {
+        QVERIFY(packet.size() >= 4);
+        const auto length = qFromLittleEndian<quint32>(packet.constData());
+        const auto header = QJsonDocument::fromJson(packet.mid(4, length)).object();
+        const auto wf = header.value("waveform").toObject();
+        QVERIFY(!wf.contains("samplesF32LE"));
+        ++packets;
+        if (packets == 1) QVERIFY(header.contains("workspace"));
+        else QVERIFY(!header.contains("workspace"));
+        if (packets == 7) {
+            QCOMPARE(wf.value("firstFrame").toInteger(), 1);
+            QCOMPARE(wf.value("count").toInt(), 80);
+            QCOMPARE(packet.size() - 4 - length, 80 * 4);
+        }
+    });
+    client.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/api/live").arg(server.listeningPort())));
+    QTRY_COMPARE(client.state(), QAbstractSocket::ConnectedState);
+    client.sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+        {"token", config.directToken()}, {"client", "web-tab-1"}, {"kind", "web"}
+    }).toJson()));
+    QTRY_COMPARE(server.activeClients().size(), 1);
+    QTRY_COMPARE(packets, 6);
+    for (int i = 0; i < 80; ++i) store.appendFrames({{float(i)}});
+    QTest::qWait(120);
+    QCOMPARE(packets, 6);
+    client.sendTextMessage(R"({"id":1,"name":"send_command","arguments":{"data":"TEST"}})");
+    QTRY_COMPARE(reply.value("id").toInt(), 1);
+    QCOMPARE(reply.value("ok").toBool(true), false);
+    client.sendTextMessage("ack");
+    QTRY_COMPARE(packets, 7);
+    client.close();
+    QTRY_VERIFY(server.activeClients().isEmpty());
+}
+#endif
+
 void TestMcp::mirrorTransfersContiguousSamples_data()
 {
     QTest::addColumn<bool>("webMirror");
-    QTest::newRow("desktop") << false;
-    QTest::newRow("web") << true;
+    QTest::addColumn<bool>("relay");
+    QTest::newRow("desktop") << false << false;
+    QTest::newRow("web") << true << false;
+#ifdef VELIX_HAS_WEBSOCKETS
+    if (qEnvironmentVariableIsSet("VELIX_TEST_RELAY")) {
+        QTest::newRow("relay") << false << true;
+        QTest::newRow("relayRoot") << true << true;
+    }
+#endif
 }
 
 void TestMcp::mirrorTransfersContiguousSamples()
@@ -534,6 +722,16 @@ void TestMcp::mirrorTransfersContiguousSamples()
     Ai::McpBridgeServer::Config cfg;
     cfg.enabled = true;
     cfg.port = 0;
+    QFETCH(bool, relay);
+    if (relay) {
+#ifdef VELIX_HAS_WEBSOCKETS
+        cfg.publicEnabled = cfg.selfHosted = cfg.allowWrite = true;
+        cfg.relayUrl = qEnvironmentVariable("VELIX_TEST_RELAY");
+        cfg.accessKey = RelayChannel::newSecret();
+        cfg.relayHostKey = qEnvironmentVariable("VELIX_HOST_KEY");
+        QVERIFY(!cfg.shareUrl().isEmpty());
+#endif
+    }
     QVERIFY(server.setConfig(cfg));
     RemoteVelixSource mirror;
     QFETCH(bool, webMirror);
@@ -555,15 +753,43 @@ void TestMcp::mirrorTransfersContiguousSamples()
         }
     };
     append(2000);
-    QVERIFY(mirror.open(QStringLiteral("127.0.0.1:%1").arg(server.listeningPort()), {}, 80));
+    if (relay) {
+        QVERIFY(mirror.open(webMirror ? cfg.relayBase() : cfg.shareUrl(), cfg.accessKey, 80));
+        QTRY_VERIFY(mirror.streaming());
+        QVERIFY(!mirror.writable());
+    } else {
+        QVERIFY(mirror.open(QStringLiteral("127.0.0.1:%1").arg(server.listeningPort()), {}, 80));
+    }
     QTRY_COMPARE(browser.totalFrames(), 2000);
+#ifdef VELIX_HAS_WEBSOCKETS
+    QVERIFY(mirror.streaming());
+    QTRY_VERIFY(mirror.roundTripMs() >= 0);
+    QVERIFY(mirror.lagMs(1960) >= 40);
+#endif
     QTest::qWait(270); // 多次空轮询不能重复追加最新值或因网络间隔补空白
     QCOMPARE(browser.totalFrames(), 2000);
     QCOMPARE(batches, 1);
     append(80);
     QTRY_COMPARE(browser.totalFrames(), 2080);
+#ifdef VELIX_HAS_WEBSOCKETS
+    // 断开传输层，不断开设备。重连只补上还没收到的 920 帧。
+    if (relay) {
+        auto *peer = server.findChild<RelayChannel *>();
+        QVERIFY(peer);
+        peer->abort();
+    } else {
+        auto *peer = server.findChild<QWebSocket *>();
+        QVERIFY(peer);
+        peer->abort();
+    }
+    QTRY_VERIFY(mirror.reconnecting());
+#endif
     append(920);
     QTRY_COMPARE(browser.totalFrames(), 3000);
+#ifdef VELIX_HAS_WEBSOCKETS
+    QVERIFY(mirror.streaming());
+    QCOMPARE(batches, 3);
+#endif
     for (int i = 0; i < 3000; ++i) {
         QCOMPARE(browser.valueAt(0, i), float(i));
         QCOMPARE(browser.valueAt(1, i), -float(i));

@@ -38,3 +38,19 @@ private:
     double m_start = 0;
     double m_duration = 0;
 };
+
+// 远程实时显示：只在渲染时读取单调时钟，数据包提供帧上限和采样间隔。
+class RemoteScrollClock
+{
+public:
+    void observe(qint64 frames, double nowMs, double intervalUs, qsizetype buffered);
+    double position(double nowMs) const;
+    bool tracks(qint64 frames) const { return m_latest > 0 && m_latest == frames; }
+
+private:
+    qint64 m_latest = 0, m_rateFrame = 0;
+    double m_rateMs = 0, m_lastMs = 0;
+    double m_anchor = 0, m_startMs = 0;
+    double m_stepMs = 0, m_speed = 1;
+    double m_extraMs = 0;
+};

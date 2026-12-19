@@ -1,0 +1,1 @@
+{"name":"velix-relay","version":"1.0.0","private":true,"type":"module","scripts":{"start":"node server.mjs","test":"node --test test.mjs"},"dependencies":{"ws":"8.23.4"}}

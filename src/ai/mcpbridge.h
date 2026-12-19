@@ -12,6 +12,8 @@
 
 class QTcpServer;
 class QTcpSocket;
+class QWebSocketServer;
+class QUrlQuery;
 
 namespace Ai {
 
@@ -34,8 +36,16 @@ public:
         quint16 port = kDefaultPort;
         bool allowLan = false;    // false = 仅 127.0.0.1；true = 0.0.0.0（局域网/内网穿透，必须设令牌）
         bool allowWrite = false;  // false = 仅只读工具；true = 允许写入配置与控制设备
-        QString authToken;        // 非空时要求 HTTP Header 带 Authorization: Bearer <token>
+        QString accessKey;
+        bool requireLocalKey = false; // 保留旧版本机访问保护
+        QString directToken() const;
 
+        bool relayWrite = false;
+        bool publicEnabled = false;
+        bool selfHosted = false;
+        QString relayUrl, relayHostKey;
+        QString relayBase() const;
+        QString shareUrl() const;
         QString lanIp; // 空值自动选择，仅影响展示和分享地址
         QString preferredHost(const QStringList &ips) const;
         static Config load();
@@ -88,6 +98,14 @@ private:
         QHash<QByteArray, QByteArray> headers;
     };
 
+    QJsonObject makeSnapshot(const QUrlQuery &query, QByteArray *binary);
+    void dispatchTool(const QJsonObject &obj, std::function<void(int, QJsonObject)> respond);
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+    QWebSocketServer *m_live = nullptr;
+    void acceptStream();
+    void startRelay();
+    template<class Peer> void serveStream(Peer *ws, bool relay, const QByteArray &agent);
+#endif
     void stopListening();
     void onNewConnection();
     void onReadyRead(QTcpSocket *socket);
@@ -108,8 +126,9 @@ private:
     void sendJsonRpcError(QTcpSocket *socket, const QJsonValue &id, int code, const QString &message,
                           int httpStatus = 200, const QByteArray &sessionId = {});
 
-    void noteClient(QTcpSocket *socket, const PendingRequest &req);
+    void noteClient(const QString &address, const PendingRequest &req);
     QHash<QByteArray, ClientInfo> m_clients;
+    QString m_relayStatus;
     Config m_config;
     QTcpServer *m_server = nullptr;
     std::function<ToolHost()> m_hostProvider;

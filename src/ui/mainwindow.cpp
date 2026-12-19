@@ -9,6 +9,7 @@
 #include "ui/glowfader.h"
 
 #include "comm/replaysource.h"
+#include "comm/remotevelixsource.h"
 #include "comm/serverbridge.h"
 #include "ui/agentpanel.h"
 #include "ai/mcpbridge.h"
@@ -1437,6 +1438,34 @@ void MainWindow::setupStatusBar()
     m_bridgeLabel->hide();
     statusBar()->addPermanentWidget(m_bridgeLabel);
     m_bridge->setConfig(ServerBridge::Config::load());  // 上次开着的话现在就连
+    auto *latency = new QLabel(this);
+    latency->setObjectName("remoteLatency");
+    latency->setToolTip(tr("RTT 为应用层往返时间。波形落后按半程 RTT、最新采样帧和当前绘制位置估算，不含设备内部延迟。"));
+    latency->hide();
+    statusBar()->addPermanentWidget(latency);
+    auto *latencyTimer = new QTimer(latency);
+    connect(latencyTimer, &QTimer::timeout, this, [this, latency] {
+        for (auto *panel : std::as_const(m_panels)) {
+            auto *remote = qobject_cast<RemoteVelixSource *>(panel->source());
+            if (!remote || !remote->online()) continue;
+            if (remote->reconnecting()) {
+                latency->setText(tr("WS 重连中"));
+                latency->show();
+                return;
+            }
+            QString text = remote->streaming() ? QStringLiteral("WS") : QStringLiteral("HTTP");
+            if (remote->roundTripMs() >= 0) text += tr(" · RTT %1 ms").arg(remote->roundTripMs());
+            auto *window = m_workspace->timeWindow();
+            const double lag = remote->lagMs(window->presentationEnd());
+            if (window->isPaused()) text += tr(" · 暂停");
+            else if (lag >= 0) text += tr(" · 落后约 %1 ms").arg(qRound64(lag));
+            latency->setText(text);
+            latency->show();
+            return;
+        }
+        latency->hide();
+    });
+    latencyTimer->start(250);
     statusBar()->addPermanentWidget(m_statsLabel);  // 靠右，不会被临时消息盖住
 
     // 命令行看不见的时候，设备的最新一条回复显示在这里，点一下切到命令行

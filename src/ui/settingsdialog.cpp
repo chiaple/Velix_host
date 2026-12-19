@@ -16,7 +16,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRandomGenerator>
+#include "comm/remoteaccess.h"
 #include <QDesktopServices>
 #include <QFile>
 #include <QUrl>
@@ -896,25 +896,82 @@ QWidget *SettingsDialog::makeAiPage()
     return widget;
 }
 
-static QPixmap remoteQr(const QString &url)
+namespace {
+class RemoteQr final : public QWidget
 {
-    constexpr int version = 5;
-    uint8_t temp[qrcodegen_BUFFER_LEN_FOR_VERSION(version)], code[qrcodegen_BUFFER_LEN_FOR_VERSION(version)];
-    if (!qrcodegen_encodeText(url.toUtf8().constData(), temp, code, qrcodegen_Ecc_MEDIUM,
-                             1, version, qrcodegen_Mask_AUTO, true))
-        return {};
-    const int size = qrcodegen_getSize(code);
-    const int cell = 172 / (size + 8);
-    const int margin = (172 - size * cell) / 2;
-    QPixmap image(172, 172);
-    image.fill(Qt::white);
-    QPainter painter(&image);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x)
-            if (qrcodegen_getModule(code, x, y))
-                painter.fillRect(margin + x * cell, margin + y * cell, cell, cell, Qt::black);
-    return image;
-}
+public:
+    explicit RemoteQr(QWidget *parent) : QWidget(parent)
+    {
+        setFixedSize(172, 172);
+    }
+
+    void setUrl(const QString &url)
+    {
+        if (url == m_url) return;
+        m_url = url;
+        uint8_t temporary[sizeof(m_code)];
+        m_size = !url.isEmpty() && qrcodegen_encodeText(url.toUtf8().constData(), temporary, m_code,
+                     qrcodegen_Ecc_MEDIUM, 1, kVersion, qrcodegen_Mask_AUTO, true)
+                 ? qrcodegen_getSize(m_code) : 0;
+        update();
+    }
+
+    bool available() const { return m_size > 0; }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!available()) return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        const QColor paper("#dce9f7"), ink("#101e34"), accent("#1552a2");
+        p.setBrush(paper);
+        p.drawRoundedRect(QRectF(rect()), 15, 15);
+
+        // 保留四格扫码静区。按实际屏幕像素对齐每条边，避免缩放低分辨率位图。
+        const qreal dpr = devicePixelRatioF();
+        const qreal cell = qreal(width()) / (m_size + 8);
+        auto edge = [=](int i) { return qRound((i + 4) * cell * dpr) / dpr; };
+        auto box = [&](int x, int y, int n) {
+            return QRectF(QPointF(edge(x), edge(y)), QPointF(edge(x + n), edge(y + n)));
+        };
+        auto dark = [&](int x, int y) { return qrcodegen_getModule(m_code, x, y); };
+        const int far = m_size - 7;
+        p.setBrush(ink);
+        for (int y = 0; y < m_size; ++y) {
+            for (int x = 0; x < m_size; ++x) {
+                if ((y < 7 && (x < 7 || x >= far)) || (y >= far && x < 7) || !dark(x, y))
+                    continue;
+                const auto r = box(x, y, 1);
+                const auto radius = cell * 0.24;
+                p.drawRoundedRect(r, radius, radius);
+                // 相邻深色格连成一体，只在外角留圆角。
+                if (dark(x + 1, y))
+                    p.fillRect(QRectF(r.center().x(), r.top(), r.width(), r.height()), ink);
+                if (dark(x, y + 1))
+                    p.fillRect(QRectF(r.left(), r.center().y(), r.width(), r.height()), ink);
+            }
+        }
+        for (const QPoint pos : {QPoint(0, 0), QPoint(far, 0), QPoint(0, far)}) {
+            auto ring = [&](int inset, qreal radius, QColor color) {
+                p.setBrush(color);
+                p.drawRoundedRect(box(pos.x() + inset, pos.y() + inset, 7 - 2 * inset),
+                                  radius * cell, radius * cell);
+            };
+            ring(0, 1.65, accent);
+            ring(1, 0.85, paper);
+            ring(2, 0.6, accent);
+        }
+    }
+
+private:
+    static constexpr int kVersion = 10;
+    uint8_t m_code[qrcodegen_BUFFER_LEN_FOR_VERSION(kVersion)]{};
+    QString m_url;
+    int m_size = 0;
+};
+} // namespace
 
 QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
 {
@@ -930,7 +987,7 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
     auto *mcpEnabled = new QCheckBox(tr("启用远程控制与 MCP 服务"), widget);
     mcpEnabled->setChecked(currentMcp.enabled);
 
-    auto *mcpAllowLan = new QCheckBox(tr("允许局域网访问（监听 0.0.0.0，手机 / 其他电脑可连，需设访问令牌）"), widget);
+    auto *mcpAllowLan = new QCheckBox(tr("允许局域网访问（手机和其他电脑可使用访问密钥连接）"), widget);
     mcpAllowLan->setChecked(currentMcp.allowLan);
 
     auto *mcpPort = new QSpinBox(widget);
@@ -941,20 +998,26 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
     auto *mcpAllowWrite = new QCheckBox(tr("允许写入配置与控制设备（关闭时仅开放只读查询）"), widget);
     mcpAllowWrite->setChecked(currentMcp.allowWrite);
 
-    auto *mcpToken = new QLineEdit(currentMcp.authToken, widget);
-    mcpToken->setPlaceholderText(tr("仅本机访问可留空；允许局域网访问时必填"));
-    auto generateToken = [mcpToken] {
-        QByteArray raw(16, Qt::Uninitialized);
-        for (qsizetype i = 0; i < raw.size(); ++i)
-            raw[i] = char(QRandomGenerator::system()->bounded(256));
-        mcpToken->setText(QString::fromLatin1(raw.toHex()));
-    };
-    auto *genTokenBtn = new QPushButton(tr("随机生成"), widget);
-    genTokenBtn->setProperty("size", "small");
-    connect(genTokenBtn, &QPushButton::clicked, widget, generateToken);
-    connect(mcpAllowLan, &QCheckBox::toggled, widget, [mcpToken, generateToken](bool on) {
-        if (on && mcpToken->text().trimmed().isEmpty())
-            generateToken();
+    auto *mcpToken = new QLineEdit(RemoteAccess::valid(currentMcp.accessKey)
+                                  ? currentMcp.accessKey : RemoteAccess::generate(), widget);
+    mcpToken->setReadOnly(true);
+    auto *copyKey = new QPushButton(tr("复制密钥"), widget);
+    auto *rotate = new QPushButton(tr("重置密钥"), widget);
+    copyKey->setProperty("size", "small");
+    rotate->setProperty("size", "small");
+    rotate->setToolTip(tr("应用后旧密钥、MCP 凭据和公网分享链接将失效，已连接的客户端需要重新连接"));
+    auto *keyHint = new QLabel(tr("局域网和公网共用此密钥。请与分享链接分开发送。"), widget);
+    keyHint->setProperty("role", "hint");
+    keyHint->setWordWrap(true);
+    connect(copyKey, &QPushButton::clicked, widget, [=] {
+        QGuiApplication::clipboard()->setText(mcpToken->text());
+        const auto active = actions.mcpConfig ? actions.mcpConfig() : currentMcp;
+        keyHint->setText(mcpToken->text() == active.accessKey ? tr("访问密钥已复制，请妥善保管。")
+                                                                : tr("新密钥已复制，应用设置后生效。"));
+    });
+    connect(rotate, &QPushButton::clicked, widget, [=] {
+        mcpToken->setText(RemoteAccess::generate());
+        keyHint->setText(tr("等待应用。旧密钥、MCP 凭据和公网链接将失效，现有连接将断开。"));
     });
     auto *tokenRow = new QHBoxLayout;
     tokenRow->setContentsMargins(0, 0, 0, 0);
@@ -969,7 +1032,8 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
         showToken->setText(visible ? tr("隐藏") : tr("显示"));
     });
     tokenRow->addWidget(showToken);
-    tokenRow->addWidget(genTokenBtn);
+    tokenRow->addWidget(copyKey);
+    tokenRow->addWidget(rotate);
 
     auto *mcpStatus = new QLabel(actions.mcpState ? actions.mcpState() : tr("未启用"), widget);
     mcpStatus->setProperty("role", "hint");
@@ -999,14 +1063,62 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
     connect(mcpAllowLan, &QCheckBox::toggled, refreshLan, &QWidget::setEnabled);
     connect(refreshLan, &QPushButton::clicked, widget, [=] { fillLan(lanBox->currentData().toString()); });
 
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+    auto *share = new QCheckBox(tr("启用公网中转"), widget);
+    share->setChecked(currentMcp.publicEnabled);
+    auto *provider = new QComboBox(widget);
+    provider->addItem(Ai::McpBridgeServer::Config{}.relayBase().isEmpty()
+                      ? tr("官方中转（暂未配置）") : tr("官方中转"));
+    provider->addItem(tr("自建中转"));
+    provider->setCurrentIndex(currentMcp.selfHosted ? 1 : 0);
+    auto *server = new QLineEdit(currentMcp.relayUrl, widget);
+    server->setPlaceholderText("relay.example.com");
+    auto *hostKey = new QLineEdit(currentMcp.relayHostKey, widget);
+    hostKey->setEchoMode(QLineEdit::Password);
+    hostKey->setPlaceholderText(tr("服务器注册密钥，仅现场端使用"));
+    auto *showHostKey = new QPushButton(tr("显示"), widget);
+    showHostKey->setCheckable(true);
+    showHostKey->setProperty("size", "small");
+    connect(showHostKey, &QPushButton::toggled, widget, [=](bool visible) {
+        hostKey->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
+        showHostKey->setText(visible ? tr("隐藏") : tr("显示"));
+    });
+    auto *hostKeyRow = new QHBoxLayout;
+    hostKeyRow->setContentsMargins(0, 0, 0, 0);
+    hostKeyRow->setSpacing(6);
+    hostKeyRow->addWidget(hostKey, 1);
+    hostKeyRow->addWidget(showHostKey);
+    auto *relayWrite = new QCheckBox(tr("允许公网控制设备和写入配置（需同时开启写入权限）"), widget);
+    relayWrite->setChecked(currentMcp.relayWrite && currentMcp.allowWrite);
+    relayWrite->setEnabled(currentMcp.allowWrite);
+    connect(mcpAllowWrite, &QCheckBox::toggled, widget, [=](bool on) {
+        relayWrite->setEnabled(on);
+        if (!on) relayWrite->setChecked(false);
+    });
+    connect(share, &QCheckBox::toggled, widget, [=](bool on) {
+        if (on) mcpEnabled->setChecked(true);
+        else relayWrite->setChecked(false);
+    });
+    connect(mcpEnabled, &QCheckBox::toggled, widget, [=](bool on) {
+        if (!on) share->setChecked(false);
+    });
+#endif
     auto readMcpConfig = [=]() -> Ai::McpBridgeServer::Config {
         Ai::McpBridgeServer::Config cfg;
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+        cfg.publicEnabled = share->isChecked();
+        cfg.relayWrite = cfg.publicEnabled && relayWrite->isChecked();
+        cfg.selfHosted = provider->currentIndex() == 1;
+        cfg.relayUrl = server->text().trimmed();
+        cfg.relayHostKey = hostKey->text().trimmed();
+#endif
         cfg.enabled = mcpEnabled->isChecked();
         cfg.lanIp = lanBox->currentData().toString();
         cfg.allowLan = mcpAllowLan->isChecked();
         cfg.port = quint16(mcpPort->value());
         cfg.allowWrite = mcpAllowWrite->isChecked();
-        cfg.authToken = mcpToken->text().trimmed();
+        cfg.accessKey = mcpToken->text();
+        cfg.requireLocalKey = currentMcp.requireLocalKey;
         return cfg;
     };
 
@@ -1046,15 +1158,15 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
         QJsonObject server{
             {QStringLiteral("url"), cfg.endpointUrl(0, preferredHost(cfg))},
         };
-        if (!cfg.authToken.isEmpty()) {
+        if (!cfg.directToken().isEmpty()) {
             server.insert(QStringLiteral("headers"), QJsonObject{
-                {QStringLiteral("Authorization"), QStringLiteral("Bearer %1").arg(cfg.authToken)},
+                {QStringLiteral("Authorization"), QStringLiteral("Bearer %1").arg(cfg.directToken())},
             });
         }
         const QJsonObject root{{QStringLiteral("mcpServers"), QJsonObject{{QStringLiteral("velix"), server}}}};
         if (QClipboard *cb = QGuiApplication::clipboard())
             cb->setText(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
-        copyFeedback->setText(tr("已复制 MCP 配置，请妥善保管访问令牌"));
+        copyFeedback->setText(tr("已复制 MCP 配置，请妥善保管 MCP 凭据"));
     });
 
     auto section = [=](const QString &title) {
@@ -1074,9 +1186,64 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
     section(tr("访问安全"));
     auto *security = new QFormLayout;
     security->addRow(tr("权限"), mcpAllowWrite);
-    security->addRow(tr("访问令牌"), tokenRow);
+    security->addRow(tr("访问密钥"), tokenRow);
+    security->addRow(QString(), keyHint);
     layout->insertLayout(layout->count() - 1, security);
 
+
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+    section(tr("公网访问"));
+    layout->insertWidget(layout->count() - 1, share);
+    auto *relayBox = new QWidget(widget);
+    auto *relayLayout = new QHBoxLayout(relayBox);
+    relayLayout->setContentsMargins(0, 0, 0, 0);
+    auto *form = new QFormLayout;
+    auto *link = new QLineEdit(widget);
+    link->setReadOnly(true);
+    auto *copyLink = new QPushButton(tr("复制链接"), widget);
+    auto *linkRow = new QHBoxLayout;
+    linkRow->addWidget(link, 1);
+    linkRow->addWidget(copyLink);
+    form->addRow(tr("中转服务"), provider);
+    form->addRow(tr("服务地址"), server);
+    form->addRow(tr("注册密钥"), hostKeyRow);
+    form->addRow(tr("分享链接"), linkRow);
+    form->addRow(relayWrite);
+    auto *relayHint = new QLabel(widget);
+    relayHint->setWordWrap(true);
+    relayHint->setProperty("role", "hint");
+    form->addRow(relayHint);
+    auto *relayQr = new RemoteQr(widget);
+    relayQr->setAccessibleName(tr("公网分享二维码"));
+    relayLayout->addLayout(form, 1);
+    relayLayout->addWidget(relayQr);
+    layout->insertWidget(layout->count() - 1, relayBox);
+    auto refreshRelay = [=] {
+        relayBox->setVisible(share->isChecked());
+        if (!share->isChecked()) return;
+        const auto cfg = readMcpConfig();
+        form->setRowVisible(server, cfg.selfHosted);
+        form->setRowVisible(hostKeyRow, cfg.selfHosted);
+        const auto url = cfg.shareUrl();
+        link->setText(url);
+        link->setCursorPosition(0);
+        copyLink->setEnabled(!url.isEmpty());
+        relayQr->setUrl(url);
+        relayQr->setVisible(relayQr->available());
+        relayHint->setText(!url.isEmpty() ? tr("应用后生效。扫码或打开链接，再单独输入访问密钥。仅在可信服务器上使用网页版。")
+                           : cfg.selfHosted ? tr("请填写中转域名或 HTTPS 根地址，例如 relay.example.com")
+                                            : tr("官方中转暂未配置，可选择自建中转。"));
+    };
+    connect(share, &QCheckBox::toggled, widget, refreshRelay);
+    connect(provider, &QComboBox::currentIndexChanged, widget, refreshRelay);
+    connect(server, &QLineEdit::textChanged, widget, refreshRelay);
+    connect(mcpToken, &QLineEdit::textChanged, widget, refreshRelay);
+    connect(copyLink, &QPushButton::clicked, widget, [=] {
+        QGuiApplication::clipboard()->setText(link->text());
+        relayHint->setText(tr("链接已复制，未包含密钥。"));
+    });
+    refreshRelay();
+#endif
     auto *access = new QHBoxLayout;
     auto *links = new QVBoxLayout;
     auto addTitle = [=](const QString &text) {
@@ -1099,14 +1266,13 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
     auto *webUrl = addLink(openWebBtn, copyWebBtn);
     addTitle(tr("MCP 接入"));
     auto *mcpUrl = addLink(copyUrlBtn, copyJsonBtn);
-    copyJsonBtn->setToolTip(tr("配置包含访问令牌，请仅粘贴到受信任的客户端。"));
+    copyJsonBtn->setToolTip(tr("配置包含 MCP 凭据，请仅粘贴到受信任的客户端。"));
     access->addLayout(links, 1);
-    auto *qr = new QLabel(widget);
-    qr->setAlignment(Qt::AlignCenter);
-    qr->setFixedSize(172, 172);
+    auto *qr = new RemoteQr(widget);
     qr->setAccessibleName(tr("网页控制台二维码"));
-    qr->setToolTip(tr("二维码仅包含网页地址，不包含访问令牌。"));
+    qr->setToolTip(tr("二维码仅包含网页地址，不包含访问密钥。"));
     auto *qrHint = new QLabel(widget);
+    qrHint->setProperty("role", "hint");
     qrHint->setAlignment(Qt::AlignCenter);
     qrHint->setWordWrap(true);
     qrHint->setFixedWidth(188);
@@ -1149,15 +1315,12 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
         const bool applied = actions.mcpListening && actions.mcpListening()
             && running.port == cfg.port && running.allowLan == cfg.allowLan && cfg.enabled;
         const bool show = applied && cfg.allowLan && host != "127.0.0.1";
-        qr->setVisible(show);
-        if (show && qr->property("url").toString() != url) {
-            qr->setPixmap(remoteQr(url));
-            qr->setProperty("url", url);
-        }
+        if (show) qr->setUrl(url);
+        qr->setVisible(show && qr->available());
         qrHint->setText(!cfg.enabled ? tr("请先启用远程服务") :
                         !cfg.allowLan ? tr("启用局域网访问后可扫码") :
                         !applied ? tr("请应用设置并确认服务已启动") :
-                        !show ? tr("暂无可用的局域网地址") : tr("同一局域网扫码，另输令牌"));
+                        !show ? tr("暂无可用的局域网地址") : tr("同一局域网内扫码连接"));
     };
     auto updateClients = [=] {
         if (!actions.mcpClients) return;
@@ -1182,7 +1345,9 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
     connect(lanBox, &QComboBox::currentIndexChanged, widget, updateLinks);
     auto *timer = new QTimer(widget);
     connect(timer, &QTimer::timeout, widget, [=] {
-        if (widget->isVisible()) updateClients();
+        if (!widget->isVisible()) return;
+        if (actions.mcpState) mcpStatus->setText(actions.mcpState());
+        updateClients();
     });
     timer->start(1000);
     updateLinks();
@@ -1192,6 +1357,7 @@ QWidget *SettingsDialog::makeRemotePage(const SettingsActions &actions)
         if (actions.setMcpConfig) actions.setMcpConfig(cfg);
         else cfg.save();
         if (actions.mcpState) mcpStatus->setText(actions.mcpState());
+        keyHint->setText(tr("局域网和公网共用此密钥。请与分享链接分开发送。"));
         updateLinks();
         updateClients();
     };

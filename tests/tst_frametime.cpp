@@ -23,6 +23,10 @@ class TestFrameTime : public QObject
 private slots:
     void pausedDisplayLag();
     void liveScrollCadence();
+    void remoteClockJitter();
+    void remoteClockStallAndRebase();
+    void remoteClockSparseAndUnknownRate();
+    void remoteWindowPauseAndClear();
     void liveReconnect();
     void reconnectClock();
     void idleTimeline();
@@ -173,6 +177,94 @@ void TestFrameTime::liveScrollCadence()
     clock.observe(10, 5205);
     QCOMPARE(clock.position(5305), 7.5);
     QCOMPARE(clock.position(5405), 10.0);
+}
+
+void TestFrameTime::remoteClockJitter()
+{
+    RemoteScrollClock clock;
+    clock.observe(1000, 0, 1000, 1000);
+    QCOMPARE(clock.position(0), 950.0);
+    // 每包 25 帧，实际间隔 25、45、5、25 ms；逐毫秒验证速度和收包瞬间的连续性。
+    const int jitter[] = {0, 0, 20, 0};
+    int packet = 1;
+    double last = clock.position(0);
+    for (int ms = 1; ms <= 10000; ++ms) {
+        if (ms == packet * 25 + jitter[packet % 4]) {
+            const double before = clock.position(ms);
+            clock.observe(1000 + packet * 25, ms, 1000, 1000);
+            QCOMPARE(clock.position(ms), before);
+            ++packet;
+        }
+        const double pos = clock.position(ms);
+        QVERIFY(pos - last >= 0.989999 && pos - last <= 1.010001);
+        last = pos;
+    }
+    QVERIFY(std::abs(last - 10950) < 12);
+    // 同一时刻集中补帧，显示位置不能随之跳变。
+    clock.observe(11100, 10000, 1000, 1000);
+    QCOMPARE(clock.position(10000), last);
+    QVERIFY(clock.position(10020) - last <= 20.201);
+}
+
+void TestFrameTime::remoteClockStallAndRebase()
+{
+    RemoteScrollClock clock;
+    clock.observe(100, 0, 1000, 100);
+    QCOMPARE(clock.position(200), 100.0);
+    clock.observe(300, 200, 1000, 300);
+    QCOMPARE(clock.position(200), 100.0);
+    QCOMPARE(clock.position(225), 125.0);
+    QCOMPARE(clock.position(3000), 300.0);
+    clock.observe(3100, 3000, 1000, 3100);
+    QCOMPARE(clock.position(3000), 3050.0);
+    QCOMPARE(clock.position(3010), 3060.0);
+    clock.observe(3200, 3010, 2000, 3200);
+    QCOMPARE(clock.position(3010), 3060.0);
+    QVERIFY(std::abs(clock.position(3030) - 3070.0) <= 0.101);
+    clock.observe(10, 3040, 1000, 10);
+    QVERIFY(clock.position(3040) >= 1 && clock.position(3040) <= 10);
+    QCOMPARE(clock.position(3200), 10.0);
+}
+
+void TestFrameTime::remoteClockSparseAndUnknownRate()
+{
+    RemoteScrollClock sparse;
+    sparse.observe(1, 0, 1000000, 1);
+    sparse.observe(2, 1000, 1000000, 2);
+    QCOMPARE(sparse.position(1550), 1.5);
+    sparse.observe(3, 2020, 1000000, 3);
+    QVERIFY(std::abs(sparse.position(2550) - 2.5) < 0.01);
+    QCOMPARE(sparse.position(4500), 3.0);
+
+    RemoteScrollClock estimated;
+    for (int ms = 0; ms <= 1000; ms += 25)
+        estimated.observe(100 + ms, ms, 0, 100 + ms);
+    QVERIFY(std::abs(estimated.position(1010) - estimated.position(1000) - 10) < 0.101);
+}
+
+void TestFrameTime::remoteWindowPauseAndClear()
+{
+    ChannelStore store(1000);
+    TimeWindow window(&store);
+    window.setExternalFrameClock(true);
+    window.setFrameIntervalUs(1000);
+    window.setSize(1000);
+    store.beginLiveSession({});
+    const QList<float> samples(1000, 1.f);
+    store.appendFlatFrames(samples.constData(), 1000, 1);
+    store.appendFlatFrames(samples.constData(), 100, 1); // 环形缓存已覆盖最初的 100 帧
+    window.noteLiveFrames();
+    const double pos = window.presentationEnd();
+    QVERIFY(pos >= 1050 && pos < 1075);
+    window.setPaused(true);
+    const auto paused = window.currentRange();
+    QCOMPARE(double(paused.firstFrameNumber + paused.count) - paused.fraction, pos);
+    QVERIFY(std::isnan(window.presentationEnd()));
+    QTest::qWait(180);
+    QCOMPARE(store.totalFrames(), 1100);
+    window.setPaused(false);
+    store.clear();
+    QVERIFY(std::isnan(window.presentationEnd()));
 }
 
 void TestFrameTime::liveScrollPauseAndClear()

@@ -1,4 +1,5 @@
 #include "ai/mcpbridge.h"
+#include "comm/remoteaccess.h"
 
 #include <QCoreApplication>
 #include <QTimer>
@@ -15,6 +16,12 @@
 #include <QPointer>
 #include <QSettings>
 #include <QTcpServer>
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+#include "comm/relaychannel.h"
+#include <QWebSocketServer>
+#include <QWebSocket>
+#include <memory>
+#endif
 #include <QTcpSocket>
 #include <QUrlQuery>
 #include <QtEndian>
@@ -59,150 +66,9 @@ QByteArray wasmShellHtml(const QString &wasmDir)
                      + QByteArray::number(wasmInfo.lastModified().toMSecsSinceEpoch()) + "-"
                      + QByteArray::number(jsInfo.lastModified().toMSecsSinceEpoch());
     }
-    QByteArray html = QByteArrayLiteral(R"HTML(<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=0">
-<title>Velix 远程控制台</title>
-<style>
-  html, body { padding: 0; margin: 0; overflow: hidden; height: 100%; background: #0f1012; color: #e6e8eb;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif; }
-  #screen { width: 100%; height: 100%; display: none; }
-  #qtspinner {
-    position: fixed; inset: 0; margin: 0;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-    background: radial-gradient(circle at 50% 42%, rgba(59,130,246,0.16), transparent 55%), #0f1012;
-  }
-  .v-brand { font-size: 26px; font-weight: 700; letter-spacing: 6px; color: #e6e8eb; }
-  .v-bar { width: 220px; height: 3px; border-radius: 999px; background: #1e222a; overflow: hidden; }
-  .v-bar::after {
-    content: ""; display: block; width: 42%; height: 100%; border-radius: 999px;
-    background: linear-gradient(90deg, transparent, #3b82f6, #38bdf8, transparent);
-    animation: slide 1.3s ease-in-out infinite;
-  }
-  @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
-  #qtstatus { font-size: 13px; color: #8a9099; max-width: 80vw; text-align: center; }
-  .v-auth {
-    display: none; flex-direction: column; gap: 10px; width: 320px; max-width: 88vw;
-    padding: 16px; border-radius: 12px; background: #16181c; border: 1px solid #262a33;
-  }
-  .v-auth input {
-    width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px;
-    border: 1px solid #303644; background: #111316; color: #e6e8eb; font-size: 13px; outline: none;
-  }
-  .v-auth input:focus { border-color: #3b82f6; }
-  .v-auth button {
-    padding: 8px 12px; border-radius: 8px; border: none; background: #3b82f6; color: #fff;
-    font-size: 13px; font-weight: 600; cursor: pointer;
-  }
-  .v-auth button:hover { background: #4b8ef7; }
-  .v-err { color: #ff8f93; font-size: 12px; min-height: 16px; }
-</style>
-</head>
-<body onload="init()">
-  <figure id="qtspinner">
-    <div class="v-brand">VELIX</div>
-    <div id="vBar" class="v-bar"></div>
-    <div id="qtstatus">正在连接桌面 Velix…</div>
-    <div id="vAuth" class="v-auth">
-      <div style="font-size:13px;color:#cfd4dc">请输入 Velix「设置 → 远程控制」中的访问令牌：</div>
-      <input id="vToken" type="password" placeholder="粘贴访问令牌…">
-      <div id="vErr" class="v-err"></div>
-      <button id="vGo" type="button">验证并进入完整工作台</button>
-    </div>
-    <noscript>请启用 JavaScript 以使用 Velix 网页工作台。</noscript>
-  </figure>
-  <div id="screen"></div>
-  <script>
-    const TOKEN_KEY = 'velix_remote_token';
-    async function verifyToken(token) {
-      const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
-      const resp = await fetch('/api/config-bundle', { headers });
-      return resp.status === 200;
-    }
-    async function ensureAuth(statusEl, barEl, authBox, tokenInp, errEl, goBtn) {
-      try {
-        const h = await (await fetch('/health')).json();
-        if (!h.authRequired) return true;
-      } catch (_) { return true; }
-      const saved = (localStorage.getItem(TOKEN_KEY) || '').trim();
-      if (saved && await verifyToken(saved)) return true;
-      return new Promise(resolve => {
-        barEl.style.display = 'none';
-        statusEl.textContent = '需要访问令牌以同步桌面工作台';
-        authBox.style.display = 'flex';
-        tokenInp.value = saved;
-        tokenInp.focus();
-        const submit = async () => {
-          const val = tokenInp.value.trim();
-          if (!val) { errEl.textContent = '请输入访问令牌'; return; }
-          goBtn.disabled = true;
-          errEl.textContent = '';
-          const ok = await verifyToken(val);
-          goBtn.disabled = false;
-          if (!ok) { errEl.textContent = '令牌无效，请检查后重试'; return; }
-          localStorage.setItem(TOKEN_KEY, val);
-          authBox.style.display = 'none';
-          barEl.style.display = '';
-          resolve(true);
-        };
-        goBtn.onclick = submit;
-        tokenInp.onkeydown = e => { if (e.key === 'Enter') submit(); };
-      });
-    }
-    async function init() {
-      const spinner = document.querySelector('#qtspinner');
-      const screen = document.querySelector('#screen');
-      const status = document.querySelector('#qtstatus');
-      const bar = document.querySelector('#vBar');
-      const authBox = document.querySelector('#vAuth');
-      const tokenInp = document.querySelector('#vToken');
-      const errEl = document.querySelector('#vErr');
-      const goBtn = document.querySelector('#vGo');
-      const showUi = (ui) => {
-        spinner.style.display = (ui === spinner) ? 'flex' : 'none';
-        screen.style.display = (ui === screen) ? 'block' : 'none';
-      };
-      try {
-        showUi(spinner);
-        // 尽早用 fetch 完整读取中文字体到内存（避免 Chrome 对未读完的 fetch 加 HTTP 缓存写锁）
-        const fontTask = fetch('/api/font')
-          .then(r => r.ok ? r.arrayBuffer() : null)
-          .then(buf => { if (buf && buf.byteLength > 0) window.__velixFontBytes = new Uint8Array(buf); })
-          .catch(() => {});
-        await ensureAuth(status, bar, authBox, tokenInp, errEl, goBtn);
-        status.textContent = '正在加载完整桌面版工作台（首次加载约需数秒）…';
-        await Promise.race([fontTask, new Promise(r => setTimeout(r, 3000))]);
-        const entry = window.Velix_entry || window.appVelixHost_entry;
-        if (!entry) throw new Error('未找到 Velix WebAssembly 入口脚本');
-        const V = '__VELIX_WASM_VER__';
-        await qtLoad({
-          locateFile: (filename, prefix) => (prefix || '') + filename + '?v=' + V,
-          qt: {
-            localFonts: {
-              requestPermission: false,
-              familiesCollection: 'NoFontFamilies',
-            },
-            onLoaded: () => showUi(screen),
-            onExit: (exitData) => {
-              status.textContent = '应用已退出' + (exitData && exitData.text ? '：' + exitData.text : '');
-              showUi(spinner);
-            },
-            entryFunction: entry,
-            containerElements: [screen],
-          }
-        });
-      } catch (e) {
-        status.textContent = '加载失败：' + (e && e.message ? e.message : String(e)) + '（请检查网页资源并刷新）';
-        console.error(e);
-      }
-    }
-  </script>
-  <script src="Velix.js?v=__VELIX_WASM_VER__"></script>
-  <script src="qtloader.js?v=__VELIX_WASM_VER__"></script>
-</body>
-</html>)HTML");
+    QFile shell(":/remote/index.html");
+    if (!shell.open(QIODevice::ReadOnly)) return {};
+    QByteArray html = shell.readAll();
     html.replace("__VELIX_WASM_VER__", versionTag);
     return html;
 }
@@ -273,7 +139,23 @@ McpBridgeServer::Config McpBridgeServer::Config::load()
     c.lanIp = s.value(QStringLiteral("mcp/lanIp")).toString();
     c.allowLan = s.value(QStringLiteral("mcp/allowLan"), false).toBool();
     c.allowWrite = s.value(QStringLiteral("mcp/allowWrite"), false).toBool();
-    c.authToken = s.value(QStringLiteral("mcp/authToken")).toString().trimmed();
+    c.accessKey = s.value("mcp/accessKey").toString();
+    c.requireLocalKey = s.value("mcp/requireLocalKey", !s.value("mcp/authToken").toString().isEmpty()).toBool();
+    if (!RemoteAccess::valid(c.accessKey)) {
+        // 不把已分发的局域网令牌提升为公网凭据。只有旧公网密钥单独存在时才复用。
+        const auto previous = s.value("mcp/relaySecret").toString();
+        c.accessKey = !c.requireLocalKey && !c.allowLan && RemoteAccess::valid(previous)
+                      ? previous : RemoteAccess::generate();
+        s.setValue("mcp/accessKey", c.accessKey);
+        s.setValue("mcp/requireLocalKey", c.requireLocalKey);
+        s.remove("mcp/authToken");
+        s.remove("mcp/relaySecret");
+    }
+    c.relayWrite = s.value("mcp/relayWrite").toBool();
+    c.publicEnabled = s.value("mcp/publicEnabled").toBool();
+    c.selfHosted = s.value("mcp/selfHosted").toBool();
+    c.relayUrl = s.value("mcp/relayUrl").toString();
+    c.relayHostKey = s.value("mcp/relayHostKey").toString();
     return c;
 }
 
@@ -285,7 +167,44 @@ void McpBridgeServer::Config::save() const
     s.setValue(QStringLiteral("mcp/lanIp"), lanIp);
     s.setValue(QStringLiteral("mcp/allowLan"), allowLan);
     s.setValue(QStringLiteral("mcp/allowWrite"), allowWrite);
-    s.setValue(QStringLiteral("mcp/authToken"), authToken.trimmed());
+    s.setValue("mcp/accessKey", accessKey);
+    s.setValue("mcp/requireLocalKey", requireLocalKey);
+    s.remove("mcp/authToken");
+    s.remove("mcp/relaySecret");
+    s.setValue("mcp/relayWrite", relayWrite);
+    s.setValue("mcp/publicEnabled", publicEnabled);
+    s.setValue("mcp/selfHosted", selfHosted);
+    s.setValue("mcp/relayUrl", relayUrl);
+    s.setValue("mcp/relayHostKey", relayHostKey);
+}
+
+QString McpBridgeServer::Config::directToken() const
+{
+    return (allowLan || requireLocalKey) ? RemoteAccess::directToken(accessKey) : QString();
+}
+
+QString McpBridgeServer::Config::relayBase() const
+{
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+    QString raw = (selfHosted ? relayUrl : qEnvironmentVariable("VELIX_OFFICIAL_RELAY_URL",
+                       QStringLiteral(VELIX_OFFICIAL_RELAY_URL))).trimmed();
+    if (!raw.isEmpty() && !raw.contains(QStringLiteral("://")))
+        raw.prepend(QStringLiteral("https://"));
+    const QUrl url(raw, QUrl::StrictMode);
+    if (RelayChannel::validEndpoint(url) && (url.path().isEmpty() || url.path() == "/"))
+        return url.toString(QUrl::RemovePath);
+#endif
+    return {};
+}
+
+QString McpBridgeServer::Config::shareUrl() const
+{
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+    const QString base = relayBase();
+    if (!base.isEmpty() && RelayChannel::validSecret(accessKey))
+        return base + "/d/" + RelayChannel::deviceId(accessKey);
+#endif
+    return {};
 }
 
 QString McpBridgeServer::Config::endpointUrl(quint16 actualPort, const QString &host) const
@@ -411,23 +330,29 @@ bool McpBridgeServer::setConfig(const Config &config)
 {
     if (isListening() && config.enabled && config.port == m_config.port
         && config.allowLan == m_config.allowLan && config.allowWrite == m_config.allowWrite
-        && config.authToken.trimmed() == m_config.authToken) {
+        && config.relayWrite == m_config.relayWrite
+        && config.publicEnabled == m_config.publicEnabled
+        && config.selfHosted == m_config.selfHosted
+        && config.relayUrl == m_config.relayUrl
+        && config.accessKey == m_config.accessKey
+        && config.relayHostKey == m_config.relayHostKey
+        && config.requireLocalKey == m_config.requireLocalKey) {
         m_config.lanIp = config.lanIp;
         emit stateChanged();
         return true;
     }
     m_config = config;
-    m_config.authToken = m_config.authToken.trimmed();
     m_lastError.clear();
     stopListening();
+    m_relayStatus.clear();
 
     if (!m_config.enabled) {
         emit stateChanged();
         return true;
     }
 
-    if (m_config.allowLan && m_config.authToken.isEmpty()) {
-        m_lastError = tr("允许局域网访问时必须设置访问令牌");
+    if ((m_config.allowLan || m_config.publicEnabled || m_config.requireLocalKey) && !RemoteAccess::valid(m_config.accessKey)) {
+        m_lastError = tr("访问密钥无效，请在远程控制设置中重置密钥");
         qWarning().noquote() << tr("远程控制与 MCP 服务未启动：%1").arg(m_lastError);
         emit stateChanged();
         return false;
@@ -445,6 +370,11 @@ bool McpBridgeServer::setConfig(const Config &config)
         return false;
     }
 
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+    m_live = new QWebSocketServer("Velix", QWebSocketServer::NonSecureMode, this);
+    connect(m_live, &QWebSocketServer::newConnection, this, &McpBridgeServer::acceptStream);
+    if (m_config.publicEnabled) startRelay();
+#endif
     const QString bindLabel = m_config.allowLan ? tr("局域网 0.0.0.0") : tr("仅本机 127.0.0.1");
     qInfo().noquote() << tr("远程控制与 MCP 服务已启动：%1（%2 · %3）")
                              .arg(m_config.webUrl(m_server->serverPort()),
@@ -474,15 +404,25 @@ QString McpBridgeServer::stateText() const
         if (m_config.allowLan) {
             const QStringList ips = localLanAddresses();
             const QString host = m_config.preferredHost(ips);
-            return tr("运行中（局域网）：%1（%2）").arg(m_config.webUrl(p, host), perm);
+            return tr("运行中（局域网）：%1（%2）").arg(m_config.webUrl(p, host), perm) + m_relayStatus;
         }
-        return tr("运行中（仅本机）：%1（%2）").arg(m_config.webUrl(p), perm);
+        return tr("运行中（仅本机）：%1（%2）").arg(m_config.webUrl(p), perm) + m_relayStatus;
     }
     return m_lastError.isEmpty() ? tr("未启动") : tr("启动失败：%1").arg(m_lastError);
 }
 
 void McpBridgeServer::stopListening()
 {
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+    if (m_live) {
+        auto *old = m_live;
+        m_live = nullptr;
+        old->close();
+        for (auto *peer : old->findChildren<RelayChannel *>()) peer->abort();
+        for (auto *peer : old->findChildren<QWebSocket *>()) peer->abort();
+        old->deleteLater();
+    }
+#endif
     m_clients.clear();
     const auto sockets = m_pending.keys();
     m_pending.clear();
@@ -522,6 +462,21 @@ void McpBridgeServer::onReadyRead(QTcpSocket *socket)
         return;
 
     PendingRequest &req = it.value();
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+    // 在 HTTP 解析器消费字节前，将完整的升级握手交给 Qt。
+    if (m_live && req.buffer.isEmpty()) {
+        const auto head = socket->peek(kMaxHeaderBytes);
+        if (!head.contains("\r\n\r\n") && head.size() < kMaxHeaderBytes) return;
+        if (head.startsWith("GET /api/live HTTP/") && head.contains("\r\n\r\n")) {
+            m_pending.remove(socket);
+            socket->disconnect(this);
+            socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
+            m_live->handleConnection(socket);
+            QMetaObject::invokeMethod(socket, "readyRead", Qt::QueuedConnection);
+            return;
+        }
+    }
+#endif
     req.buffer.append(socket->readAll());
 
     if (!req.headersDone) {
@@ -584,9 +539,9 @@ void McpBridgeServer::onReadyRead(QTcpSocket *socket)
 
 bool McpBridgeServer::checkAuth(QTcpSocket *socket, const PendingRequest &req)
 {
-    if (m_config.authToken.isEmpty())
+    if (m_config.directToken().isEmpty())
         return true;
-    const QByteArray expected = "Bearer " + m_config.authToken.toUtf8();
+    const QByteArray expected = "Bearer " + m_config.directToken().toUtf8();
     if (req.headers.value("authorization") == expected)
         return true;
     sendHttpResponse(socket, 401, "Unauthorized", R"({"error":"unauthorized"})",
@@ -606,14 +561,16 @@ QList<McpBridgeServer::ClientInfo> McpBridgeServer::activeClients() const
     return result;
 }
 
-void McpBridgeServer::noteClient(QTcpSocket *socket, const PendingRequest &req)
+void McpBridgeServer::noteClient(const QString &address, const PendingRequest &req)
 {
     // HTTP requests are short-lived. Count authenticated activity, never static assets.
-    const auto address = socket->peerAddress().toString();
     const auto agent = req.headers.value("user-agent").left(256);
     const auto id = req.headers.value("x-velix-client").left(48);
+    const auto clientKind = req.headers.value("x-velix-kind");
     const bool mcp = req.path == "/mcp";
-    const auto kind = mcp ? tr("MCP") : agent.contains("Mozilla/") ? tr("浏览器")
+    const bool relayWeb = clientKind == "web" || (clientKind.isEmpty() && id.isEmpty());
+    const auto kind = req.path == "/relay" ? (relayWeb ? tr("公网浏览器") : tr("公网 Velix 桌面端"))
+                      : mcp ? tr("MCP") : agent.contains("Mozilla/") ? tr("浏览器")
                       : !id.isEmpty() || agent.contains("Qt") ? tr("Velix 桌面端") : tr("远程 API");
     const auto key = address.toUtf8() + '\0' + kind.toUtf8() + '\0' + (id.isEmpty() ? agent : id);
     if (req.method == "DELETE") {
@@ -663,7 +620,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
             {QStringLiteral("app"), QStringLiteral("Velix")},
             {QStringLiteral("version"), QCoreApplication::applicationVersion()},
             {QStringLiteral("allowWrite"), m_config.allowWrite},
-            {QStringLiteral("authRequired"), !m_config.authToken.isEmpty()},
+            {QStringLiteral("authRequired"), !m_config.directToken().isEmpty()},
             {QStringLiteral("wasmAvailable"), !effectiveWasmDir().isEmpty()},
         };
         sendHttpResponse(socket, 200, "OK", QJsonDocument(health).toJson(QJsonDocument::Compact));
@@ -686,7 +643,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         }
         if (!checkAuth(socket, req))
             return;
-        noteClient(socket, req);
+        noteClient(socket->peerAddress().toString(), req);
         handleApiConfigBundle(socket);
         return;
     }
@@ -698,7 +655,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         }
         if (!checkAuth(socket, req))
             return;
-        noteClient(socket, req);
+        noteClient(socket->peerAddress().toString(), req);
         handleApiSnapshot(socket, req);
         return;
     }
@@ -710,7 +667,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
         }
         if (!checkAuth(socket, req))
             return;
-        noteClient(socket, req);
+        noteClient(socket->peerAddress().toString(), req);
         handleApiTool(socket, req);
         return;
     }
@@ -726,7 +683,7 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
     if (!checkAuth(socket, req))
         return;
 
-    if (req.method == "POST" || req.method == "DELETE") noteClient(socket, req);
+    if (req.method == "POST" || req.method == "DELETE") noteClient(socket->peerAddress().toString(), req);
     if (req.method == "DELETE") {
         sendHttpResponse(socket, 204, "No Content", {}, "text/plain");
         return;
@@ -747,8 +704,13 @@ void McpBridgeServer::handleHttpRequest(QTcpSocket *socket, const PendingRequest
 
 void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket, const PendingRequest &req)
 {
+    const auto payload = makeSnapshot(QUrlQuery(QString::fromUtf8(req.query)), nullptr);
+    sendHttpResponse(socket, 200, "OK", QJsonDocument(payload).toJson(QJsonDocument::Compact));
+}
+
+QJsonObject McpBridgeServer::makeSnapshot(const QUrlQuery &query, QByteArray *binary)
+{
     const ToolHost host = m_hostProvider ? m_hostProvider() : ToolHost{};
-    const QUrlQuery query(QString::fromUtf8(req.query));
 
     QJsonObject state = host.readAppState ? host.readAppState() : QJsonObject{};
     if (host.files && query.queryItemValue("files") == "1") {
@@ -838,7 +800,8 @@ void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket, const PendingRequest
             }
             waveform.insert("firstFrame", first);
             waveform.insert("count", count);
-            waveform.insert("samplesF32LE", QString::fromLatin1(bytes.toBase64()));
+            if (binary) *binary = std::move(bytes);
+            else waveform.insert("samplesF32LE", QString::fromLatin1(bytes.toBase64()));
         } else if (bufferedFrames > 0 && totalFrames > 0) {
             const qint64 span = qMin(bufferedFrames, reqSpan);
             const qint64 firstFrame = totalFrames - span;
@@ -944,7 +907,7 @@ void McpBridgeServer::handleApiSnapshot(QTcpSocket *socket, const PendingRequest
         {QStringLiteral("profiles"), profiles},
         {QStringLiteral("currentProfile"), currentProfile},
     };
-    sendHttpResponse(socket, 200, "OK", QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    return payload;
 }
 
 void McpBridgeServer::handleApiConfigBundle(QTcpSocket *socket)
@@ -1022,12 +985,20 @@ void McpBridgeServer::handleApiTool(QTcpSocket *socket, const PendingRequest &re
         return;
     }
 
-    const QJsonObject obj = doc.object();
+    dispatchTool(doc.object(), [this, peer = QPointer<QTcpSocket>(socket)](int status, QJsonObject out) {
+        if (!peer) return;
+        sendHttpResponse(peer, status, status == 200 ? "OK" : status == 403 ? "Forbidden"
+                         : status == 409 ? "Conflict" : "Bad Request", QJsonDocument(out).toJson(QJsonDocument::Compact));
+    });
+}
+
+void McpBridgeServer::dispatchTool(const QJsonObject &obj, std::function<void(int, QJsonObject)> respond)
+{
     const QString name = obj.value(QStringLiteral("name")).toString();
     const QJsonObject arguments = obj.value(QStringLiteral("arguments")).toObject();
     if (name.isEmpty() || !hasToolNamed(name)) {
         const QJsonObject err{{QStringLiteral("ok"), false}, {QStringLiteral("output"), tr("未知工具：%1").arg(name)}};
-        sendHttpResponse(socket, 400, "Bad Request", QJsonDocument(err).toJson(QJsonDocument::Compact));
+        respond(400, err);
         return;
     }
     if (toolRequiresApproval(name) && !m_config.allowWrite) {
@@ -1036,7 +1007,7 @@ void McpBridgeServer::handleApiTool(QTcpSocket *socket, const PendingRequest &re
             {QStringLiteral("ok"), false},
             {QStringLiteral("output"), tr("当前远程服务处于仅只读模式，请在 Velix「设置 → 远程控制」中开启「允许写入配置与控制设备」。")},
         };
-        sendHttpResponse(socket, 403, "Forbidden", QJsonDocument(err).toJson(QJsonDocument::Compact));
+        respond(403, err);
         return;
     }
 
@@ -1048,21 +1019,15 @@ void McpBridgeServer::handleApiTool(QTcpSocket *socket, const PendingRequest &re
         for (const auto key : {"session", "currentKind", "status"}) {
             if (expected.value(key) == actual.value(key)) continue;
             const QJsonObject err{{"ok", false}, {"output", tr("桌面端连接已变化，请确认当前设备后重试")}};
-            sendHttpResponse(socket, 409, "Conflict", QJsonDocument(err).toJson(QJsonDocument::Compact));
+            respond(409, err);
             return;
         }
     }
     const ToolCall call{QStringLiteral("web"), name, arguments};
-    QPointer<QTcpSocket> guardedSocket(socket);
-    executeTool(call, host, [this, guardedSocket, name](ToolResult res) {
-        emit toolCalled(name, res.ok);
-        if (!guardedSocket)
-            return;
-        const QJsonObject out{
-            {QStringLiteral("ok"), res.ok},
-            {QStringLiteral("output"), res.output},
-        };
-        sendHttpResponse(guardedSocket, 200, "OK", QJsonDocument(out).toJson(QJsonDocument::Compact));
+    executeTool(call, host, [self = QPointer<McpBridgeServer>(this), respond, name](ToolResult res) {
+        if (!self) return;
+        emit self->toolCalled(name, res.ok);
+        respond(200, {{"ok", res.ok}, {"output", res.output}});
     });
 }
 
@@ -1257,3 +1222,250 @@ void McpBridgeServer::sendHttpResponse(QTcpSocket *socket, int statusCode, const
 }
 
 } // namespace Ai
+
+#if defined(VELIX_HAS_WEBSOCKETS) && !defined(__EMSCRIPTEN__)
+void Ai::McpBridgeServer::startRelay()
+{
+    if (m_config.shareUrl().isEmpty()) {
+        m_relayStatus = tr(" · 公网未配置，请检查中转地址与密钥");
+        return;
+    }
+    QUrl url(m_config.relayBase());
+    url.setScheme(url.scheme() == "https" ? "wss" : "ws");
+    url.setPath("/host");
+    auto *live = m_live;
+    auto *control = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, live);
+    control->setMaxAllowedIncomingMessageSize(1024);
+    auto *retry = new QTimer(control);
+    retry->setSingleShot(true);
+    auto *watchdog = new QTimer(control);
+    watchdog->setSingleShot(true);
+    auto backoff = std::make_shared<int>(0);
+    auto reconnect = [this, live, control, retry, watchdog, backoff] {
+        if (live != m_live || retry->isActive()) return;
+        watchdog->stop();
+        if (int(control->closeCode()) == 4001) {
+            m_relayStatus = tr(" · 公网中转注册失败：请检查注册密钥");
+            emit stateChanged();
+            return;
+        }
+        const int delayMs = qMin(30000, 2000 << qMin(*backoff, 4));
+        ++(*backoff);
+        m_relayStatus = tr(" · 公网中转断开，%1 秒后重试").arg(delayMs / 1000);
+        retry->start(delayMs);
+        emit stateChanged();
+    };
+    connect(control, &QWebSocket::disconnected, this, reconnect);
+    connect(control, &QWebSocket::errorOccurred, this, reconnect);
+    connect(watchdog, &QTimer::timeout, control, [control, reconnect] {
+        control->abort();
+        reconnect();
+    });
+    connect(retry, &QTimer::timeout, this, [this, live, url, control, watchdog] {
+        if (live != m_live) return;
+        m_relayStatus = tr(" · 正在连接公网中转");
+        watchdog->start(15000);
+        control->open(url);
+    });
+    connect(control, &QWebSocket::connected, this, [this, live, control, retry] {
+        if (live != m_live) return;
+        retry->stop();
+        QJsonObject auth{{"registration", RelayChannel::registration(m_config.accessKey)}};
+        auth.insert("hostKey", m_config.selfHosted ? m_config.relayHostKey
+                                                   : qEnvironmentVariable("VELIX_OFFICIAL_RELAY_HOST_KEY"));
+        control->sendTextMessage(QString::fromUtf8(QJsonDocument(auth).toJson(QJsonDocument::Compact)));
+    });
+    connect(control, &QWebSocket::textMessageReceived, this,
+            [this, live, url, watchdog, control, backoff](const QString &message) mutable {
+        if (live != m_live) return;
+        if (message == "ready" || message == "heartbeat") {
+            *backoff = 0;
+            watchdog->start(65000);
+            m_relayStatus = tr(" · 公网中转在线");
+            if (message == "ready") emit stateChanged();
+            return;
+        }
+        if (!RelayChannel::validSecret(message)) { control->abort(); return; }
+        if (live->findChildren<RelayChannel *>().size() >= 8) return;
+        url.setPath("/pair");
+        QNetworkRequest req(url);
+        req.setRawHeader("X-Velix-Ticket", message.toLatin1());
+        auto *peer = new RelayChannel(live, m_config.accessKey, true);
+        connect(peer, &RelayChannel::disconnected, peer, &QObject::deleteLater);
+        auto *timeout = new QTimer(peer);
+        timeout->setSingleShot(true);
+        connect(timeout, &QTimer::timeout, peer, [peer] { peer->abort(); peer->deleteLater(); });
+        timeout->start(10000);
+        connect(peer, &RelayChannel::connected, this, [this, live, peer, timeout] {
+            if (live != m_live) return;
+            timeout->stop();
+            serveStream(peer, true, "Velix Relay");
+        });
+        peer->open(req);
+    });
+    retry->start(0);
+}
+
+void Ai::McpBridgeServer::acceptStream()
+{
+    auto *ws = m_live->nextPendingConnection();
+    if (!ws) return;
+    ws->setParent(m_live);
+    connect(ws, &QWebSocket::disconnected, ws, &QObject::deleteLater);
+    const auto request = ws->request();
+    const QUrl origin(ws->origin());
+    // 浏览器只能从同源页面访问，桌面客户端不发送 Origin。
+    if (request.url().path() != "/api/live" || (!ws->origin().isEmpty()
+        && ((origin.scheme() != "http" && origin.scheme() != "https")
+            || origin.host().compare(request.url().host(), Qt::CaseInsensitive) != 0
+            || origin.port(origin.scheme() == "https" ? 443 : 80) != request.url().port(80)))) {
+        ws->close(QWebSocketProtocol::CloseCodePolicyViolated);
+        return;
+    }
+    ws->setMaxAllowedIncomingMessageSize(kMaxBodyBytes);
+    serveStream(ws, false, request.rawHeader("User-Agent"));
+}
+
+template<class Peer>
+void Ai::McpBridgeServer::serveStream(Peer *ws, bool relay, const QByteArray &agent)
+{
+    struct Stream {
+        bool authenticated = false, files = false;
+        int outstanding = 0;
+        int idle = 0;
+        qint64 next = -1;
+        QString session;
+        QString clientAddress;
+        PendingRequest identity;
+        QJsonObject previous;
+        QJsonObject previousWaveform;
+        QElapsedTimer activity;
+    };
+    auto stream = std::make_shared<Stream>();
+    if (relay) stream->identity.path = "/relay";
+    stream->identity.headers["user-agent"] = agent;
+    stream->activity.start();
+    connect(ws, &Peer::disconnected, this, [this, stream] {
+        if (!stream->authenticated || stream->clientAddress.isEmpty()) return;
+        stream->identity.method = "DELETE";
+        noteClient(stream->clientAddress, stream->identity);
+    });
+    auto *timer = new QTimer(ws);
+    timer->setTimerType(Qt::PreciseTimer);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, this, [this, ws, stream, timer, relay] {
+        if (ws->parent() != m_live || ws->state() != QAbstractSocket::ConnectedState) return;
+        if (!stream->authenticated || stream->activity.elapsed() > 15000) {
+            ws->close();
+            return;
+        }
+        // 限制未确认的批次。慢端恢复后仍从未发出的第一帧开始，不排队累积快照。
+        if (stream->outstanding >= 6 || ws->bytesToWrite() > 1024 * 1024) {
+            timer->start(25);
+            return;
+        }
+        QUrlQuery query;
+        query.addQueryItem("samples", "1");
+        query.addQueryItem("next", QString::number(stream->next));
+        query.addQueryItem("session", stream->session);
+        if (std::exchange(stream->files, false)) query.addQueryItem("files", "1");
+        QByteArray samples;
+        auto snap = makeSnapshot(query, &samples);
+        if (relay && !m_config.relayWrite) snap.insert("allowWrite", false);
+        const auto wf = snap.value("waveform").toObject();
+        const auto session = snap.value("state").toObject().value("connection").toObject().value("session").toString();
+        if (session != stream->session) stream->next = -1;
+        stream->session = session;
+        const int sampleCount = wf.value("count").toInt();
+        if (wf.contains("count"))
+            stream->next = wf.value("firstFrame").toInteger() + sampleCount;
+        bool changed = sampleCount > 0 || wf != stream->previousWaveform;
+        stream->previousWaveform = wf;
+        // WebSocket 有序可靠，每次建连先发完整状态，后续省略未变化的顶层字段。
+        // 波形头始终与本批二进制数据一起发送，空批次也是保活信号。
+        for (auto it = snap.begin(); it != snap.end();) {
+            const auto key = it.key();
+            if (key == "waveform") { ++it; continue; }
+            if (stream->previous.value(key) == it.value()) {
+                it = snap.erase(it);
+            } else {
+                changed = true;
+                stream->previous.insert(key, it.value());
+                ++it;
+            }
+        }
+        const auto header = QJsonDocument(snap).toJson(QJsonDocument::Compact);
+        QByteArray packet(4, Qt::Uninitialized);
+        qToLittleEndian(quint32(header.size()), packet.data());
+        packet.append(header).append(samples);
+        ++stream->outstanding;
+        ws->sendBinaryMessage(packet);
+        const bool behind = stream->next >= 0 && stream->next < wf.value("totalFrames").toInteger();
+        if (behind) {
+            stream->idle = 0;
+            timer->start(0);
+        } else if (changed) {
+            stream->idle = 0;
+            timer->start(25);
+        } else {
+            stream->idle = qMin(stream->idle + 1, 3);
+            timer->start(25 << stream->idle);
+        }
+    });
+    timer->start(5000);
+    connect(ws, &Peer::textMessageReceived, this, [this, ws, stream, timer, relay](const QString &message) {
+        if (ws->parent() != m_live || ws->state() != QAbstractSocket::ConnectedState) return;
+        stream->activity.start();
+        if (!stream->authenticated) {
+            const auto hello = QJsonDocument::fromJson(message.toUtf8()).object();
+            if (!hello.contains("token") || hello.value("token").toString() != (relay ? QString() : m_config.directToken())) {
+                ws->sendTextMessage("unauthorized");
+                ws->close(QWebSocketProtocol::CloseCodePolicyViolated);
+                return;
+            }
+            stream->authenticated = true;
+            if (relay && hello.value("wantConfig").toBool()) {
+                const ToolHost host = m_hostProvider ? m_hostProvider() : ToolHost{};
+                const QJsonObject bundle = host.readConfigBundle ? host.readConfigBundle() : QJsonObject{};
+                ws->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{{"config", bundle}})
+                                                          .toJson(QJsonDocument::Compact)));
+            }
+            stream->identity.headers["x-velix-client"] = hello.value("client").toString().left(48).toUtf8();
+            stream->identity.headers["x-velix-kind"] = hello.value("kind").toString().left(16).toUtf8();
+            stream->clientAddress = relay ? m_config.relayBase() : ws->peerAddress().toString();
+            noteClient(stream->clientAddress, stream->identity);
+            stream->next = hello.value("next").toInteger(-1);
+            stream->session = hello.value("session").toString();
+            timer->start(0);
+            return;
+        }
+        if (message == "ping") {
+            noteClient(stream->clientAddress, stream->identity);
+            ws->sendTextMessage("pong");
+        } else if (message == "ack" || message == "ack-files") {
+            if (stream->outstanding > 0) --stream->outstanding;
+            if (message == "ack-files") {
+                stream->files = true;
+                stream->idle = 0;
+                if (timer->isActive() && timer->remainingTime() > 25) timer->start(0);
+            }
+        } else {
+            const auto obj = QJsonDocument::fromJson(message.toUtf8()).object();
+            const auto id = obj.value("id").toInteger(-1);
+            if (id < 0) return;
+            if (relay && !m_config.relayWrite) {
+                const QJsonObject denied{{"id", id}, {"ok", false}, {"output", tr("公网会话仅允许查看")}};
+                ws->sendTextMessage(QString::fromUtf8(QJsonDocument(denied).toJson(QJsonDocument::Compact)));
+                return;
+            }
+            dispatchTool(obj, [peer = QPointer<Peer>(ws), id, stream, timer](int, QJsonObject result) {
+                if (!peer || peer->state() != QAbstractSocket::ConnectedState) return;
+                result.insert("id", id);
+                peer->sendTextMessage(QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact)));
+                stream->idle = 0;
+                if (timer->isActive() && timer->remainingTime() > 25) timer->start(0);
+            });
+        }
+    });
+}
+#endif

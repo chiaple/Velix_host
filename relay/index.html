@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><base href="/">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Velix 远程控制台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0f15;color:#ecf1fb;font:15px system-ui}
+main{display:grid;place-items:center;min-height:100dvh;padding:16px}
+form{background:#141b25;padding:32px;border:1px solid #293444;border-radius:16px;width:min(440px,100%)}
+b{color:#67b3ff;letter-spacing:4px}h1{font-size:24px}p{color:#abb9cc;line-height:1.6;overflow-wrap:anywhere}
+input,button{font:inherit;border-radius:8px;padding:12px;width:100%;margin-top:10px}
+input{background:#090d14;color:white;border:1px solid #4b5b70}button{color:white;background:#2167d4;border:0;cursor:pointer}
+#screen{position:fixed;inset:0;visibility:hidden;overflow:hidden}#msg{margin-bottom:0}
+label{display:block;margin-top:18px;font-size:14px;color:#d3dfef}
+input:focus{outline:2px solid #67b3ff;outline-offset:2px}
+button{margin-top:24px;font-weight:600}
+button:disabled{opacity:.6}button:hover{background:#2875e9}
+#msg:empty{display:none}#info,#msg{font-size:13px}#msg{color:#ffbd90}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main><form autocomplete="off">
+<b>VELIX</b><h1>连接远程工作台</h1>
+<label for="server">远端地址</label>
+<input id="server" placeholder="局域网地址、中转域名或分享链接" spellcheck="false" autocapitalize="off">
+<div id="credentials">
+  <label for="value">访问密钥</label>
+  <input id="value" type="password" placeholder="现场端提供的访问密钥" autocomplete="off">
+</div>
+<p id="info"></p>
+<button>连接</button><p role="status" id="msg"></p>
+</form></main><div id="screen"></div>
+<script>
+const el=id=>document.getElementById(id);
+const server=el('server'), input=el('value'), button=document.querySelector('button'), msg=el('msg');
+const tokenKey='velix_direct_token_v1', version='__VELIX_WASM_VER__';
+const share=/^\/d\/([0-9a-f]{24})\/?$/i;
+function target(){
+  const text=server.value.trim();
+  if(!text || /[?#@\\\s]/.test(text)) return null;
+  try{
+    const bare=!text.includes('://');
+    const local=/^(localhost|[^/:]+\.local|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1\])(:\d+)?$/i;
+    const direct=bare && (local.test(text) || text.endsWith(':27410') || /^[\w-]+(:\d+)?$/.test(text));
+    const url=new URL(bare?(direct?'http://':'https://')+text:text);
+    if(direct && !/:\d+$/.test(text)) url.port='27410';
+    if(!['http:','https:'].includes(url.protocol)) return null;
+    if(share.test(url.pathname)){
+      if(url.protocol!=='https:' && url.hostname!=='[::1]' && !/^127\.\d+\.\d+\.\d+$/.test(url.hostname)) return null;
+      url.pathname='/d/'+url.pathname.match(share)[1].toLowerCase();
+    }else if(['/','/index.html','/mcp'].includes(url.pathname)) url.pathname='/';
+    else return null;
+    return url;
+  }catch{return null}
+}
+function refresh(){
+  const url=target(), switching=url && url.origin!==location.origin;
+  el('credentials').hidden=!!switching;
+  el('info').textContent=switching?'将打开 '+url.origin+'，请核对地址后在目标站点输入密钥。'
+                                 :'仅在可信的 Velix 站点上输入密钥。';
+  button.textContent=switching?'打开远端':'连接';
+  msg.textContent='';
+}
+server.value=location.origin+(share.test(location.pathname)?location.pathname:'');
+refresh();
+input.focus();
+server.oninput=()=>{input.value=''; refresh()};
+input.oninput=()=>{msg.textContent=''};
+async function deviceId(secret){
+  if(!/^[0-9a-f]{64}$/.test(secret)) throw Error('请输入现场端提供的 64 位访问密钥');
+  if(!crypto.subtle) throw Error('公网中转请使用 HTTPS 地址');
+  const bytes=Uint8Array.from(secret.match(/../g),x=>parseInt(x,16));
+  const enc=new TextEncoder(), hex=buf=>Array.from(new Uint8Array(buf),x=>x.toString(16).padStart(2,'0')).join('');
+  const key=await crypto.subtle.importKey('raw',bytes,{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const reg=hex(await crypto.subtle.sign('HMAC',key,enc.encode('Velix relay v1/register')));
+  return hex(await crypto.subtle.digest('SHA-256',enc.encode(reg))).slice(0,24);
+}
+async function identify(){
+  const response=await fetch('/health',{cache:'no-store',redirect:'error'});
+  if(!response.ok) throw Error('无法识别远端服务');
+  if(response.headers.get('X-Velix-Service')==='relay') return {relay:true};
+  const info=await response.json();
+  if(info.app!=='Velix' || info.status!=='ok') throw Error('无法识别远端服务');
+  return {relay:false,auth:info.authRequired};
+}
+async function verifyDirect(key){
+  if(!/^vx1_[0-9a-f]{64}$/.test(key)) return false;
+  const response=await fetch('/api/config-bundle',{redirect:'error',headers:{Authorization:'Bearer '+key}});
+  await response.body?.cancel();
+  return response.ok;
+}
+function asset(name){return '/'+name+(version.startsWith('__')?'':'?v='+version)}
+function script(name){
+  return new Promise((resolve,reject)=>{
+    const tag=document.createElement('script');
+    tag.src=asset(name);tag.onload=resolve;tag.onerror=()=>reject(Error('缺少网页资源，请检查服务器部署包'));
+    document.head.append(tag);
+  });
+}
+function busy(on){for(const field of [button,server,input]) field.disabled=on}
+async function connect(auto){
+  if(button.disabled) return;
+  const url=target();
+  if(!url){msg.textContent='请检查远端地址或分享链接';server.focus();return}
+  // 跨站只导航到目标页面，不在链接、请求或浏览器存储中转交密钥。
+  if(url.origin!==location.origin){location.assign(url.href);return}
+  busy(true);
+  try{
+    const service=await identify();
+    let key=input.value.trim();
+    if(service.relay){
+      if(auto){busy(false);input.focus();return}
+      const id=await deviceId(key);
+      if(url.pathname!=='/' && url.pathname!=='/d/'+id)
+        throw Error('分享链接与访问密钥不匹配，请检查后重试');
+      const probe=await fetch('/api/probe/'+id,{cache:'no-store',redirect:'error'});
+      if(probe.status===404) throw Error('现场端未在线，或访问密钥与现场端不一致，请检查后重试');
+      if(probe.status===429){
+        const info=await probe.json().catch(()=>({}));
+        throw Error(info.busy?'该设备当前查看人数已达上限（最多 8 个），请稍后重试':'请求过于频繁，请稍后重试');
+      }
+      if(!probe.ok) throw Error('无法确认现场端状态，请稍后重试');
+      url.pathname='/d/'+id;
+    }else{
+      if(url.pathname!=='/') throw Error('该地址不是中转服务，请检查分享链接');
+      if(service.auth){
+        if(auto){
+          if(!await verifyDirect(localStorage.getItem(tokenKey)||'')){
+            localStorage.removeItem(tokenKey);
+            busy(false);input.focus();return;
+          }
+        }else if(!/^[0-9a-f]{64}$/.test(key)){
+          throw Error('请输入现场端提供的 64 位访问密钥');
+        }
+      }else localStorage.removeItem(tokenKey);
+    }
+    input.value='';
+    msg.textContent='正在加载工作台…';
+    const screen=el('screen');
+    await Promise.all([script('qtloader.js'),script('Velix.js'),
+      fetch('/api/font').then(async r=>{if(r.ok) window.__velixFontBytes=new Uint8Array(await r.arrayBuffer())}).catch(()=>{})]);
+    history.replaceState(null,'',url.pathname);
+    if(service.relay) window.__velixRelayKey=key;
+    else if(!auto && service.auth) window.__velixDirectKey=key;
+    await qtLoad({locateFile:asset,qt:{
+      localFonts:{requestPermission:false,familiesCollection:'NoFontFamilies'},
+      entryFunction:window.Velix_entry||window.appVelixHost_entry,containerElements:[screen],
+      onLoaded:()=>{el('screen').style.visibility='visible';document.querySelector('main').style.display='none'},
+      onExit:()=>location.reload()
+    }});
+  }catch(err){
+    delete window.__velixRelayKey;
+    delete window.__velixDirectKey;
+    msg.textContent=err.message;
+    busy(false);
+  }
+}
+document.querySelector('form').onsubmit=e=>{e.preventDefault();connect(false)};
+localStorage.removeItem('velix_remote_token');
+if(sessionStorage.getItem('velix_relay_error')){
+  msg.textContent=sessionStorage.getItem('velix_relay_error');
+  sessionStorage.removeItem('velix_relay_error');
+}else if(sessionStorage.getItem('velix_direct_auth_error')){
+  sessionStorage.removeItem('velix_direct_auth_error');
+  msg.textContent='访问密钥无效，请检查后重试';
+}else connect(true);
+</script>
+</body></html>
