@@ -92,6 +92,11 @@ void setDirectory(const QString &directory)
     file().setDirectory(directory);
 }
 
+void close()
+{
+    file().close();
+}
+
 QString currentPath()
 {
     return file().currentPath();

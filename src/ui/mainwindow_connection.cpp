@@ -759,6 +759,13 @@ void MainWindow::receiveWebState(const QJsonObject &snapshot)
         m_webProtocol = protocol;
     }
     if (m_webProfilePending) return;
+    if (snapshot.contains(QStringLiteral("commands"))) {
+        const auto commands = snapshot.value(QStringLiteral("commands")).toArray();
+        if (commands != m_webCommands) {
+            m_webCommands = commands;
+            m_commands->loadJson(commands);
+        }
+    }
     const auto profile = snapshot.value("currentProfile").toString();
     if (!profile.isEmpty() && profile != m_profiles->currentName()) {
         for (int i = 0; i < m_profiles->count(); ++i)

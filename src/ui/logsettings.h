@@ -12,6 +12,7 @@ namespace LogSettings {
 
 QString defaultFolder();
 QString folder();
+bool isCustomFolder();
 void setFolder(const QString &folder);
 
 bool saveTraffic();

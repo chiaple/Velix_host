@@ -14,6 +14,8 @@
 
 #include <algorithm>
 
+#include "data/userdirectory.h"
+
 namespace Ai {
 
 namespace {
@@ -41,15 +43,18 @@ QString visibleUserText(const QString &content)
 } // namespace
 
 ConversationStore::ConversationStore(const QString &dir)
-    : m_dir(dir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-                                + QStringLiteral("/ai/conversations")
-                          : dir)
+    : m_dir(dir)
 {
+}
+
+QString ConversationStore::directory() const
+{
+    return m_dir.isEmpty() ? UserDirectory::aiConversationsDir() : m_dir;
 }
 
 QString ConversationStore::pathFor(const QString &id) const
 {
-    return QDir(m_dir).filePath(id + QStringLiteral(".json"));
+    return QDir(directory()).filePath(id + QStringLiteral(".json"));
 }
 
 QJsonObject ConversationStore::messageToJson(const Message &message)
@@ -95,7 +100,7 @@ Message ConversationStore::messageFromJson(const QJsonObject &json)
 QList<ConversationInfo> ConversationStore::list() const
 {
     QList<ConversationInfo> out;
-    const QFileInfoList files = QDir(m_dir).entryInfoList({QStringLiteral("*.json")}, QDir::Files);
+    const QFileInfoList files = QDir(directory()).entryInfoList({QStringLiteral("*.json")}, QDir::Files);
     for (const QFileInfo &info : files) {
         QFile f(info.filePath());
         if (!f.open(QIODevice::ReadOnly))
@@ -157,7 +162,7 @@ bool ConversationStore::save(Conversation &conversation)
         {QStringLiteral("updated"), conversation.updated.toString(Qt::ISODateWithMs)},
         {QStringLiteral("messages"), messages},
     };
-    QDir().mkpath(m_dir);
+    QDir().mkpath(directory());
     QSaveFile f(pathFor(conversation.id));
     if (!f.open(QIODevice::WriteOnly))
         return false;

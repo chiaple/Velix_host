@@ -8,6 +8,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -107,6 +108,7 @@ private slots:
 #endif
     void mirrorTransfersContiguousSamples_data();
     void mirrorTransfersContiguousSamples();
+    void remoteCommandSyncAndBinaryWrite();
     void serverBridgeStructuredRpc();
 };
 
@@ -937,6 +939,99 @@ void TestMcp::serverBridgeStructuredRpc()
     QCOMPARE(reply.value("id").toString(), QStringLiteral("r1"));
     QCOMPARE(reply.value("tool").toString(), QStringLiteral("send_command"));
     QCOMPARE(reply.value("ok").toBool(), true);
+}
+
+void TestMcp::remoteCommandSyncAndBinaryWrite()
+{
+    CommandStore desktopCommands;
+    Command hexCmd;
+    hexCmd.id = QStringLiteral("cmd-hex");
+    hexCmd.name = QStringLiteral("启动电机");
+    hexCmd.content = QStringLiteral("AA 55 80 90");
+    hexCmd.format = Command::Format::Hex;
+    hexCmd.checksum = Checksum::Type::Crc16Modbus;
+    desktopCommands.add(hexCmd);
+
+    Command textCmd;
+    textCmd.id = QStringLiteral("cmd-text");
+    textCmd.name = QStringLiteral("查询状态");
+    textCmd.content = QStringLiteral("STAT");
+    textCmd.format = Command::Format::Text;
+    textCmd.lineEnding = "\n";
+    desktopCommands.add(textCmd);
+
+    QList<QByteArray> sentPayloads;
+    Ai::McpBridgeServer server;
+    server.setHostProvider([&] {
+        Ai::ToolHost host;
+        host.commands = &desktopCommands;
+        host.readAppState = [] {
+            return QJsonObject{{"connection", QJsonObject{{"status", "connected"}, {"session", "1"}}}};
+        };
+        host.sendToDevice = [&sentPayloads](const Command &cmd, QString *error) {
+            bool ok = false;
+            const QByteArray bytes = cmd.payload(&ok);
+            if (!ok || bytes.isEmpty()) {
+                if (error) *error = QStringLiteral("bad payload");
+                return false;
+            }
+            sentPayloads.append(bytes);
+            return true;
+        };
+        return host;
+    });
+
+    Ai::McpBridgeServer::Config cfg;
+    cfg.enabled = true;
+    cfg.port = 0;
+    cfg.allowWrite = true;
+    QVERIFY(server.setConfig(cfg));
+
+    RemoteVelixSource remote;
+    QJsonArray receivedCommands;
+    connect(&remote, &RemoteVelixSource::snapshotReceived, this, [&](const QJsonObject &snap) {
+        if (snap.contains(QStringLiteral("commands")))
+            receivedCommands = snap.value(QStringLiteral("commands")).toArray();
+    });
+
+    QVERIFY(remote.open(QStringLiteral("http://127.0.0.1:%1").arg(server.listeningPort()), cfg.accessKey, 50));
+    QTRY_VERIFY_WITH_TIMEOUT(remote.isOpen() && remote.writable() && receivedCommands.size() == 2, 3000);
+
+    // 1. 远端收到的指令完整保留 format / lineEnding / checksum，还原后的字节流与桌面端完全一致
+    CommandStore clientCommands;
+    clientCommands.loadJson(receivedCommands);
+    QCOMPARE(clientCommands.count(), 2);
+    const int hexIdx = clientCommands.indexOf(QStringLiteral("cmd-hex"));
+    QVERIFY(hexIdx >= 0);
+    bool desktopOk = false, clientOk = false;
+    const QByteArray expectedHex = desktopCommands.at(0).payload(&desktopOk);
+    const QByteArray clientHex = clientCommands.at(hexIdx).payload(&clientOk);
+    QVERIFY(desktopOk && clientOk);
+    QCOMPARE(clientHex, expectedHex);
+
+    const int textIdx = clientCommands.indexOf(QStringLiteral("cmd-text"));
+    QVERIFY(textIdx >= 0);
+    QCOMPARE(clientCommands.at(textIdx).lineEnding, QByteArray("\n"));
+
+    // 2. 通过 RemoteVelixSource::write 发送含 >=0x80 非 UTF-8 字节的 HEX 指令时，不应被 UTF-8 破坏
+    const QByteArray rawHighBytes = QByteArray::fromHex("AA558090");
+    QCOMPARE(remote.write(rawHighBytes), rawHighBytes.size());
+    QTRY_COMPARE_WITH_TIMEOUT(sentPayloads.size(), 1, 3000);
+    QCOMPARE(sentPayloads.last(), rawHighBytes);
+
+    // 发送完整带校验的按钮指令字节流也原样到达桌面端
+    QCOMPARE(remote.write(clientHex), clientHex.size());
+    QTRY_COMPARE_WITH_TIMEOUT(sentPayloads.size(), 2, 3000);
+    QCOMPARE(sentPayloads.last(), expectedHex);
+
+    // 3. 只读模式下 write 返回 -1 并发出明确提示，不假报发送成功
+    cfg.allowWrite = false;
+    QVERIFY(server.setConfig(cfg));
+    QTRY_VERIFY_WITH_TIMEOUT(!remote.writable(), 3000);
+    QSignalSpy noticeSpy(&remote, &DataSource::notice);
+    QCOMPARE(remote.write("PING\r\n"), qint64(-1));
+    QCOMPARE(noticeSpy.count(), 1);
+    QVERIFY(noticeSpy.first().first().toString().contains(QStringLiteral("只读")));
 }
 
 QTEST_GUILESS_MAIN(TestMcp)

@@ -331,21 +331,22 @@ void SliderTile::applyRange()
     setValue(qBound(m_minimum, m_value, m_maximum));
 }
 
-void SliderTile::setValue(double value, bool animate)
+void SliderTile::setValue(double value, bool animate, bool animateBox)
 {
     m_value = value;
     if (!animate || !isVisible() || qFuzzyCompare(m_shownValue + 1.0, value + 1.0)) {
         stopValueAnimation();
-        showValue(value);
+        showValue(value, animateBox);
         return;
     }
+    m_animateBox = animateBox;
     if (!m_valueAnimation) {
         m_valueAnimation = new QVariantAnimation(this);
         m_valueAnimation->setDuration(300);
         m_valueAnimation->setEasingCurve(QEasingCurve::OutCubic);
         connect(m_valueAnimation, &QVariantAnimation::valueChanged, this,
-                [this](const QVariant &shown) { showValue(shown.toDouble()); });
-        connect(m_valueAnimation, &QVariantAnimation::finished, this, [this] { showValue(m_value); });
+                [this](const QVariant &shown) { showValue(shown.toDouble(), m_animateBox); });
+        connect(m_valueAnimation, &QVariantAnimation::finished, this, [this] { showValue(m_value, m_animateBox); });
     }
     // 从现在显示的位置接着滑(上一段还没滑完又改了值，不会先跳回去)
     m_valueAnimation->stop();
@@ -354,13 +355,15 @@ void SliderTile::setValue(double value, bool animate)
     m_valueAnimation->start();
 }
 
-void SliderTile::showValue(double value)
+void SliderTile::showValue(double value, bool updateBox)
 {
     m_shownValue = value;
     const QSignalBlocker blockSlider(m_slider);
-    const QSignalBlocker blockBox(m_box);
     m_slider->setValue(positionOf(value));
-    m_box->setValue(value);
+    if (updateBox) {
+        const QSignalBlocker blockBox(m_box);
+        m_box->setValue(value);
+    }
 }
 
 void SliderTile::stopValueAnimation()
@@ -389,14 +392,8 @@ void SliderTile::sliderMoved(int position)
 
 void SliderTile::valueEdited(double value)
 {
-    // 框里输入的数可以不在步长的格子上(步长 10 也能填 1234)，原样发；滑条挪到最近的一档
-    stopValueAnimation();
-    m_value = value;
-    m_shownValue = value;
-    {
-        const QSignalBlocker block(m_slider);
-        m_slider->setValue(positionOf(value));
-    }
+    // 框里输入的数可以不在步长的格子上(步长 10 也能填 1234)，原样发；滑条平滑滑到最近的一档，数值框保持用户输入
+    setValue(value, true, false);
     emit userValueEdited(m_value);
     if (m_automation && !m_variableName.isEmpty())
         m_automation->setSharedValue(m_variableName, valueText());

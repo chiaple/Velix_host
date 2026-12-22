@@ -19,6 +19,8 @@
 #include <QTimer>
 #include <QUuid>
 #include <memory>
+
+#include "data/userdirectory.h"
 #ifdef __EMSCRIPTEN__
 #include <QApplication>
 #include <QElapsedTimer>
@@ -146,7 +148,8 @@ bool MainWindow::startRecordingTo(const QString &path, QString *error)
     QString target = path.trimmed();
     if (target.isEmpty()) {
         const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss"));
-        target = QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 录制 %1.vxrec").arg(stamp);
+        target = QDir(UserDirectory::defaultExportsDir()).filePath(
+            QCoreApplication::translate("MainWindow", "Velix 录制 %1.vxrec").arg(stamp));
     } else if (!target.endsWith(QLatin1String(".vxrec"), Qt::CaseInsensitive)) {
         target += QStringLiteral(".vxrec");
     }
@@ -242,7 +245,8 @@ bool MainWindow::exportCsvTo(const QString &path, const QList<int> &channels, qi
     QString target = path.trimmed();
     if (target.isEmpty()) {
         const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
-        target = QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 数据 %1.csv").arg(stamp);
+        target = QDir(UserDirectory::defaultExportsDir()).filePath(
+            QCoreApplication::translate("MainWindow", "Velix 数据 %1.csv").arg(stamp));
     }
     const bool mdf = target.endsWith(QLatin1String(".mf4"), Qt::CaseInsensitive);
     if (!mdf && !target.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
@@ -364,7 +368,8 @@ bool MainWindow::exportConfigTo(const QString &path, const QList<ConfigBundle::P
     }
     QString target = path.trimmed();
     if (target.isEmpty())
-        target = QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 配置.velix");
+        target = QDir(UserDirectory::defaultExportsDir()).filePath(
+            QCoreApplication::translate("MainWindow", "Velix 配置.velix"));
     else if (!target.endsWith(QLatin1String(".velix"), Qt::CaseInsensitive))
         target += QStringLiteral(".velix");
     QDir().mkpath(QFileInfo(target).absolutePath());
@@ -599,7 +604,10 @@ Ai::ToolHost MainWindow::makeAgentHost()
             if (error) *error = tr("流程正在运行，用户取消了发送");
             return false;
         }
-        sendBytes(bytes, shown);
+        if (!sendBytes(bytes, shown)) {
+            if (error) *error = tr("指令发送失败");
+            return false;
+        }
         return true;
     };
 

@@ -320,6 +320,7 @@ private slots:
     void storeExampleRunsWithTestData();
     void profilesSwitchAndSave();
     void profilesImportExport();
+    void profilesMigrateWaitTimeout();
     void referenceExamplesLoad();
     void describeSteps();
     void logLevelColors();
@@ -2146,6 +2147,97 @@ void TestAutomation::profilesImportExport()
     errors.clear();
     QCOMPARE(profiles.importProfile(QJsonObject{{"velixProfile", 99}}, "x", &errors), -1);
     QVERIFY(!errors.isEmpty());
+}
+
+void TestAutomation::profilesMigrateWaitTimeout()
+{
+    auto findStepTimeout = [](const std::vector<Step> &steps, const QString &stepId, auto &self) -> int {
+        for (const Step &step : steps) {
+            if (step.type == Step::Type::Wait && step.id == stepId)
+                return step.timeoutMs;
+            for (const std::vector<Step> *branch : {&step.thenSteps, &step.elseSteps, &step.repeatSteps}) {
+                const int found = self(*branch, stepId, self);
+                if (found >= 0)
+                    return found;
+            }
+        }
+        return -1;
+    };
+
+    // 构造旧版 airchico 方案(「等下一次菜单」原为 10000 ms)，用户改过变量值
+    const auto makeOldProfile = [](int nextMenuTimeoutMs, const QString &flashTarget) {
+        const QString json = QString::fromUtf8(R"json({
+            "velixProfile": 1,
+            "name": "airchico",
+            "automation": {
+                "variables": {"FLASH_TARGET": "%1", "EEPROM_TARGET": "D4E5"},
+                "flows": [{
+                    "id": "BootCheck",
+                    "name": "固件更新",
+                    "steps": [
+                        {"type": "wait", "id": "烧完 Flash 后的菜单(不响应)",
+                         "condition": {"op": "contains", "expected": "EEPROM Upgrade"},
+                         "extract": {"mode": "whole_line"}, "timeoutMs": 10000, "onTimeout": "continue"},
+                        {"type": "if", "variable": "EEPROM_CRC",
+                         "condition": {"op": "!=", "expected": "${EEPROM_TARGET}"},
+                         "extract": {"mode": "whole_line"},
+                         "then": [{
+                             "type": "if", "variable": "NEED_MENU",
+                             "condition": {"op": "==", "expected": "1"},
+                             "extract": {"mode": "whole_line"},
+                             "then": [{
+                                 "type": "wait", "id": "等下一次菜单",
+                                 "condition": {"op": "contains", "expected": "EEPROM Upgrade"},
+                                 "extract": {"mode": "whole_line"}, "timeoutMs": %2
+                             }]
+                         }]}
+                    ]
+                }]
+            }
+        })json").arg(flashTarget).arg(nextMenuTimeoutMs);
+        return QJsonDocument::fromJson(json.toUtf8()).object();
+    };
+
+    CommandStore commands;
+    AutomationStore automation;
+    FileStore files;
+    ProfileStore profiles(&automation, &files, &commands);
+    QStringList errors;
+    // 方案 1(当前激活)：旧版 10000 ms，自定义了 FLASH_TARGET
+    const int activeIdx = profiles.importProfile(makeOldProfile(10000, "BEEF"), "airchico", &errors);
+    QVERIFY2(activeIdx >= 0, qPrintable(errors.join("; ")));
+    // 方案 2(非激活)：旧版 10000 ms
+    const int inactiveIdx = profiles.importProfile(makeOldProfile(10000, "CAFE"), "airchico-backup", &errors);
+    QVERIFY2(inactiveIdx >= 0, qPrintable(errors.join("; ")));
+    // 方案 3(非激活)：用户已手动改成 15000 ms，不应被覆盖
+    const int customIdx = profiles.importProfile(makeOldProfile(15000, "DEAD"), "airchico-custom", &errors);
+    QVERIFY2(customIdx >= 0, qPrintable(errors.join("; ")));
+
+    QVERIFY(profiles.switchTo(activeIdx).isEmpty());
+    QCOMPARE(profiles.migrateWaitTimeout("BootCheck", "等下一次菜单", "EEPROM Upgrade", 10000, 20000), 2);
+
+    // 当前方案已立即更新到 20000 ms，且保留用户变量与其它步骤超时
+    const Flow *bootCheck = automation.findFlow("BootCheck");
+    QVERIFY(bootCheck != nullptr);
+    QCOMPARE(findStepTimeout(bootCheck->steps, "等下一次菜单", findStepTimeout), 20000);
+    QCOMPARE(findStepTimeout(bootCheck->steps, "烧完 Flash 后的菜单(不响应)", findStepTimeout), 10000);
+    QCOMPARE(automation.variables().value("FLASH_TARGET"), QString("BEEF"));
+
+    // 切到非激活的旧版方案：也已更新到 20000 ms
+    QVERIFY(profiles.switchTo(inactiveIdx).isEmpty());
+    bootCheck = automation.findFlow("BootCheck");
+    QVERIFY(bootCheck != nullptr);
+    QCOMPARE(findStepTimeout(bootCheck->steps, "等下一次菜单", findStepTimeout), 20000);
+    QCOMPARE(automation.variables().value("FLASH_TARGET"), QString("CAFE"));
+
+    // 切到用户手动改过的方案：保持 15000 ms 不变
+    QVERIFY(profiles.switchTo(customIdx).isEmpty());
+    bootCheck = automation.findFlow("BootCheck");
+    QVERIFY(bootCheck != nullptr);
+    QCOMPARE(findStepTimeout(bootCheck->steps, "等下一次菜单", findStepTimeout), 15000);
+
+    // 再次调用不再重复改动
+    QCOMPARE(profiles.migrateWaitTimeout("BootCheck", "等下一次菜单", "EEPROM Upgrade", 10000, 20000), 0);
 }
 
 // 格式说明里标了 velix 的完整例子都要能读进来(中文版 automation-json-reference.md、给 AI 的 automation-ai-spec.md)：

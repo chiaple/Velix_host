@@ -28,6 +28,7 @@
 #include "automation/flowvalidator.h"
 #include "automation/profilestore.h"
 #include "automation/rule.h"
+#include "data/userdirectory.h"
 #include "automation/variables.h"
 #include "comm/checksum.h"
 #include "comm/customprotocol.h"
@@ -2056,8 +2057,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
             }
             QString targetPath = saveToRaw;
             if (QFileInfo(targetPath).isRelative()) {
-                const QString dlDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-                                      + QStringLiteral("/ai-downloads");
+                const QString dlDir = UserDirectory::aiDownloadsDir();
                 targetPath = QDir(dlDir).filePath(targetPath);
             }
             const QFileInfo fi(targetPath);
@@ -2105,8 +2105,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
 
         QString resolvedPath = rawPath;
         if (QFileInfo(resolvedPath).isRelative()) {
-            const QString wsDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-                                  + QStringLiteral("/ai-workspace");
+            const QString wsDir = UserDirectory::aiWorkspaceDir();
             resolvedPath = QDir(wsDir).filePath(resolvedPath);
         }
         const QFileInfo fi(resolvedPath);

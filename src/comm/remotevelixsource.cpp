@@ -13,6 +13,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QStringDecoder>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QtEndian>
@@ -41,7 +42,9 @@ bool isPrintableUtf8Text(const QByteArray &data)
         if (c < 0x20 || c == 0x7f)
             return false;
     }
-    return true;
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+    const QString decoded = decoder(data);
+    return !decoder.hasError() && decoded.toUtf8() == data;
 }
 
 } // namespace
@@ -483,8 +486,13 @@ void RemoteVelixSource::emitTerminalDiff(const QStringList &lines)
 
 qint64 RemoteVelixSource::write(const QByteArray &data)
 {
-    if (!isOpen() || (m_mirror && !writable()) || data.isEmpty())
+    if (!isOpen() || data.isEmpty())
         return -1;
+    if (!writable()) {
+        emit notice(online() ? tr("远端 Velix 当前为只读模式，请在现场端「设置 → 远程控制」开启允许写入与控制设备")
+                             : tr("远程服务已断开"));
+        return -1;
+    }
 
     QJsonObject args;
     if (isPrintableUtf8Text(data)) {

@@ -215,7 +215,7 @@
                                                                                                              "mode":  "whole_line"
                                                                                                          },
                                                                                              "id":  "等下一次菜单",
-                                                                                             "timeoutMs":  10000,
+                                                                                             "timeoutMs":  20000,
                                                                                              "type":  "wait"
                                                                                          }
                                                                                      ],

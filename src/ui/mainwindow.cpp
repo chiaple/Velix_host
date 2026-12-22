@@ -144,6 +144,7 @@
 #include "ui/helptext.h"
 #include "ui/logsettings.h"
 #include "data/applog.h"
+#include "data/userdirectory.h"
 
 #include <algorithm>
 #include <climits>
@@ -952,6 +953,38 @@ void MainWindow::openSettingsDialog(bool focusAi)
     actions.setFunctionMaxDelay = [this](int ms) {
         m_functions->setMaxDelayMs(ms);
         QSettings().setValue(QStringLiteral("functions/maxDelayMs"), m_functions->maxDelayMs());
+    };
+    actions.setUserDirectory = [this](const QString &newPath, QString *warning, QString *error) {
+        if (!UserDirectory::canUseDirectory(newPath, error))
+            return false;
+        const QString oldPath = UserDirectory::path();
+        const bool moveLogs = !LogSettings::isCustomFolder();
+        const UserDirectory::MigrationResult result = UserDirectory::migrate(
+            oldPath, newPath, m_files, moveLogs,
+            [this] {
+                m_trafficLog.flush();
+                m_trafficLog.close();
+                AppLog::close();
+            });
+        UserDirectory::setPath(newPath);
+        if (moveLogs)
+            emit LogSettings::notifier()->changed();
+        if (result.remoteEntriesUpdated > 0)
+            saveState();
+        const QString destLabel = newPath.isEmpty() ? tr("系统默认位置") : QDir::toNativeSeparators(newPath);
+        if (result.filesMoved > 0 || result.remoteEntriesUpdated > 0) {
+            m_console->appendInfo(tr("用户目录已更新为 %1（已迁移 %2 个文件，更新 %3 条在线文件缓存路径）")
+                                      .arg(destLabel).arg(result.filesMoved).arg(result.remoteEntriesUpdated));
+        } else {
+            m_console->appendInfo(tr("用户目录已更新为 %1").arg(destLabel));
+        }
+        if (!result.errors.isEmpty() && warning) {
+            *warning = tr("用户目录已切换为 %1，但有 %2 个项目未能迁移（可能正被其他程序占用）：\n%3")
+                           .arg(destLabel)
+                           .arg(result.errors.size())
+                           .arg(result.errors.mid(0, 5).join(QLatin1Char('\n')));
+        }
+        return true;
     };
     actions.exportConfig = [this] { exportConfig(); };
     actions.importConfig = [this] { return importConfig(); };
@@ -1810,6 +1843,7 @@ bool MainWindow::sendBytes(const QByteArray &data, const QString &shown)
         if (written > 0)
             m_console->countSent(written);
         m_console->appendInfo(tr("指令未完整发送：%1").arg(shown));
+        statusBar()->showMessage(tr("指令未发送：%1").arg(shown), 4000);
         return false;
     }
     m_console->countSent(data.size());

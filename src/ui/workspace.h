@@ -63,10 +63,14 @@ public:
     void attachRemoteWorkspace(class RemoteVelixSource *source);
     bool syncRemotePages(const QJsonObject &args, QString *error);
     bool selectWorkspaceGroup(bool remote);
+    bool hasLocalCommands() const { return m_hasLocalCommands; }
+    QJsonArray localCommands() const { return m_localCommands; }
 private:
     QJsonObject pageState() const;
     void loadPageState(const QJsonObject &state);
     QJsonObject m_localPages;
+    QJsonArray m_localCommands;
+    bool m_hasLocalCommands = false;
     QComboBox *m_groupBox = nullptr;
 public:
 

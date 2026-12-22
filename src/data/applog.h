@@ -23,6 +23,7 @@ QList<Entry> recentEntries();
 // 装上(main 里尽早调)；再调一次就是换目录。返回这次删掉了几个旧文件
 int install(const QString &directory, int keepDays);
 void setDirectory(const QString &directory);
+void close();
 QString currentPath();  // 现在写的是哪个文件
 
 }  // namespace AppLog

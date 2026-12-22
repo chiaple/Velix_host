@@ -5,6 +5,7 @@
 
 #include "ui/connection/connectionpanel.h"
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -45,7 +46,7 @@ private:
     void selectRemoteParamPage(const QString &kind);
     void loadRemoteKindParams(const QString &kind, const QJsonObject &settings);
     QJsonObject collectRemoteKindParams(const QString &kind) const;
-    QString selectedRemoteSerialPort() const;
+    void updateRemoteModbusModeUi();
     void fillRemoteSerialPorts(const QJsonArray &ports, const QString &preferred);
     void refreshRemoteControls();
     void submitRemoteConnectionToggle();
@@ -95,6 +96,65 @@ private:
     QSpinBox *m_remoteMqttPort = nullptr;
     QLineEdit *m_remoteMqttSub = nullptr;
     QLineEdit *m_remoteMqttPub = nullptr;
+
+    QWidget *m_modbusPage = nullptr;
+    QComboBox *m_remoteModbusMode = nullptr;
+    QWidget *m_remoteModbusRtuBox = nullptr;
+    QComboBox *m_remoteModbusPort = nullptr;
+    QComboBox *m_remoteModbusBaud = nullptr;
+    QComboBox *m_remoteModbusParity = nullptr;
+    QComboBox *m_remoteModbusStopBits = nullptr;
+    QWidget *m_remoteModbusTcpBox = nullptr;
+    QLineEdit *m_remoteModbusHost = nullptr;
+    QSpinBox *m_remoteModbusTcpPort = nullptr;
+    QSpinBox *m_remoteModbusSlave = nullptr;
+    QSpinBox *m_remoteModbusInterval = nullptr;
+    QSpinBox *m_remoteModbusTimeout = nullptr;
+    QComboBox *m_remoteModbusBase = nullptr;
+
+    QWidget *m_sshPage = nullptr;
+    QLineEdit *m_remoteSshHost = nullptr;
+    QSpinBox *m_remoteSshPort = nullptr;
+    QLineEdit *m_remoteSshUser = nullptr;
+
+    QWidget *m_canPage = nullptr;
+    QComboBox *m_remoteCanPort = nullptr;
+    QComboBox *m_remoteCanSerialBaud = nullptr;
+    QComboBox *m_remoteCanBitrate = nullptr;
+    QCheckBox *m_remoteCanListenOnly = nullptr;
+    QCheckBox *m_remoteCanShowFrames = nullptr;
+
+    QWidget *m_canBusPage = nullptr;
+    QLineEdit *m_remoteCanBusPlugin = nullptr;
+    QLineEdit *m_remoteCanBusInterface = nullptr;
+    QComboBox *m_remoteCanBusBitrate = nullptr;
+    QCheckBox *m_remoteCanBusFd = nullptr;
+    QComboBox *m_remoteCanBusDataBitrate = nullptr;
+    QCheckBox *m_remoteCanBusListenOnly = nullptr;
+    QCheckBox *m_remoteCanBusShowFrames = nullptr;
+
+    QWidget *m_rttPage = nullptr;
+    QLineEdit *m_remoteRttDevice = nullptr;
+    QComboBox *m_remoteRttInterface = nullptr;
+    QSpinBox *m_remoteRttSpeed = nullptr;
+    QLineEdit *m_remoteRttSerial = nullptr;
+    QLineEdit *m_remoteRttControlBlock = nullptr;
+    QSpinBox *m_remoteRttUpBuffer = nullptr;
+
+    QWidget *m_memoryPage = nullptr;
+    QLineEdit *m_remoteMemDevice = nullptr;
+    QComboBox *m_remoteMemInterface = nullptr;
+    QSpinBox *m_remoteMemSpeed = nullptr;
+    QLineEdit *m_remoteMemSerial = nullptr;
+    QSpinBox *m_remoteMemInterval = nullptr;
+
+    QWidget *m_simulatedPage = nullptr;
+    QCheckBox *m_remoteSimPerf = nullptr;
+    QSpinBox *m_remoteSimRate = nullptr;
+    QSpinBox *m_remoteSimChannels = nullptr;
+    QCheckBox *m_remoteSimArray = nullptr;
+    QCheckBox *m_remoteSimImage = nullptr;
+    QCheckBox *m_remoteSimFreq = nullptr;
 
     QWidget *m_fallbackPage = nullptr;
     QLabel *m_remoteFallbackLabel = nullptr;

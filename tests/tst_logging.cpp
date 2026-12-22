@@ -1,13 +1,20 @@
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QSignalSpy>
 #include <QThread>
 
+#include "ai/conversationstore.h"
 #include "automation/flowreport.h"
 #include "data/applog.h"
+#include "data/filestore.h"
 #include "data/logfile.h"
+#include "data/remoteconnections.h"
+#include "data/userdirectory.h"
 
 // 日志：收发记录、运行日志用的 LogFile(按天、按大小分文件，删旧的)，流程运行报告 FlowReport
 class TestLogging : public QObject
@@ -20,6 +27,7 @@ private slots:
     void removesOldFiles();
     void reportsFlowRun();
     void appLogCapturesMessages();
+    void userDirectoryPathsAndMigration();
 };
 
 namespace {
@@ -154,6 +162,96 @@ void TestLogging::appLogCapturesMessages()
         if (entry.text.contains("worker runtime message")) found = true;
     QVERIFY(found);
     AppLog::setDirectory(QString());  // 测完别再往临时目录里写
+}
+
+void TestLogging::userDirectoryPathsAndMigration()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+    const QString prevDir = UserDirectory::path();
+    const auto restore = qScopeGuard([prevDir] { UserDirectory::setPath(prevDir); });
+
+    QTemporaryDir oldDir;
+    QTemporaryDir newDir;
+    QVERIFY(oldDir.isValid() && newDir.isValid());
+
+    // 设置自定义目录后，在线缓存、对话记录、缩略图、触发导出等均指向新根目录
+    UserDirectory::setPath(oldDir.path());
+    QVERIFY(UserDirectory::isCustom());
+    QCOMPARE(RemoteConnectionStore::cacheRoot(), QDir(oldDir.path()).filePath(QStringLiteral("remote-cache")));
+    QCOMPARE(Ai::ConversationStore().directory(), QDir(oldDir.path()).filePath(QStringLiteral("ai/conversations")));
+    QCOMPARE(UserDirectory::defaultLogsDir(), QDir(oldDir.path()).filePath(QStringLiteral("logs")));
+    QCOMPARE(UserDirectory::defaultExportsDir(), QDir::cleanPath(oldDir.path()));
+
+    // 准备旧目录下的各类文件与文件区在线条目
+    auto writeFile = [](const QString &filePath, const QByteArray &content) {
+        QDir().mkpath(QFileInfo(filePath).absolutePath());
+        QFile f(filePath);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        return f.write(content) == content.size();
+    };
+    const RemoteRef downloadedRef{QStringLiteral("conn1"), QStringLiteral("/fw/app.bin")};
+    const RemoteRef pendingRef{QStringLiteral("conn1"), QStringLiteral("/fw/pending.bin")};
+    const QString oldCachedFile = RemoteConnectionStore::cachePath(downloadedRef);
+    QVERIFY(writeFile(oldCachedFile, "FIRMWARE"));
+    QVERIFY(writeFile(QDir(UserDirectory::thumbnailsDir()).filePath(QStringLiteral("t1.jpg")), "JPG"));
+    QVERIFY(writeFile(QDir(UserDirectory::capturesDir()).filePath(QStringLiteral("trigger-1.csv")), "frame\n0\n"));
+    QVERIFY(writeFile(QDir(UserDirectory::aiConversationsDir()).filePath(QStringLiteral("c1.json")), "{}"));
+    QVERIFY(writeFile(QDir(UserDirectory::aiDownloadsDir()).filePath(QStringLiteral("a.bin")), "DL"));
+    QVERIFY(writeFile(QDir(UserDirectory::defaultLogsDir()).filePath(QStringLiteral("运行日志/a.log")), "LOG"));
+
+    FileStore files;
+    FileEntry downloaded;
+    downloaded.name = QStringLiteral("app.bin");
+    downloaded.remote = downloadedRef.toString();
+    downloaded.path = oldCachedFile;
+    files.add(downloaded);
+
+    FileEntry pending;
+    pending.name = QStringLiteral("pending.bin");
+    pending.remote = pendingRef.toString();
+    pending.path = RemoteConnectionStore::cachePath(pendingRef);  // 尚未下载的占位路径也应一起更新
+    files.add(pending);
+
+    FileEntry local;
+    local.name = QStringLiteral("local.bin");
+    local.path = oldDir.filePath(QStringLiteral("other/local.bin"));  // 普通本机文件不应被改动
+    files.add(local);
+
+    bool closedLogs = false;
+    const UserDirectory::MigrationResult res = UserDirectory::migrate(
+        oldDir.path(), newDir.path(), &files, true, [&closedLogs] { closedLogs = true; });
+    QVERIFY2(res.ok(), qPrintable(res.errors.join(QStringLiteral("; "))));
+    QVERIFY(closedLogs);
+    QCOMPARE(res.filesMoved, 6);
+    QCOMPARE(res.remoteEntriesUpdated, 2);
+
+    UserDirectory::setPath(newDir.path());
+    const QString newCachedFile = RemoteConnectionStore::cachePath(downloadedRef);
+    QVERIFY(QFileInfo::exists(newCachedFile));
+    QVERIFY(!QFileInfo::exists(oldCachedFile));
+    QCOMPARE(readAll(newCachedFile), QStringLiteral("FIRMWARE"));
+    QVERIFY(QFileInfo::exists(QDir(UserDirectory::thumbnailsDir()).filePath(QStringLiteral("t1.jpg"))));
+    QVERIFY(QFileInfo::exists(QDir(UserDirectory::capturesDir()).filePath(QStringLiteral("trigger-1.csv"))));
+    QVERIFY(QFileInfo::exists(QDir(UserDirectory::aiConversationsDir()).filePath(QStringLiteral("c1.json"))));
+    QVERIFY(QFileInfo::exists(QDir(UserDirectory::aiDownloadsDir()).filePath(QStringLiteral("a.bin"))));
+    QVERIFY(QFileInfo::exists(QDir(UserDirectory::defaultLogsDir()).filePath(QStringLiteral("运行日志/a.log"))));
+
+    // 文件区在线条目路径同步更新，本机条目保持不变
+    QCOMPARE(files.at(0).path, newCachedFile);
+    QCOMPARE(files.at(1).path, RemoteConnectionStore::cachePath(pendingRef));
+    QCOMPARE(files.at(2).path, local.path);
+
+    // 校验不可用路径（把普通文件当目录）
+    QString err;
+    QVERIFY(!UserDirectory::canUseDirectory(newCachedFile, &err));
+    QVERIFY(!err.isEmpty());
+    QVERIFY(UserDirectory::canUseDirectory(QString(), &err));
+
+    // 恢复默认后不再是自定义目录
+    UserDirectory::setPath(QString());
+    QVERIFY(!UserDirectory::isCustom());
 }
 
 QTEST_GUILESS_MAIN(TestLogging)

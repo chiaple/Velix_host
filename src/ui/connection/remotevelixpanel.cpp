@@ -1,5 +1,6 @@
 #include "ui/connection/remotevelixpanel.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -32,6 +33,37 @@ QJsonObject diffObject(const QJsonObject &current, const QJsonObject &baseline)
             patch.insert(it.key(), it.value());
     }
     return patch;
+}
+
+QString selectedPortOf(const QComboBox *box)
+{
+    const int idx = box->findText(box->currentText());
+    return idx >= 0 ? box->itemData(idx).toString() : box->currentText().trimmed();
+}
+
+void fillPortCombo(QComboBox *box, const QJsonArray &ports, const QString &preferred)
+{
+    const QSignalBlocker blocker(box);
+    box->clear();
+    for (const QJsonValue &v : ports) {
+        const QJsonObject p = v.toObject();
+        box->addItem(p.value(QStringLiteral("label")).toString(),
+                     p.value(QStringLiteral("port")).toString());
+    }
+    const int idx = box->findData(preferred);
+    if (idx >= 0)
+        box->setCurrentIndex(idx);
+    else if (!preferred.isEmpty())
+        box->setEditText(preferred);
+    else if (box->count() > 0)
+        box->setCurrentIndex(0);
+}
+
+void populateCanBitrates(QComboBox *box, int fallback = 500)
+{
+    for (int kbps : {10, 20, 50, 100, 125, 250, 500, 800, 1000})
+        box->addItem(QStringLiteral("%1 kbps").arg(kbps), kbps);
+    selectByData(box, fallback);
 }
 
 } // namespace
@@ -286,7 +318,308 @@ void RemoteVelixPanel::buildRemoteDeviceSection()
     }
     m_remoteParamStack->addWidget(m_mqttPage);
 
-    // 7. 其余桌面专用连接方式（Modbus / CAN / J-Link / SSH / 模拟数据等）
+    // 7. Modbus（RTU / TCP）参数页
+    m_modbusPage = new QWidget(m_remoteParamStack);
+    {
+        auto *vbox = new QVBoxLayout(m_modbusPage);
+        vbox->setContentsMargins(0, 0, 0, 0);
+        vbox->setSpacing(6);
+
+        auto *topRow = new QHBoxLayout;
+        topRow->setSpacing(8);
+        m_remoteModbusMode = new QComboBox(m_modbusPage);
+        m_remoteModbusMode->setObjectName(QStringLiteral("remoteModbusMode"));
+        m_remoteModbusMode->addItem(tr("Modbus RTU（串口）"), QStringLiteral("rtu"));
+        m_remoteModbusMode->addItem(tr("Modbus TCP（网口）"), QStringLiteral("tcp"));
+
+        m_remoteModbusSlave = new QSpinBox(m_modbusPage);
+        m_remoteModbusSlave->setObjectName(QStringLiteral("remoteModbusSlave"));
+        m_remoteModbusSlave->setRange(0, 255);
+        m_remoteModbusSlave->setValue(1);
+
+        m_remoteModbusBase = new QComboBox(m_modbusPage);
+        m_remoteModbusBase->setObjectName(QStringLiteral("remoteModbusBase"));
+        m_remoteModbusBase->addItem(tr("零基（0 起）"), 0);
+        m_remoteModbusBase->addItem(tr("一基（1 起）"), 1);
+
+        topRow->addWidget(new QLabel(tr("模式"), m_modbusPage));
+        topRow->addWidget(m_remoteModbusMode);
+        topRow->addWidget(new QLabel(tr("从站"), m_modbusPage));
+        topRow->addWidget(m_remoteModbusSlave);
+        topRow->addWidget(new QLabel(tr("寻址"), m_modbusPage));
+        topRow->addWidget(m_remoteModbusBase);
+        topRow->addStretch(1);
+        vbox->addLayout(topRow);
+
+        // RTU 串口参数
+        m_remoteModbusRtuBox = new QWidget(m_modbusPage);
+        {
+            auto *grid = new QGridLayout(m_remoteModbusRtuBox);
+            grid->setContentsMargins(0, 0, 0, 0);
+            grid->setHorizontalSpacing(8);
+            grid->setVerticalSpacing(6);
+
+            m_remoteModbusPort = new QComboBox(m_remoteModbusRtuBox);
+            m_remoteModbusPort->setObjectName(QStringLiteral("remoteModbusPort"));
+            m_remoteModbusPort->setEditable(true);
+            m_remoteModbusPort->setInsertPolicy(QComboBox::NoInsert);
+            m_remoteModbusPort->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+
+            m_remoteModbusBaud = new QComboBox(m_remoteModbusRtuBox);
+            m_remoteModbusBaud->setObjectName(QStringLiteral("remoteModbusBaud"));
+            m_remoteModbusBaud->setEditable(true);
+            m_remoteModbusBaud->addItems({"9600", "19200", "38400", "57600", "115200", "256000", "460800", "921600"});
+
+            m_remoteModbusParity = new QComboBox(m_remoteModbusRtuBox);
+            m_remoteModbusParity->addItem(tr("无 (N)"), QStringLiteral("N"));
+            m_remoteModbusParity->addItem(tr("偶 (E)"), QStringLiteral("E"));
+            m_remoteModbusParity->addItem(tr("奇 (O)"), QStringLiteral("O"));
+
+            m_remoteModbusStopBits = new QComboBox(m_remoteModbusRtuBox);
+            m_remoteModbusStopBits->addItem(QStringLiteral("1"), 1);
+            m_remoteModbusStopBits->addItem(QStringLiteral("2"), 2);
+
+            grid->addWidget(new QLabel(tr("串口"), m_remoteModbusRtuBox), 0, 0);
+            grid->addWidget(m_remoteModbusPort, 0, 1);
+            grid->addWidget(new QLabel(tr("波特率"), m_remoteModbusRtuBox), 0, 2);
+            grid->addWidget(m_remoteModbusBaud, 0, 3);
+            grid->addWidget(new QLabel(tr("校验"), m_remoteModbusRtuBox), 0, 4);
+            grid->addWidget(m_remoteModbusParity, 0, 5);
+            grid->addWidget(new QLabel(tr("停止位"), m_remoteModbusRtuBox), 0, 6);
+            grid->addWidget(m_remoteModbusStopBits, 0, 7);
+            grid->setColumnStretch(1, 1);
+        }
+        vbox->addWidget(m_remoteModbusRtuBox);
+
+        // TCP 参数
+        m_remoteModbusTcpBox = new QWidget(m_modbusPage);
+        {
+            auto *row = new QHBoxLayout(m_remoteModbusTcpBox);
+            row->setContentsMargins(0, 0, 0, 0);
+            row->setSpacing(8);
+            m_remoteModbusHost = new QLineEdit(QStringLiteral("127.0.0.1"), m_remoteModbusTcpBox);
+            m_remoteModbusHost->setObjectName(QStringLiteral("remoteModbusHost"));
+            m_remoteModbusTcpPort = new QSpinBox(m_remoteModbusTcpBox);
+            m_remoteModbusTcpPort->setObjectName(QStringLiteral("remoteModbusTcpPort"));
+            m_remoteModbusTcpPort->setRange(1, 65535);
+            m_remoteModbusTcpPort->setValue(502);
+            row->addWidget(new QLabel(tr("主机"), m_remoteModbusTcpBox));
+            row->addWidget(m_remoteModbusHost, 1);
+            row->addWidget(new QLabel(tr("端口"), m_remoteModbusTcpBox));
+            row->addWidget(m_remoteModbusTcpPort);
+        }
+        vbox->addWidget(m_remoteModbusTcpBox);
+
+        auto *timingRow = new QHBoxLayout;
+        timingRow->setSpacing(8);
+        m_remoteModbusInterval = new QSpinBox(m_modbusPage);
+        m_remoteModbusInterval->setObjectName(QStringLiteral("remoteModbusInterval"));
+        m_remoteModbusInterval->setRange(10, 3600000);
+        m_remoteModbusInterval->setSuffix(tr(" ms"));
+        m_remoteModbusInterval->setValue(100);
+
+        m_remoteModbusTimeout = new QSpinBox(m_modbusPage);
+        m_remoteModbusTimeout->setObjectName(QStringLiteral("remoteModbusTimeout"));
+        m_remoteModbusTimeout->setRange(20, 60000);
+        m_remoteModbusTimeout->setSuffix(tr(" ms"));
+        m_remoteModbusTimeout->setValue(500);
+
+        timingRow->addWidget(new QLabel(tr("轮询间隔"), m_modbusPage));
+        timingRow->addWidget(m_remoteModbusInterval);
+        timingRow->addWidget(new QLabel(tr("超时"), m_modbusPage));
+        timingRow->addWidget(m_remoteModbusTimeout);
+        timingRow->addStretch(1);
+        vbox->addLayout(timingRow);
+
+        updateRemoteModbusModeUi();
+    }
+    m_remoteParamStack->addWidget(m_modbusPage);
+
+    // 8. SSH 参数页
+    m_sshPage = new QWidget(m_remoteParamStack);
+    {
+        auto *row = new QHBoxLayout(m_sshPage);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(8);
+        m_remoteSshHost = new QLineEdit(m_sshPage);
+        m_remoteSshHost->setObjectName(QStringLiteral("remoteSshHost"));
+        m_remoteSshPort = new QSpinBox(m_sshPage);
+        m_remoteSshPort->setObjectName(QStringLiteral("remoteSshPort"));
+        m_remoteSshPort->setRange(1, 65535);
+        m_remoteSshPort->setValue(22);
+        m_remoteSshUser = new QLineEdit(m_sshPage);
+        m_remoteSshUser->setObjectName(QStringLiteral("remoteSshUser"));
+        row->addWidget(new QLabel(tr("主机"), m_sshPage));
+        row->addWidget(m_remoteSshHost, 2);
+        row->addWidget(new QLabel(tr("端口"), m_sshPage));
+        row->addWidget(m_remoteSshPort);
+        row->addWidget(new QLabel(tr("用户"), m_sshPage));
+        row->addWidget(m_remoteSshUser, 1);
+    }
+    m_remoteParamStack->addWidget(m_sshPage);
+
+    // 9. CAN (SLCAN) 参数页
+    m_canPage = new QWidget(m_remoteParamStack);
+    {
+        auto *grid = new QGridLayout(m_canPage);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(8);
+        grid->setVerticalSpacing(6);
+        m_remoteCanPort = new QComboBox(m_canPage);
+        m_remoteCanPort->setEditable(true);
+        m_remoteCanPort->setInsertPolicy(QComboBox::NoInsert);
+        m_remoteCanSerialBaud = new QComboBox(m_canPage);
+        m_remoteCanSerialBaud->setEditable(true);
+        m_remoteCanSerialBaud->addItems({"115200", "460800", "921600", "1000000", "2000000"});
+        m_remoteCanBitrate = new QComboBox(m_canPage);
+        populateCanBitrates(m_remoteCanBitrate, 500);
+        m_remoteCanListenOnly = new QCheckBox(tr("只听模式"), m_canPage);
+        m_remoteCanShowFrames = new QCheckBox(tr("终端显示帧"), m_canPage);
+        grid->addWidget(new QLabel(tr("串口"), m_canPage), 0, 0);
+        grid->addWidget(m_remoteCanPort, 0, 1);
+        grid->addWidget(new QLabel(tr("串口波特率"), m_canPage), 0, 2);
+        grid->addWidget(m_remoteCanSerialBaud, 0, 3);
+        grid->addWidget(new QLabel(tr("CAN 波特率"), m_canPage), 1, 0);
+        grid->addWidget(m_remoteCanBitrate, 1, 1);
+        grid->addWidget(m_remoteCanListenOnly, 1, 2);
+        grid->addWidget(m_remoteCanShowFrames, 1, 3);
+        grid->setColumnStretch(1, 1);
+    }
+    m_remoteParamStack->addWidget(m_canPage);
+
+    // 10. CAN 总线 参数页
+    m_canBusPage = new QWidget(m_remoteParamStack);
+    {
+        auto *grid = new QGridLayout(m_canBusPage);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(8);
+        grid->setVerticalSpacing(6);
+        m_remoteCanBusPlugin = new QLineEdit(m_canBusPage);
+        m_remoteCanBusInterface = new QLineEdit(m_canBusPage);
+        m_remoteCanBusBitrate = new QComboBox(m_canBusPage);
+        populateCanBitrates(m_remoteCanBusBitrate, 500);
+        m_remoteCanBusFd = new QCheckBox(tr("CAN FD"), m_canBusPage);
+        m_remoteCanBusDataBitrate = new QComboBox(m_canBusPage);
+        for (int kbps : {500, 1000, 2000, 4000, 5000})
+            m_remoteCanBusDataBitrate->addItem(QStringLiteral("%1 kbps").arg(kbps), kbps);
+        selectByData(m_remoteCanBusDataBitrate, 2000);
+        m_remoteCanBusListenOnly = new QCheckBox(tr("只听模式"), m_canBusPage);
+        m_remoteCanBusShowFrames = new QCheckBox(tr("终端显示帧"), m_canBusPage);
+        grid->addWidget(new QLabel(tr("驱动"), m_canBusPage), 0, 0);
+        grid->addWidget(m_remoteCanBusPlugin, 0, 1);
+        grid->addWidget(new QLabel(tr("接口"), m_canBusPage), 0, 2);
+        grid->addWidget(m_remoteCanBusInterface, 0, 3);
+        grid->addWidget(new QLabel(tr("波特率"), m_canBusPage), 1, 0);
+        grid->addWidget(m_remoteCanBusBitrate, 1, 1);
+        grid->addWidget(m_remoteCanBusFd, 1, 2);
+        grid->addWidget(m_remoteCanBusDataBitrate, 1, 3);
+        grid->addWidget(m_remoteCanBusListenOnly, 2, 0, 1, 2);
+        grid->addWidget(m_remoteCanBusShowFrames, 2, 2, 1, 2);
+        grid->setColumnStretch(1, 1);
+        grid->setColumnStretch(3, 1);
+    }
+    m_remoteParamStack->addWidget(m_canBusPage);
+
+    // 11. J-Link RTT 参数页
+    m_rttPage = new QWidget(m_remoteParamStack);
+    {
+        auto *grid = new QGridLayout(m_rttPage);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(8);
+        grid->setVerticalSpacing(6);
+        m_remoteRttDevice = new QLineEdit(m_rttPage);
+        m_remoteRttDevice->setObjectName(QStringLiteral("remoteRttDevice"));
+        m_remoteRttInterface = new QComboBox(m_rttPage);
+        m_remoteRttInterface->addItem(QStringLiteral("SWD"), true);
+        m_remoteRttInterface->addItem(QStringLiteral("JTAG"), false);
+        m_remoteRttSpeed = new QSpinBox(m_rttPage);
+        m_remoteRttSpeed->setRange(5, 100000);
+        m_remoteRttSpeed->setSuffix(QStringLiteral(" kHz"));
+        m_remoteRttSpeed->setValue(4000);
+        m_remoteRttSerial = new QLineEdit(m_rttPage);
+        m_remoteRttControlBlock = new QLineEdit(m_rttPage);
+        m_remoteRttUpBuffer = new QSpinBox(m_rttPage);
+        m_remoteRttUpBuffer->setRange(0, 31);
+        grid->addWidget(new QLabel(tr("芯片"), m_rttPage), 0, 0);
+        grid->addWidget(m_remoteRttDevice, 0, 1);
+        grid->addWidget(new QLabel(tr("接口"), m_rttPage), 0, 2);
+        grid->addWidget(m_remoteRttInterface, 0, 3);
+        grid->addWidget(new QLabel(tr("速度"), m_rttPage), 0, 4);
+        grid->addWidget(m_remoteRttSpeed, 0, 5);
+        grid->addWidget(new QLabel(tr("序列号"), m_rttPage), 1, 0);
+        grid->addWidget(m_remoteRttSerial, 1, 1);
+        grid->addWidget(new QLabel(tr("控制块"), m_rttPage), 1, 2);
+        grid->addWidget(m_remoteRttControlBlock, 1, 3);
+        grid->addWidget(new QLabel(tr("通道"), m_rttPage), 1, 4);
+        grid->addWidget(m_remoteRttUpBuffer, 1, 5);
+        grid->setColumnStretch(1, 1);
+    }
+    m_remoteParamStack->addWidget(m_rttPage);
+
+    // 12. 内存变量 参数页
+    m_memoryPage = new QWidget(m_remoteParamStack);
+    {
+        auto *grid = new QGridLayout(m_memoryPage);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(8);
+        grid->setVerticalSpacing(6);
+        m_remoteMemDevice = new QLineEdit(m_memoryPage);
+        m_remoteMemInterface = new QComboBox(m_memoryPage);
+        m_remoteMemInterface->addItem(QStringLiteral("SWD"), true);
+        m_remoteMemInterface->addItem(QStringLiteral("JTAG"), false);
+        m_remoteMemSpeed = new QSpinBox(m_memoryPage);
+        m_remoteMemSpeed->setRange(5, 100000);
+        m_remoteMemSpeed->setSuffix(QStringLiteral(" kHz"));
+        m_remoteMemSpeed->setValue(4000);
+        m_remoteMemSerial = new QLineEdit(m_memoryPage);
+        m_remoteMemInterval = new QSpinBox(m_memoryPage);
+        m_remoteMemInterval->setRange(1, 60000);
+        m_remoteMemInterval->setSuffix(tr(" ms"));
+        m_remoteMemInterval->setValue(10);
+        grid->addWidget(new QLabel(tr("芯片"), m_memoryPage), 0, 0);
+        grid->addWidget(m_remoteMemDevice, 0, 1);
+        grid->addWidget(new QLabel(tr("接口"), m_memoryPage), 0, 2);
+        grid->addWidget(m_remoteMemInterface, 0, 3);
+        grid->addWidget(new QLabel(tr("速度"), m_memoryPage), 1, 0);
+        grid->addWidget(m_remoteMemSpeed, 1, 1);
+        grid->addWidget(new QLabel(tr("序列号"), m_memoryPage), 1, 2);
+        grid->addWidget(m_remoteMemSerial, 1, 3);
+        grid->addWidget(new QLabel(tr("采样间隔"), m_memoryPage), 1, 4);
+        grid->addWidget(m_remoteMemInterval, 1, 5);
+        grid->setColumnStretch(1, 1);
+    }
+    m_remoteParamStack->addWidget(m_memoryPage);
+
+    // 13. 测试数据（Simulated）参数页
+    m_simulatedPage = new QWidget(m_remoteParamStack);
+    {
+        auto *grid = new QGridLayout(m_simulatedPage);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(8);
+        grid->setVerticalSpacing(6);
+        m_remoteSimPerf = new QCheckBox(tr("性能压测"), m_simulatedPage);
+        m_remoteSimRate = new QSpinBox(m_simulatedPage);
+        m_remoteSimRate->setRange(100, 100000);
+        m_remoteSimRate->setSuffix(tr(" 帧/s"));
+        m_remoteSimRate->setValue(5000);
+        m_remoteSimChannels = new QSpinBox(m_simulatedPage);
+        m_remoteSimChannels->setRange(1, 64);
+        m_remoteSimChannels->setValue(8);
+        m_remoteSimArray = new QCheckBox(tr("数组"), m_simulatedPage);
+        m_remoteSimImage = new QCheckBox(tr("图像"), m_simulatedPage);
+        m_remoteSimFreq = new QCheckBox(tr("扫频"), m_simulatedPage);
+        grid->addWidget(m_remoteSimPerf, 0, 0);
+        grid->addWidget(new QLabel(tr("速率"), m_simulatedPage), 0, 1);
+        grid->addWidget(m_remoteSimRate, 0, 2);
+        grid->addWidget(new QLabel(tr("通道数"), m_simulatedPage), 0, 3);
+        grid->addWidget(m_remoteSimChannels, 0, 4);
+        grid->addWidget(m_remoteSimArray, 1, 0);
+        grid->addWidget(m_remoteSimImage, 1, 1, 1, 2);
+        grid->addWidget(m_remoteSimFreq, 1, 3, 1, 2);
+    }
+    m_remoteParamStack->addWidget(m_simulatedPage);
+
+    // 14. 依赖远端本地文件或只读数据源（如回放、CSV）
     m_fallbackPage = new QWidget(m_remoteParamStack);
     {
         auto *row = new QHBoxLayout(m_fallbackPage);
@@ -343,6 +676,62 @@ void RemoteVelixPanel::buildRemoteDeviceSection()
     connect(m_remoteMqttPort, &QSpinBox::valueChanged, this, markDirty);
     connect(m_remoteMqttSub, &QLineEdit::textEdited, this, markDirty);
     connect(m_remoteMqttPub, &QLineEdit::textEdited, this, markDirty);
+
+    connect(m_remoteModbusMode, &QComboBox::activated, this, [this, markDirty](int) {
+        updateRemoteModbusModeUi();
+        markDirty();
+    });
+    connect(m_remoteModbusPort, &QComboBox::currentTextChanged, this, markDirty);
+    connect(m_remoteModbusBaud, &QComboBox::currentTextChanged, this, markDirty);
+    connect(m_remoteModbusParity, &QComboBox::activated, this, markDirty);
+    connect(m_remoteModbusStopBits, &QComboBox::activated, this, markDirty);
+    connect(m_remoteModbusHost, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteModbusTcpPort, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteModbusSlave, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteModbusInterval, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteModbusTimeout, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteModbusBase, &QComboBox::activated, this, markDirty);
+
+    connect(m_remoteSshHost, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteSshPort, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteSshUser, &QLineEdit::textEdited, this, markDirty);
+
+    connect(m_remoteCanPort, &QComboBox::currentTextChanged, this, markDirty);
+    connect(m_remoteCanSerialBaud, &QComboBox::currentTextChanged, this, markDirty);
+    connect(m_remoteCanBitrate, &QComboBox::activated, this, markDirty);
+    connect(m_remoteCanListenOnly, &QCheckBox::toggled, this, markDirty);
+    connect(m_remoteCanShowFrames, &QCheckBox::toggled, this, markDirty);
+
+    connect(m_remoteCanBusPlugin, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteCanBusInterface, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteCanBusBitrate, &QComboBox::activated, this, markDirty);
+    connect(m_remoteCanBusFd, &QCheckBox::toggled, this, [this, markDirty](bool on) {
+        m_remoteCanBusDataBitrate->setEnabled(on && m_remoteWritable && !m_remotePending);
+        markDirty();
+    });
+    connect(m_remoteCanBusDataBitrate, &QComboBox::activated, this, markDirty);
+    connect(m_remoteCanBusListenOnly, &QCheckBox::toggled, this, markDirty);
+    connect(m_remoteCanBusShowFrames, &QCheckBox::toggled, this, markDirty);
+
+    connect(m_remoteRttDevice, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteRttInterface, &QComboBox::activated, this, markDirty);
+    connect(m_remoteRttSpeed, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteRttSerial, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteRttControlBlock, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteRttUpBuffer, &QSpinBox::valueChanged, this, markDirty);
+
+    connect(m_remoteMemDevice, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteMemInterface, &QComboBox::activated, this, markDirty);
+    connect(m_remoteMemSpeed, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteMemSerial, &QLineEdit::textEdited, this, markDirty);
+    connect(m_remoteMemInterval, &QSpinBox::valueChanged, this, markDirty);
+
+    connect(m_remoteSimPerf, &QCheckBox::toggled, this, markDirty);
+    connect(m_remoteSimRate, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteSimChannels, &QSpinBox::valueChanged, this, markDirty);
+    connect(m_remoteSimArray, &QCheckBox::toggled, this, markDirty);
+    connect(m_remoteSimImage, &QCheckBox::toggled, this, markDirty);
+    connect(m_remoteSimFreq, &QCheckBox::toggled, this, markDirty);
 }
 
 DataSource *RemoteVelixPanel::source() const
@@ -439,6 +828,20 @@ void RemoteVelixPanel::selectRemoteParamPage(const QString &kind)
         target = m_wsPage;
     else if (kind == QLatin1String("mqtt"))
         target = m_mqttPage;
+    else if (kind == QLatin1String("modbus"))
+        target = m_modbusPage;
+    else if (kind == QLatin1String("ssh"))
+        target = m_sshPage;
+    else if (kind == QLatin1String("can"))
+        target = m_canPage;
+    else if (kind == QLatin1String("canbus"))
+        target = m_canBusPage;
+    else if (kind == QLatin1String("rtt"))
+        target = m_rttPage;
+    else if (kind == QLatin1String("memory"))
+        target = m_memoryPage;
+    else if (kind == QLatin1String("simulated"))
+        target = m_simulatedPage;
 
     const int targetIndex = m_remoteParamStack->indexOf(target);
     const bool changed = m_remoteParamStack->currentIndex() != targetIndex;
@@ -452,28 +855,18 @@ void RemoteVelixPanel::selectRemoteParamPage(const QString &kind)
         emit layoutSizeChanged();
 }
 
-QString RemoteVelixPanel::selectedRemoteSerialPort() const
+void RemoteVelixPanel::updateRemoteModbusModeUi()
 {
-    const int idx = m_remoteSerialPort->findText(m_remoteSerialPort->currentText());
-    return idx >= 0 ? m_remoteSerialPort->itemData(idx).toString() : m_remoteSerialPort->currentText().trimmed();
+    const bool tcp = (m_remoteModbusMode->currentData().toString() == QLatin1String("tcp"));
+    m_remoteModbusRtuBox->setVisible(!tcp);
+    m_remoteModbusTcpBox->setVisible(tcp);
+    m_remoteParamStack->adjustSize();
+    emit layoutSizeChanged();
 }
 
 void RemoteVelixPanel::fillRemoteSerialPorts(const QJsonArray &ports, const QString &preferred)
 {
-    const QSignalBlocker blocker(m_remoteSerialPort);
-    m_remoteSerialPort->clear();
-    for (const QJsonValue &v : ports) {
-        const QJsonObject p = v.toObject();
-        m_remoteSerialPort->addItem(p.value(QStringLiteral("label")).toString(),
-                                    p.value(QStringLiteral("port")).toString());
-    }
-    const int idx = m_remoteSerialPort->findData(preferred);
-    if (idx >= 0)
-        m_remoteSerialPort->setCurrentIndex(idx);
-    else if (!preferred.isEmpty())
-        m_remoteSerialPort->setEditText(preferred);
-    else if (m_remoteSerialPort->count() > 0)
-        m_remoteSerialPort->setCurrentIndex(0);
+    fillPortCombo(m_remoteSerialPort, ports, preferred);
 }
 
 void RemoteVelixPanel::loadRemoteKindParams(const QString &kind, const QJsonObject &settings)
@@ -506,6 +899,60 @@ void RemoteVelixPanel::loadRemoteKindParams(const QString &kind, const QJsonObje
         m_remoteMqttPort->setValue(qBound(1, settings.value(QStringLiteral("port")).toInt(1883), 65535));
         m_remoteMqttSub->setText(settings.value(QStringLiteral("subscribe")).toString());
         m_remoteMqttPub->setText(settings.value(QStringLiteral("publish")).toString());
+    } else if (kind == QLatin1String("modbus")) {
+        const QString mode = settings.value(QStringLiteral("mode")).toString() == QLatin1String("tcp")
+                                 ? QStringLiteral("tcp") : QStringLiteral("rtu");
+        selectByData(m_remoteModbusMode, mode);
+        updateRemoteModbusModeUi();
+        fillPortCombo(m_remoteModbusPort, m_remoteSerialPorts, settings.value(QStringLiteral("port")).toString());
+        m_remoteModbusBaud->setCurrentText(QString::number(settings.value(QStringLiteral("baudRate")).toInt(9600)));
+        const QJsonObject ser = settings.value(QStringLiteral("serial")).toObject();
+        selectByData(m_remoteModbusParity, ser.value(QStringLiteral("parity")).toString(QStringLiteral("N")));
+        selectByData(m_remoteModbusStopBits, ser.value(QStringLiteral("stopBits")).toInt(1) == 2 ? 2 : 1);
+        m_remoteModbusHost->setText(settings.value(QStringLiteral("host")).toString(QStringLiteral("127.0.0.1")));
+        m_remoteModbusTcpPort->setValue(qBound(1, settings.value(QStringLiteral("tcpPort")).toInt(502), 65535));
+        m_remoteModbusSlave->setValue(qBound(0, settings.value(QStringLiteral("slave")).toInt(1), 255));
+        m_remoteModbusInterval->setValue(qBound(10, settings.value(QStringLiteral("intervalMs")).toInt(100), 3600000));
+        m_remoteModbusTimeout->setValue(qBound(20, settings.value(QStringLiteral("timeoutMs")).toInt(500), 60000));
+        selectByData(m_remoteModbusBase, settings.value(QStringLiteral("addressBase")).toInt(0) == 1 ? 1 : 0);
+    } else if (kind == QLatin1String("ssh")) {
+        m_remoteSshHost->setText(settings.value(QStringLiteral("host")).toString());
+        m_remoteSshPort->setValue(qBound(1, settings.value(QStringLiteral("port")).toInt(22), 65535));
+        m_remoteSshUser->setText(settings.value(QStringLiteral("user")).toString());
+    } else if (kind == QLatin1String("can")) {
+        fillPortCombo(m_remoteCanPort, m_remoteSerialPorts, settings.value(QStringLiteral("port")).toString());
+        m_remoteCanSerialBaud->setCurrentText(QString::number(settings.value(QStringLiteral("serialBaud")).toInt(115200)));
+        selectByData(m_remoteCanBitrate, settings.value(QStringLiteral("bitrate")).toInt(500));
+        m_remoteCanListenOnly->setChecked(settings.value(QStringLiteral("listenOnly")).toBool(false));
+        m_remoteCanShowFrames->setChecked(settings.value(QStringLiteral("showFrames")).toBool(false));
+    } else if (kind == QLatin1String("canbus")) {
+        m_remoteCanBusPlugin->setText(settings.value(QStringLiteral("plugin")).toString());
+        m_remoteCanBusInterface->setText(settings.value(QStringLiteral("interface")).toString());
+        selectByData(m_remoteCanBusBitrate, settings.value(QStringLiteral("bitrate")).toInt(500));
+        m_remoteCanBusFd->setChecked(settings.value(QStringLiteral("canFd")).toBool(false));
+        selectByData(m_remoteCanBusDataBitrate, settings.value(QStringLiteral("dataBitrate")).toInt(2000));
+        m_remoteCanBusListenOnly->setChecked(settings.value(QStringLiteral("listenOnly")).toBool(false));
+        m_remoteCanBusShowFrames->setChecked(settings.value(QStringLiteral("showFrames")).toBool(false));
+    } else if (kind == QLatin1String("rtt")) {
+        m_remoteRttDevice->setText(settings.value(QStringLiteral("device")).toString());
+        selectByData(m_remoteRttInterface, settings.value(QStringLiteral("interface")).toString() != QLatin1String("jtag"));
+        m_remoteRttSpeed->setValue(qBound(5, settings.value(QStringLiteral("speedKHz")).toInt(4000), 100000));
+        m_remoteRttSerial->setText(settings.value(QStringLiteral("serialNumber")).toString());
+        m_remoteRttControlBlock->setText(settings.value(QStringLiteral("controlBlock")).toString());
+        m_remoteRttUpBuffer->setValue(qBound(0, settings.value(QStringLiteral("upBuffer")).toInt(0), 31));
+    } else if (kind == QLatin1String("memory")) {
+        m_remoteMemDevice->setText(settings.value(QStringLiteral("device")).toString());
+        selectByData(m_remoteMemInterface, settings.value(QStringLiteral("interface")).toString() != QLatin1String("jtag"));
+        m_remoteMemSpeed->setValue(qBound(5, settings.value(QStringLiteral("speedKHz")).toInt(4000), 100000));
+        m_remoteMemSerial->setText(settings.value(QStringLiteral("serialNumber")).toString());
+        m_remoteMemInterval->setValue(qBound(1, settings.value(QStringLiteral("intervalMs")).toInt(10), 60000));
+    } else if (kind == QLatin1String("simulated")) {
+        m_remoteSimPerf->setChecked(settings.value(QStringLiteral("performance")).toBool(false));
+        m_remoteSimRate->setValue(qBound(100, settings.value(QStringLiteral("performanceRate")).toInt(5000), 100000));
+        m_remoteSimChannels->setValue(qBound(1, settings.value(QStringLiteral("performanceChannels")).toInt(8), 64));
+        m_remoteSimArray->setChecked(settings.value(QStringLiteral("array")).toBool(false));
+        m_remoteSimImage->setChecked(settings.value(QStringLiteral("image")).toBool(false));
+        m_remoteSimFreq->setChecked(settings.value(QStringLiteral("frequencyResponse")).toBool(false));
     } else {
         const QString remoteBrief = (kind == m_remoteConnection.value(QStringLiteral("currentKind")).toString())
                                         ? m_remoteConnection.value(QStringLiteral("brief")).toString()
@@ -520,7 +967,7 @@ QJsonObject RemoteVelixPanel::collectRemoteKindParams(const QString &kind) const
 {
     if (kind == QLatin1String("serial")) {
         return {
-            {QStringLiteral("port"), selectedRemoteSerialPort()},
+            {QStringLiteral("port"), selectedPortOf(m_remoteSerialPort)},
             {QStringLiteral("baud"), m_remoteSerialBaud->currentText().trimmed()},
             {QStringLiteral("options"), QJsonObject{
                 {QStringLiteral("dataBits"), m_remoteSerialDataBits->currentData().toInt()},
@@ -559,6 +1006,86 @@ QJsonObject RemoteVelixPanel::collectRemoteKindParams(const QString &kind) const
             {QStringLiteral("publish"), m_remoteMqttPub->text().trimmed()},
         };
     }
+    if (kind == QLatin1String("modbus")) {
+        QJsonObject serial = m_remotePanelSettings.value(QStringLiteral("modbus")).toObject()
+                                 .value(QStringLiteral("serial")).toObject();
+        serial.insert(QStringLiteral("parity"), m_remoteModbusParity->currentData().toString());
+        serial.insert(QStringLiteral("stopBits"), m_remoteModbusStopBits->currentData().toInt());
+        bool ok = false;
+        const int baud = m_remoteModbusBaud->currentText().trimmed().toInt(&ok);
+        return {
+            {QStringLiteral("mode"), m_remoteModbusMode->currentData().toString()},
+            {QStringLiteral("port"), selectedPortOf(m_remoteModbusPort)},
+            {QStringLiteral("baudRate"), ok && baud > 0 ? baud : 9600},
+            {QStringLiteral("serial"), serial},
+            {QStringLiteral("host"), m_remoteModbusHost->text().trimmed()},
+            {QStringLiteral("tcpPort"), m_remoteModbusTcpPort->value()},
+            {QStringLiteral("slave"), m_remoteModbusSlave->value()},
+            {QStringLiteral("addressBase"), m_remoteModbusBase->currentData().toInt()},
+            {QStringLiteral("intervalMs"), m_remoteModbusInterval->value()},
+            {QStringLiteral("timeoutMs"), m_remoteModbusTimeout->value()},
+        };
+    }
+    if (kind == QLatin1String("ssh")) {
+        return {
+            {QStringLiteral("host"), m_remoteSshHost->text().trimmed()},
+            {QStringLiteral("port"), m_remoteSshPort->value()},
+            {QStringLiteral("user"), m_remoteSshUser->text().trimmed()},
+        };
+    }
+    if (kind == QLatin1String("can")) {
+        bool ok = false;
+        const int serialBaud = m_remoteCanSerialBaud->currentText().trimmed().toInt(&ok);
+        return {
+            {QStringLiteral("port"), selectedPortOf(m_remoteCanPort)},
+            {QStringLiteral("serialBaud"), ok && serialBaud > 0 ? serialBaud : 115200},
+            {QStringLiteral("bitrate"), m_remoteCanBitrate->currentData().toInt()},
+            {QStringLiteral("listenOnly"), m_remoteCanListenOnly->isChecked()},
+            {QStringLiteral("showFrames"), m_remoteCanShowFrames->isChecked()},
+        };
+    }
+    if (kind == QLatin1String("canbus")) {
+        return {
+            {QStringLiteral("plugin"), m_remoteCanBusPlugin->text().trimmed()},
+            {QStringLiteral("interface"), m_remoteCanBusInterface->text().trimmed()},
+            {QStringLiteral("bitrate"), m_remoteCanBusBitrate->currentData().toInt()},
+            {QStringLiteral("canFd"), m_remoteCanBusFd->isChecked()},
+            {QStringLiteral("dataBitrate"), m_remoteCanBusDataBitrate->currentData().toInt()},
+            {QStringLiteral("listenOnly"), m_remoteCanBusListenOnly->isChecked()},
+            {QStringLiteral("showFrames"), m_remoteCanBusShowFrames->isChecked()},
+        };
+    }
+    if (kind == QLatin1String("rtt")) {
+        return {
+            {QStringLiteral("device"), m_remoteRttDevice->text().trimmed()},
+            {QStringLiteral("interface"), m_remoteRttInterface->currentData().toBool()
+                                              ? QStringLiteral("swd") : QStringLiteral("jtag")},
+            {QStringLiteral("speedKHz"), m_remoteRttSpeed->value()},
+            {QStringLiteral("serialNumber"), m_remoteRttSerial->text().trimmed()},
+            {QStringLiteral("controlBlock"), m_remoteRttControlBlock->text().trimmed()},
+            {QStringLiteral("upBuffer"), m_remoteRttUpBuffer->value()},
+        };
+    }
+    if (kind == QLatin1String("memory")) {
+        return {
+            {QStringLiteral("device"), m_remoteMemDevice->text().trimmed()},
+            {QStringLiteral("interface"), m_remoteMemInterface->currentData().toBool()
+                                              ? QStringLiteral("swd") : QStringLiteral("jtag")},
+            {QStringLiteral("speedKHz"), m_remoteMemSpeed->value()},
+            {QStringLiteral("serialNumber"), m_remoteMemSerial->text().trimmed()},
+            {QStringLiteral("intervalMs"), m_remoteMemInterval->value()},
+        };
+    }
+    if (kind == QLatin1String("simulated")) {
+        return {
+            {QStringLiteral("performance"), m_remoteSimPerf->isChecked()},
+            {QStringLiteral("performanceRate"), m_remoteSimRate->value()},
+            {QStringLiteral("performanceChannels"), m_remoteSimChannels->value()},
+            {QStringLiteral("array"), m_remoteSimArray->isChecked()},
+            {QStringLiteral("image"), m_remoteSimImage->isChecked()},
+            {QStringLiteral("frequencyResponse"), m_remoteSimFreq->isChecked()},
+        };
+    }
     return {};
 }
 
@@ -593,15 +1120,15 @@ void RemoteVelixPanel::handleSnapshot(const QJsonObject &snapshot)
     const QJsonArray ports = connection.value(QStringLiteral("serialPorts")).toArray();
     if (ports != m_remoteSerialPorts || m_remoteConnection.isEmpty()) {
         m_remoteSerialPorts = ports;
-        const QString keepPort = m_remoteDirty
-                                     ? selectedRemoteSerialPort()
-                                     : connection.value(QStringLiteral("panelSettings"))
-                                           .toObject()
-                                           .value(QStringLiteral("serial"))
-                                           .toObject()
-                                           .value(QStringLiteral("port"))
-                                           .toString();
-        fillRemoteSerialPorts(ports, keepPort);
+        const QJsonObject ps = connection.value(QStringLiteral("panelSettings")).toObject();
+        auto portFor = [&](const QString &k, const QComboBox *box) {
+            return (m_remoteDirty && m_remoteKindBox->currentData().toString() == k)
+                       ? selectedPortOf(box)
+                       : ps.value(k).toObject().value(QStringLiteral("port")).toString();
+        };
+        fillPortCombo(m_remoteSerialPort, ports, portFor(QStringLiteral("serial"), m_remoteSerialPort));
+        fillPortCombo(m_remoteModbusPort, ports, portFor(QStringLiteral("modbus"), m_remoteModbusPort));
+        fillPortCombo(m_remoteCanPort, ports, portFor(QStringLiteral("can"), m_remoteCanPort));
     }
 
     // 远端可用连接方式列表
@@ -709,6 +1236,14 @@ void RemoteVelixPanel::refreshRemoteControls()
     m_udpPage->setEnabled(editable && idle);
     m_wsPage->setEnabled(editable && idle);
     m_mqttPage->setEnabled(editable && idle);
+    m_modbusPage->setEnabled(editable && idle);
+    m_sshPage->setEnabled(editable && idle);
+    m_canPage->setEnabled(editable && idle);
+    m_canBusPage->setEnabled(editable && idle);
+    m_remoteCanBusDataBitrate->setEnabled(editable && idle && m_remoteCanBusFd->isChecked());
+    m_rttPage->setEnabled(editable && idle);
+    m_memoryPage->setEnabled(editable && idle);
+    m_simulatedPage->setEnabled(editable && idle);
 }
 
 void RemoteVelixPanel::submitRemoteConnectionToggle()

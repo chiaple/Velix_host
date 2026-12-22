@@ -855,15 +855,11 @@ QJsonObject McpBridgeServer::makeSnapshot(const QUrlQuery &query, QByteArray *bi
 
     QJsonArray commands;
     if (host.commands) {
-        for (int i = 0; i < host.commands->count(); ++i) {
-            const Command &cmd = host.commands->at(i);
-            commands.append(QJsonObject{
-                {QStringLiteral("id"), cmd.id},
-                {QStringLiteral("name"), cmd.name},
-                {QStringLiteral("group"), cmd.group},
-                {QStringLiteral("content"), cmd.content},
-                {QStringLiteral("hex"), cmd.format == Command::Format::Hex},
-            });
+        const QJsonArray full = host.commands->toJson();
+        for (const QJsonValue &v : full) {
+            QJsonObject obj = v.toObject();
+            obj.insert(QStringLiteral("hex"), obj.value(QStringLiteral("format")).toString() == QLatin1String("hex"));
+            commands.append(obj);
         }
     }
 

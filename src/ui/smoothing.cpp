@@ -10,7 +10,6 @@ namespace {
 const char kTimelineKey[] = "smoothing/timeline";
 const char kAxisKey[] = "smoothing/axis";
 const char kMaxFpsKey[] = "display/waveformMaxFps";
-const char kGpuKey[] = "display/waveformGpu";
 
 void set(const char *key, bool on)
 {
@@ -54,18 +53,6 @@ void setWaveformMaxFps(int fps)
         return;
     QSettings().setValue(QLatin1String(kMaxFpsKey), fps);
     emit notifier()->changed();
-}
-
-bool waveformGpu()
-{
-    // 默认关：可通过设置页或 VELIX_WAVEFORM_GPU=1 开启。升级管线改用显卡批次画网格、
-    // RGBA32F 跨度增量上传 + 4x 子采样着色器直接渲染曲线，并对上下叠层做键缓存与脏区域局部上传
-    return QSettings().value(QLatin1String(kGpuKey), false).toBool();
-}
-
-void setWaveformGpu(bool on)
-{
-    QSettings().setValue(QLatin1String(kGpuKey), on);  // 重启后生效，不用通知已经建好的示波器
 }
 
 int frameDivisor(double screenRate, int maxFps)

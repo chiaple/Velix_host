@@ -31,7 +31,7 @@ public:
     // dir 为空：默认目录(本机数据目录下的 ai/conversations)
     explicit ConversationStore(const QString &dir = QString());
 
-    QString directory() const { return m_dir; }
+    QString directory() const;
     QList<ConversationInfo> list() const;  // 最近更新的在前
     bool load(const QString &id, Conversation *out) const;
     bool save(Conversation &conversation);  // 没有 id 时新建；updated 记为现在

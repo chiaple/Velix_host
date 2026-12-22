@@ -11,7 +11,6 @@
 #include <cstring>
 
 #include "ui/columnraster.h"
-#include "ui/smoothing.h"
 
 namespace {
 
@@ -115,18 +114,30 @@ bool WaveformGpuLayer::supportsCurveShader() const
     return m_res && m_res->curveSupported && m_res->curvePipeline != nullptr;
 }
 
+static bool g_gpuRuntimeFailed = false;
+
+void WaveformGpuLayer::markRuntimeFailed()
+{
+    g_gpuRuntimeFailed = true;
+}
+
 bool WaveformGpuLayer::wanted()
 {
-    static const bool decided = [] {
-        const QByteArray forced = qgetenv("VELIX_WAVEFORM_GPU");
-        if (forced == "0")
+    if (g_gpuRuntimeFailed)
+        return false;
+    static const bool supported = [] {
+#ifdef __EMSCRIPTEN__
+        return false;
+#else
+        if (qgetenv("VELIX_WAVEFORM_GPU") != "1")
             return false;
         const QString platform = QGuiApplication::platformName();
         if (platform == QLatin1String("offscreen") || platform == QLatin1String("minimal"))
             return false;
-        return forced == "1" || Smoothing::waveformGpu();
+        return true;
+#endif
     }();
-    return decided;
+    return supported;
 }
 
 void WaveformGpuLayer::initialize(QRhiCommandBuffer *)

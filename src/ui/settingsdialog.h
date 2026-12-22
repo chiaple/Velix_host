@@ -38,6 +38,8 @@ struct SettingsActions
     std::function<QStringList()> pluginErrors;     // 加载不了的插件和原因
     std::function<int()> functionMaxDelay;            // function 最长延时(毫秒，0 = 当场算)
     std::function<void(int)> setFunctionMaxDelay;     // 改了马上生效
+    // 设置用户目录并迁移已有数据与缓存：返回 false 表示失败（error 写原因）；成功但有部分文件跳过时写 warning
+    std::function<bool(const QString &newPath, QString *warning, QString *error)> setUserDirectory;
     std::function<void()> exportConfig;
     std::function<bool()> importConfig;
     std::function<bool()> restoreImport;
@@ -83,9 +85,11 @@ private:
     QCheckBox *m_timelineSmooth = nullptr;  // 「常规」：时间轴平滑
     QCheckBox *m_axisSmooth = nullptr;      // 「常规」：纵轴平滑
     QComboBox *m_waveformFps = nullptr;     // 「常规」：波形最高刷新率
-    QCheckBox *m_waveformGpu = nullptr;     // 「常规」：示波器使用显卡绘制
     QComboBox *m_language = nullptr;        // 「常规」：界面语言
+    QLineEdit *m_userDir = nullptr;         // 「常规」：用户目录（本机数据与缓存根目录）
     QLineEdit *m_logFolder = nullptr;       // 「日志」：日志文件夹
+    QString m_initialLogFolder;
+    bool m_logFolderWasCustom = false;
     QCheckBox *m_saveTraffic = nullptr;     // 「日志」：收发记录存成文件
     QCheckBox *m_saveReports = nullptr;     // 「日志」：流程报告
     SettingsActions m_actions;

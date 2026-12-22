@@ -213,6 +213,8 @@ public:
     // 一次添加好几个(添加在线文件夹时可能几千个)，只发一次 changed
     void addMany(QList<FileEntry> files);
     void update(int index, const FileEntry &file);
+    // 在线文件缓存根目录迁移：把位于 oldCacheRoot 下的在线条目路径批量切到 newCacheRoot，返回更新条数
+    int rebaseRemoteCachePaths(const QString &oldCacheRoot, const QString &newCacheRoot);
     void setTags(int index, const QStringList &tags);
     void setSyncState(const QString &fileId, FileEntry::SyncState state);
     void notifyListingChanged();  // 批量修改期间屏蔽信号，全部完成后通知一次

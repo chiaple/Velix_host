@@ -5,6 +5,76 @@
 
 namespace Automation {
 
+namespace {
+
+bool migrateStepsWaitTimeout(QJsonArray &steps, const QString &stepId, const QString &expectedText,
+                             int fromTimeoutMs, int toTimeoutMs)
+{
+    bool changed = false;
+    for (int i = 0; i < steps.size(); ++i) {
+        QJsonObject step = steps.at(i).toObject();
+        bool stepChanged = false;
+        if (step.value(QStringLiteral("type")).toString() == QLatin1String("wait")
+            && step.value(QStringLiteral("id")).toString() == stepId
+            && step.value(QStringLiteral("timeoutMs")).toInt(-1) == fromTimeoutMs) {
+            const QString expected = step.contains(QStringLiteral("condition"))
+                ? step.value(QStringLiteral("condition")).toObject().value(QStringLiteral("expected")).toString()
+                : step.value(QStringLiteral("match")).toString();
+            if (expectedText.isEmpty() || expected == expectedText) {
+                step.insert(QStringLiteral("timeoutMs"), toTimeoutMs);
+                stepChanged = true;
+            }
+        }
+        for (const char *branch : {"then", "else", "steps", "cleanup"}) {
+            const QString key = QString::fromLatin1(branch);
+            if (!step.contains(key) || !step.value(key).isArray())
+                continue;
+            QJsonArray nested = step.value(key).toArray();
+            if (migrateStepsWaitTimeout(nested, stepId, expectedText, fromTimeoutMs, toTimeoutMs)) {
+                step.insert(key, nested);
+                stepChanged = true;
+            }
+        }
+        if (stepChanged) {
+            steps[i] = step;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool migrateAutomationWaitTimeout(QJsonObject &automation, const QString &flowId, const QString &stepId,
+                                  const QString &expectedText, int fromTimeoutMs, int toTimeoutMs)
+{
+    QJsonArray flows = automation.value(QStringLiteral("flows")).toArray();
+    bool changed = false;
+    for (int i = 0; i < flows.size(); ++i) {
+        QJsonObject flow = flows.at(i).toObject();
+        if (!flowId.isEmpty() && flow.value(QStringLiteral("id")).toString() != flowId)
+            continue;
+        bool flowChanged = false;
+        for (const char *section : {"steps", "cleanup"}) {
+            const QString key = QString::fromLatin1(section);
+            if (!flow.contains(key) || !flow.value(key).isArray())
+                continue;
+            QJsonArray steps = flow.value(key).toArray();
+            if (migrateStepsWaitTimeout(steps, stepId, expectedText, fromTimeoutMs, toTimeoutMs)) {
+                flow.insert(key, steps);
+                flowChanged = true;
+            }
+        }
+        if (flowChanged) {
+            flows[i] = flow;
+            changed = true;
+        }
+    }
+    if (changed)
+        automation.insert(QStringLiteral("flows"), flows);
+    return changed;
+}
+
+} // namespace
+
 ProfileStore::ProfileStore(AutomationStore *automation, FileStore *files, const CommandStore *commands, QObject *parent)
     : QObject(parent)
     , m_automation(automation)
@@ -179,6 +249,36 @@ int ProfileStore::importProfile(const QJsonObject &json, const QString &fallback
     m_profiles.append(profile);
     emit changed();
     return count() - 1;
+}
+
+int ProfileStore::migrateWaitTimeout(const QString &flowId, const QString &stepId, const QString &expectedText,
+                                     int fromTimeoutMs, int toTimeoutMs)
+{
+    if (stepId.isEmpty() || fromTimeoutMs <= 0 || toTimeoutMs <= 0 || fromTimeoutMs == toTimeoutMs)
+        return 0;
+    int updated = 0;
+    for (int i = 0; i < count(); ++i) {
+        if (i == m_current && m_automation->hasUnparsed())
+            continue;
+        QJsonObject automation = snapshot(i).automation;
+        if (!migrateAutomationWaitTimeout(automation, flowId, stepId, expectedText, fromTimeoutMs, toTimeoutMs))
+            continue;
+        if (i == m_current) {
+            if (m_automation->load(automation, m_commands, nullptr)) {
+                m_profiles[i].automation = m_automation->toJson();
+                ++updated;
+            }
+        } else {
+            AutomationStore trial;
+            if (trial.load(automation, m_commands, nullptr)) {
+                m_profiles[i].automation = automation;
+                ++updated;
+            }
+        }
+    }
+    if (updated > 0)
+        emit changed();
+    return updated;
 }
 
 QString ProfileStore::checkName(const QString &name, int except, QString *error) const

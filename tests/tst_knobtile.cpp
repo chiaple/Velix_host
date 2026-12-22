@@ -40,6 +40,7 @@ private slots:
     void triggerModes();
     void triggerSettingsRoundtrip();
     void operateAnimatesDisplayOnly();
+    void boxEditAnimatesSliderOnly();
 };
 
 static QJsonObject settings()
@@ -519,6 +520,42 @@ void TestKnobTile::operateAnimatesDisplayOnly()
     QCOMPARE(box->value(), 100.0);
     QTest::qWait(350);
     QCOMPARE(box->value(), 100.0);
+}
+
+void TestKnobTile::boxEditAnimatesSliderOnly()
+{
+    SliderTile tile(QStringLiteral("t"), nullptr);
+    QJsonObject json = settings();
+    json.insert("max", 1000);
+    tile.loadJson(QJsonObject{{"settings", json}});
+    tile.resize(300, 80);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *box = tile.findChild<QDoubleSpinBox *>();
+    auto *slider = tile.findChild<QSlider *>();
+    QVERIFY(box && slider);
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+
+    box->setValue(900);
+    QCOMPARE(box->value(), 900.0);
+    QVERIFY(slider->value() < 900);
+    QTest::qWait(60);
+    QCOMPARE(box->value(), 900.0);
+    QVERIFY(slider->value() > 0 && slider->value() < 900);
+    QTRY_COMPARE(sent.size(), 1);
+    QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("SPEED 900\n"));
+    QTRY_COMPARE(slider->value(), 900);
+    QCOMPARE(sent.size(), 1);
+
+    // 动画途中再次改输入框：输入框保持最新值，滑条从当前位置平滑滑过去
+    box->setValue(200);
+    QCOMPARE(box->value(), 200.0);
+    QTest::qWait(40);
+    QCOMPARE(box->value(), 200.0);
+    QVERIFY(slider->value() > 200 && slider->value() < 900);
+    QTRY_COMPARE(slider->value(), 200);
+    QTRY_COMPARE(sent.size(), 2);
+    QCOMPARE(sent.at(1).at(0).toByteArray(), QByteArray("SPEED 200\n"));
 }
 
 QTEST_MAIN(TestKnobTile)

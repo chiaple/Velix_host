@@ -222,6 +222,7 @@ private:
     QLabel *m_webStatus = nullptr;
     QListWidget *m_webFiles = nullptr;
     QJsonArray m_webFileIndex;
+    QJsonArray m_webCommands;
     QJsonObject m_webRecording;
     QElapsedTimer m_webFileScan;
     bool m_webRecordingPending = false;

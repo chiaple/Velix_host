@@ -776,9 +776,10 @@ void WaveformView::enableGpu()
         return frame;
     });
     m_gpu->setGeometry(rect());
-    // 显卡用不了(驱动、图形接口出错)：退回 CPU 画
+    // 显卡用不了(驱动、图形接口出错)：退回 CPU 画，并记住本次运行不再重试
     connect(m_gpu, &QRhiWidget::renderFailed, this, [this] {
-        qWarning().noquote() << tr("示波器显卡绘制初始化失败，改用 CPU 绘制");
+        WaveformGpuLayer::markRuntimeFailed();
+        qWarning().noquote() << tr("示波器显卡绘制初始化失败，自动回退为 CPU 绘制");
         QMetaObject::invokeMethod(this, [this] { disableGpu(); }, Qt::QueuedConnection);
     });
 }

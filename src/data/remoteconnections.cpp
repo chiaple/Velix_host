@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "ai/secretstore.h"
+#include "data/userdirectory.h"
 
 namespace {
 
@@ -147,7 +148,7 @@ QString RemoteConnectionStore::password(const QString &id) const
 
 QString RemoteConnectionStore::cacheRoot()
 {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(QStringLiteral("remote-cache"));
+    return UserDirectory::remoteCacheDir();
 }
 
 QString RemoteConnectionStore::cachePath(const RemoteRef &ref, const QString &root)

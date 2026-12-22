@@ -967,6 +967,39 @@ void FileStore::update(int index, const FileEntry &file)
     notifyListingChanged();
 }
 
+int FileStore::rebaseRemoteCachePaths(const QString &oldCacheRoot, const QString &newCacheRoot)
+{
+    const QString oldRoot = QDir::cleanPath(QFileInfo(oldCacheRoot).absoluteFilePath());
+    const QString newRoot = QDir::cleanPath(QFileInfo(newCacheRoot).absoluteFilePath());
+#ifdef Q_OS_WIN
+    const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+    if (oldRoot.isEmpty() || newRoot.isEmpty() || oldRoot.compare(newRoot, cs) == 0)
+        return 0;
+    const QString oldPrefix = oldRoot.endsWith(QLatin1Char('/')) ? oldRoot : oldRoot + QLatin1Char('/');
+    const QDir newDir(newRoot);
+    int updated = 0;
+    for (FileEntry &entry : m_files) {
+        if (entry.remote.isEmpty() || entry.path.isEmpty())
+            continue;
+        const QString clean = QDir::cleanPath(QFileInfo(entry.path).absoluteFilePath());
+        if (!clean.startsWith(oldPrefix, cs))
+            continue;
+        const QString nextPath = newDir.filePath(clean.mid(oldPrefix.size()));
+        // 仅当旧文件已搬走、新文件已到位，或原本就是未下载的在线占位路径时切到新路径；
+        // 若某单个文件迁移失败仍留在旧路径，不破坏它的本地引用
+        if (QFileInfo::exists(clean) && !QFileInfo::exists(nextPath))
+            continue;
+        entry.path = nextPath;
+        ++updated;
+    }
+    if (updated > 0)
+        notifyListingChanged();
+    return updated;
+}
+
 void FileStore::notifyListingChanged()
 {
     emit listingChanged();

@@ -16,6 +16,7 @@
 #include <QVideoSink>
 #endif
 
+#include "data/userdirectory.h"
 #include "ui/localmediaserver.h"
 
 namespace {
@@ -80,7 +81,7 @@ QString ThumbnailCache::cacheDir() const
 {
     if (!m_cacheDir.isEmpty())
         return m_cacheDir;
-    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/thumbnails");
+    return UserDirectory::thumbnailsDir();
 }
 
 QString ThumbnailCache::cacheFile(const QString &key) const

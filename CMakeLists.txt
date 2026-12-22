@@ -321,6 +321,8 @@ qt_add_library(velixcore STATIC
     src/ai/secretstore.cpp
     src/data/remoteconnections.h
     src/data/remoteconnections.cpp
+    src/data/userdirectory.h
+    src/data/userdirectory.cpp
     src/data/remotefoldersync.h
     src/data/remotefoldersync.cpp
     src/data/remotefileops.h

@@ -43,6 +43,8 @@
 #include <QWheelEvent>
 #include <QScrollBar>
 #include <QApplication>
+
+#include "data/commandstore.h"
 #include <QSignalBlocker>
 #include <QTabBar>
 #include <QStackedWidget>
@@ -2451,6 +2453,8 @@ void Workspace::attachRemoteWorkspace(RemoteVelixSource *source)
 {
     struct Sync {
         QJsonObject server, applied;
+        QJsonArray serverCommands;
+        bool hasServerCommands = false;
         bool busy = false, reload = false, previewPending = false, sentPreview = false;
         int generation = 0;
     };
@@ -2465,10 +2469,21 @@ void Workspace::attachRemoteWorkspace(RemoteVelixSource *source)
         sync->busy = sync->reload = sync->previewPending = sync->sentPreview = false;
         if (index == 1 && !sync->server.isEmpty()) {
             m_localPages = pageState();
+            if (m_commands && !m_hasLocalCommands) {
+                m_localCommands = m_commands->toJson();
+                m_hasLocalCommands = true;
+            }
+            if (m_commands && sync->hasServerCommands)
+                m_commands->loadJson(sync->serverCommands);
             loadPageState(sync->server);
             if (!source->writable()) setLayoutLocked(true);
             sync->applied = sharedPages(pageState());
         } else if (!m_localPages.isEmpty()) {
+            if (m_commands && m_hasLocalCommands) {
+                m_commands->loadJson(m_localCommands);
+                m_localCommands = {};
+                m_hasLocalCommands = false;
+            }
             const auto local = m_localPages;
             loadPageState(local);
             m_localPages = {};
@@ -2478,8 +2493,23 @@ void Workspace::attachRemoteWorkspace(RemoteVelixSource *source)
         m_groupBox->setCurrentIndex(0);
         m_groupBox->hide();
         sync->server = {};
+        sync->serverCommands = {};
+        sync->hasServerCommands = false;
+        if (m_commands && m_hasLocalCommands) {
+            m_commands->loadJson(m_localCommands);
+            m_localCommands = {};
+            m_hasLocalCommands = false;
+        }
     });
     connect(source, &RemoteVelixSource::snapshotReceived, this, [this, source, sync](const QJsonObject &snapshot) {
+        if (snapshot.contains(QStringLiteral("commands"))) {
+            const QJsonArray incomingCommands = snapshot.value(QStringLiteral("commands")).toArray();
+            const bool changed = !sync->hasServerCommands || incomingCommands != sync->serverCommands;
+            sync->serverCommands = incomingCommands;
+            sync->hasServerCommands = true;
+            if (changed && !m_localPages.isEmpty() && m_commands)
+                m_commands->loadJson(incomingCommands);
+        }
         const auto layout = snapshot.value("workspace").toObject();
         if (layout.value("pages").toArray().isEmpty() || sync->busy) return;
         auto incoming = sharedPages(layout);

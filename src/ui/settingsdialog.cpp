@@ -24,7 +24,9 @@
 #include <QFileDialog>
 #include <QFrame>
 #include <QDir>
+#include <QFileInfo>
 #include <QHBoxLayout>
+#include <QScopeGuard>
 #include <QLabel>
 #include <QMessageBox>
 #include <QListWidget>
@@ -43,6 +45,7 @@
 #include "ai/aiconfig.h"
 #include "comm/updatechecker.h"
 #include "data/language.h"
+#include "data/userdirectory.h"
 #include "ui/appearancedialog.h"
 #include "ui/customprotocoldialog.h"
 #include "ui/shortcutdialog.h"
@@ -167,8 +170,6 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
             Smoothing::setAxis(m_axisSmooth->isChecked());
         if (m_waveformFps)
             Smoothing::setWaveformMaxFps(m_waveformFps->currentData().toInt());
-        if (m_waveformGpu)
-            Smoothing::setWaveformGpu(m_waveformGpu->isChecked());
         if (m_language) {
             const QString code = m_language->currentData().toString();
             if (code != Language::current()) {
@@ -181,9 +182,52 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
                     restartApplication();
             }
         }
+        if (m_userDir) {
+            const QString rawTarget = m_userDir->text().trimmed();
+            const QString normalizedTarget = rawTarget.isEmpty()
+                ? QString()
+                : QDir::cleanPath(QFileInfo(rawTarget).absoluteFilePath());
+            if (normalizedTarget != UserDirectory::path()) {
+                QString error;
+                QString warning;
+                QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+                bool cursorRestored = false;
+                auto restoreWaitCursor = [&cursorRestored] {
+                    if (!cursorRestored) {
+                        cursorRestored = true;
+                        QGuiApplication::restoreOverrideCursor();
+                    }
+                };
+                const auto restoreGuard = qScopeGuard(restoreWaitCursor);
+                bool ok = false;
+                if (m_actions.setUserDirectory) {
+                    ok = m_actions.setUserDirectory(normalizedTarget, &warning, &error);
+                } else if (UserDirectory::canUseDirectory(normalizedTarget, &error)) {
+                    UserDirectory::setPath(normalizedTarget);
+                    ok = true;
+                }
+                if (!ok) {
+                    restoreWaitCursor();
+                    QMessageBox::warning(this, tr("用户目录"), error);
+                    return false;
+                }
+                m_userDir->setText(UserDirectory::path());
+                if (m_logFolder && !m_logFolderWasCustom && m_logFolder->text().trimmed() == m_initialLogFolder) {
+                    m_logFolder->setPlaceholderText(LogSettings::defaultFolder());
+                    m_logFolder->setText(LogSettings::folder());
+                    m_initialLogFolder = LogSettings::folder();
+                }
+                if (!warning.isEmpty()) {
+                    restoreWaitCursor();
+                    QMessageBox::warning(this, tr("用户目录"), warning);
+                }
+            }
+        }
         if (m_logFolder) {
             LogSettings::setFolder(m_logFolder->text().trimmed().isEmpty() ? LogSettings::defaultFolder()
                                                                            : m_logFolder->text().trimmed());
+            m_logFolderWasCustom = LogSettings::isCustomFolder();
+            m_initialLogFolder = LogSettings::folder();
             LogSettings::setSaveTraffic(m_saveTraffic->isChecked());
             LogSettings::setSaveFlowReports(m_saveReports->isChecked());
         }
@@ -415,12 +459,6 @@ QWidget *SettingsDialog::makeGeneralPage()
     fpsRow->addWidget(m_waveformFps);
     fpsRow->addStretch(1);
     layout->insertLayout(layout->count() - 1, fpsRow);
-    m_waveformGpu = new QCheckBox(tr("示波器使用显卡绘制"), widget);
-    m_waveformGpu->setObjectName(QStringLiteral("waveformGpu"));
-    m_waveformGpu->setChecked(Smoothing::waveformGpu());
-    m_waveformGpu->setToolTip(tr("由显卡着色器绘制示波器的曲线与网格，纵轴缩放时保持清晰线宽、增量上传新列并减少重绘开销，大尺寸示波器帧率更高。\n"
-                                 "重启程序后生效；显卡无法初始化或通道数超限时自动回退，显示异常时可关闭此项"));
-    layout->insertWidget(layout->count() - 1, m_waveformGpu);
 
     // 界面语言：选项用各自语言的名字，换了语言也认得出
     auto *languageRow = new QHBoxLayout;
@@ -435,6 +473,45 @@ QWidget *SettingsDialog::makeGeneralPage()
     languageRow->addWidget(m_language);
     languageRow->addStretch(1);
     layout->insertLayout(layout->count() - 1, languageRow);
+
+    // 用户目录：统一存放本机数据与缓存（在线文件缓存、缩略图、触发导出、AI 数据、默认导出位置及默认日志目录）
+    m_userDir = new QLineEdit(UserDirectory::path(), widget);
+    m_userDir->setObjectName(QStringLiteral("userDirectoryEdit"));
+    m_userDir->setPlaceholderText(tr("默认（使用系统默认位置）"));
+    auto *chooseUserDir = new QPushButton(tr("选择…"), widget);
+    connect(chooseUserDir, &QPushButton::clicked, this, [this] {
+        const QString startDir = m_userDir->text().trimmed().isEmpty() ? UserDirectory::defaultExportsDir()
+                                                                       : m_userDir->text().trimmed();
+        const QString picked = QFileDialog::getExistingDirectory(this, tr("选择用户目录"), startDir);
+        if (!picked.isEmpty())
+            m_userDir->setText(picked);
+    });
+    auto *openUserDir = new QPushButton(tr("打开"), widget);
+    openUserDir->setToolTip(tr("在系统文件管理器中打开当前用户目录"));
+    connect(openUserDir, &QPushButton::clicked, this, [this] {
+        const QString typed = m_userDir->text().trimmed();
+        const QString dir = typed.isEmpty() ? QFileInfo(UserDirectory::remoteCacheDir()).absolutePath() : typed;
+        QDir().mkpath(dir);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    });
+    auto *resetUserDir = new QPushButton(tr("恢复默认"), widget);
+    connect(resetUserDir, &QPushButton::clicked, this, [this] { m_userDir->clear(); });
+    auto *userDirRow = new QHBoxLayout;
+    userDirRow->addWidget(new QLabel(tr("用户目录"), widget));
+    userDirRow->addWidget(m_userDir, 1);
+    userDirRow->addWidget(chooseUserDir);
+    userDirRow->addWidget(openUserDir);
+    userDirRow->addWidget(resetUserDir);
+    layout->insertLayout(layout->count() - 1, userDirRow);
+
+    auto *userDirHint = new QLabel(
+        tr("统一存放本机数据与缓存（在线文件缓存 remote-cache、缩略图缓存、触发自动导出、AI 对话与下载、默认录制与导出位置，"
+           "以及未单独指定时的日志目录）；布局配置与插件仍保留在系统配置目录。修改后会自动迁移已有文件并更新文件区缓存路径。"),
+        widget);
+    userDirHint->setProperty("role", "hint");
+    userDirHint->setWordWrap(true);
+    HelpText::attach(userDirHint);
+    layout->insertWidget(layout->count() - 1, userDirHint);
     return widget;
 }
 
@@ -449,7 +526,9 @@ QWidget *SettingsDialog::makeLogPage()
     int at = layout->count() - 1;  // 插在最后的弹簧前面
 
     // 文件夹：可以直接改，也可以「选择…」；「打开」在访达 / 资源管理器里打开
-    m_logFolder = new QLineEdit(LogSettings::folder(), widget);
+    m_logFolderWasCustom = LogSettings::isCustomFolder();
+    m_initialLogFolder = LogSettings::folder();
+    m_logFolder = new QLineEdit(m_initialLogFolder, widget);
     m_logFolder->setPlaceholderText(LogSettings::defaultFolder());
     auto *choose = new QPushButton(tr("选择…"), widget);
     connect(choose, &QPushButton::clicked, this, [this] {

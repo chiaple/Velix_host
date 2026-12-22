@@ -69,8 +69,8 @@ private:
     void applyRange();             // 按最小值、最大值、步长、小数位数设置滑条和数值框
     // 滑条和数值框一起改，不触发发送。animate：外部改值(AI 操作、流程改了绑定的变量)时，
     // 显示从旧值平滑滑过去(值本身马上就是新的，发送不受影响)；用户一碰滑条或数值框就停下
-    void setValue(double value, bool animate = false);
-    void showValue(double value);  // 只改显示(滑条位置、数值框)
+    void setValue(double value, bool animate = false, bool animateBox = true);
+    void showValue(double value, bool updateBox = true);  // 只改显示(滑条位置，以及可选的数值框)
     void stopValueAnimation();
     void sliderMoved(int position);
     void valueEdited(double value);
@@ -116,5 +116,6 @@ private:
     double m_value = 0;
     double m_shownValue = 0;  // 滑条、数值框现在显示的值(过渡动画途中跟 m_value 不一样)
     QVariantAnimation *m_valueAnimation = nullptr;
+    bool m_animateBox = true;
     QString m_lastSent;  // 上次发出去的值(按小数位数写成的文字)，没变就不重复发；空 = 还没发过
 };

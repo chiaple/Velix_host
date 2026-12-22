@@ -116,6 +116,7 @@
 #include "ui/helptext.h"
 #include "ui/logsettings.h"
 #include "data/applog.h"
+#include "data/userdirectory.h"
 #include <algorithm>
 #include <memory>
 #include <utility>
@@ -148,7 +149,7 @@ QJsonObject preferenceSettings(const ChannelStore *store, const FunctionManager 
     for (auto it = keys.cbegin(); it != keys.cend(); ++it)
         shortcuts.insert(it.key(), it.value().toString(QKeySequence::PortableText));
     return {{"shortcuts", shortcuts}, {"timeline", Smoothing::timeline()}, {"axis", Smoothing::axis()},
-            {"fps", Smoothing::waveformMaxFps()}, {"gpu", Smoothing::waveformGpu()},
+            {"fps", Smoothing::waveformMaxFps()},
             {"help", HelpText::shown()}, {"language", Language::current()},
             {"bufferFrames", qint64(store->capacity())}, {"maxDelayMs", functions->maxDelayMs()},
             {"recordCsv", settings.value("data/recordCsv", false).toBool()},
@@ -172,7 +173,6 @@ void applyPreferences(const QJsonObject &p, ChannelStore *store, FunctionManager
     Smoothing::setTimeline(p.value("timeline").toBool(Smoothing::timeline()));
     Smoothing::setAxis(p.value("axis").toBool(Smoothing::axis()));
     Smoothing::setWaveformMaxFps(p.value("fps").toInt(Smoothing::waveformMaxFps()));
-    Smoothing::setWaveformGpu(p.value("gpu").toBool(Smoothing::waveformGpu()));
     HelpText::setShown(p.value("help").toBool(HelpText::shown()));
     LogSettings::setSaveTraffic(p.value("traffic").toBool(LogSettings::saveTraffic()));
     LogSettings::setSaveFlowReports(p.value("reports").toBool(LogSettings::saveFlowReports()));
@@ -268,7 +268,7 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts, bo
             value = PageTemplateStore::toJson();
             break;
         case Part::Commands:
-            value = m_commands->toJson();
+            value = (m_workspace && m_workspace->hasLocalCommands()) ? m_workspace->localCommands() : m_commands->toJson();
             break;
         case Part::Flows: {
             QJsonObject layout;
@@ -400,7 +400,8 @@ void MainWindow::exportConfig()
         return;
 
     QString path = QFileDialog::getSaveFileName(this, tr("导出配置"),
-                                                QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 配置.velix"),
+                                                QDir(UserDirectory::defaultExportsDir()).filePath(
+                                                    QCoreApplication::translate("MainWindow", "Velix 配置.velix")),
                                                 tr("Velix 配置 (*.velix)"));
     if (path.isEmpty())
         return;
@@ -418,7 +419,7 @@ void MainWindow::exportConfig()
 
 void MainWindow::exportTriggerCapture(qint64 firstFrame, qint64 lastFrame)
 {
-    const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/captures");
+    const QString folder = UserDirectory::capturesDir();
     QDir().mkpath(folder);
     const QString path = folder + QStringLiteral("/trigger-%1.csv")
                                       .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
@@ -449,7 +450,8 @@ void MainWindow::exportCsv()
 
     const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
     QString path = QFileDialog::getSaveFileName(this, tr("导出数据"),
-                                                QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 数据 %1.csv").arg(stamp),
+                                                QDir(UserDirectory::defaultExportsDir()).filePath(
+                                                    QCoreApplication::translate("MainWindow", "Velix 数据 %1.csv").arg(stamp)),
                                                 tr("CSV 表格 (*.csv);;MDF 4 测量数据 (*.mf4)"));
     if (path.isEmpty())
         return;
@@ -512,7 +514,7 @@ QJsonObject MainWindow::layoutForSaving() const
 
 bool MainWindow::importConfig()
 {
-    const QString path = QFileDialog::getOpenFileName(this, tr("导入配置"), QDir::homePath(),
+    const QString path = QFileDialog::getOpenFileName(this, tr("导入配置"), UserDirectory::defaultExportsDir(),
                                                       tr("Velix 配置 (*.velix);;所有文件 (*)"));
     if (path.isEmpty())
         return false;
@@ -781,6 +783,15 @@ void MainWindow::restoreState()
         }
     }
 
+    // 升级迁移：将旧版内置「airchico」流程 BootCheck 中「等下一次菜单」的默认超时由 10000 ms 调整为 20000 ms
+    // 仅执行一次，且只改仍为默认 10000 ms 的步骤，保留用户的其他自定义设置
+    constexpr char kAirchicoMenuTimeoutKey[] = "presets/airchicoMenuTimeout202612";
+    if (!settings.value(QString::fromLatin1(kAirchicoMenuTimeoutKey), false).toBool()) {
+        settings.setValue(QString::fromLatin1(kAirchicoMenuTimeoutKey), true);
+        m_profiles->migrateWaitTimeout(QStringLiteral("BootCheck"), QStringLiteral("等下一次菜单"),
+                                       QStringLiteral("EEPROM Upgrade"), 10000, 20000);
+    }
+
     m_currentProfileId = m_profiles->at(m_profiles->currentIndex()).id;
 }
 
@@ -800,7 +811,8 @@ void MainWindow::saveState()
 
     QDir().mkpath(QFileInfo(layoutFilePath()).absolutePath());  // 第一次运行时目录还不存在
     QJsonObject layout = layoutForSaving();
-    layout.insert("commands", m_commands->toJson());
+    layout.insert("commands", (m_workspace && m_workspace->hasLocalCommands()) ? m_workspace->localCommands()
+                                                                             : m_commands->toJson());
     m_profiles->save(&layout);
     layout.insert("console", m_console->saveSettings());
     QString error;

@@ -2,7 +2,8 @@
 
 #include <QDir>
 #include <QSettings>
-#include <QStandardPaths>
+
+#include "data/userdirectory.h"
 
 namespace LogSettings {
 
@@ -23,15 +24,17 @@ void store(const char *key, const T &value, const T &current)
 
 QString defaultFolder()
 {
-    QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    if (documents.isEmpty())
-        documents = QDir::homePath();
-    return QDir(documents).filePath(QStringLiteral("Velix/logs"));
+    return UserDirectory::defaultLogsDir();
+}
+
+bool isCustomFolder()
+{
+    return !QSettings().value(QLatin1String(kFolderKey)).toString().trimmed().isEmpty();
 }
 
 QString folder()
 {
-    const QString saved = QSettings().value(QLatin1String(kFolderKey)).toString();
+    const QString saved = QSettings().value(QLatin1String(kFolderKey)).toString().trimmed();
     return saved.isEmpty() ? defaultFolder() : saved;
 }
 

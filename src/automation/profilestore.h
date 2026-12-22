@@ -80,6 +80,10 @@ public:
     // 以前导出的方案文件带着 "files"：不看(文件区是这台电脑的，方案不涉及文件)
     int importProfile(const QJsonObject &json, const QString &fallbackName, QStringList *errors);
 
+    // 批量迁移方案中指定等待步骤的默认超时时间(保留用户的其他自定义设置)：返回更新的方案数
+    int migrateWaitTimeout(const QString &flowId, const QString &stepId, const QString &expectedText,
+                           int fromTimeoutMs, int toTimeoutMs);
+
 signals:
     // 方案列表、名字、当前方案变了(内容的变化看 AutomationStore / FileStore 自己的信号)
     void changed();

@@ -300,7 +300,9 @@ void CommandStore::loadJson(const QJsonArray &array)
         command.id = json.value("id").toString();
         command.name = json.value("name").toString();
         command.content = json.value("content").toString();
-        command.format = Command::formatFromName(json.value("format").toString());
+        command.format = json.contains("format")
+            ? Command::formatFromName(json.value("format").toString())
+            : (json.value("hex").toBool() ? Command::Format::Hex : Command::Format::Text);
         command.lineEnding = json.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
         command.group = json.value("group").toString().trimmed();
         command.intervalMs = qMax(Command::kMinIntervalMs, json.value("intervalMs").toInt(1000));

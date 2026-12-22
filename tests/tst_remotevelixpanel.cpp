@@ -21,6 +21,7 @@ private slots:
 #endif
     void controlsRemoteDeviceConnectionAndProtocol();
     void readOnlyRemoteDisablesEditingButShowsStatus();
+    void configuresRemoteModbusAndOtherModes();
 };
 
 #ifdef VELIX_HAS_WEBSOCKETS
@@ -308,6 +309,175 @@ void RemoteVelixPanelTest::readOnlyRemoteDisablesEditingButShowsStatus()
     QVERIFY(statusLabel->text().contains(QStringLiteral("只读")));
     QVERIFY(!connectBtn->isEnabled());
     QVERIFY(!kindBox->isEnabled());
+
+    panel.remoteSource()->close();
+}
+
+void RemoteVelixPanelTest::configuresRemoteModbusAndOtherModes()
+{
+    struct FakeHost
+    {
+        QString status = QStringLiteral("disconnected");
+        QString kind = QStringLiteral("modbus");
+        int session = 1;
+        QJsonObject panelSettings{
+            {QStringLiteral("modbus"), QJsonObject{
+                {QStringLiteral("mode"), QStringLiteral("rtu")},
+                {QStringLiteral("port"), QStringLiteral("/dev/cu.usbA")},
+                {QStringLiteral("baudRate"), 115200},
+                {QStringLiteral("serial"), QJsonObject{
+                    {QStringLiteral("dataBits"), 8},
+                    {QStringLiteral("parity"), QStringLiteral("E")},
+                    {QStringLiteral("stopBits"), 1},
+                    {QStringLiteral("flowControl"), QStringLiteral("none")},
+                }},
+                {QStringLiteral("host"), QStringLiteral("127.0.0.1")},
+                {QStringLiteral("tcpPort"), 502},
+                {QStringLiteral("slave"), 1},
+                {QStringLiteral("addressBase"), 0},
+                {QStringLiteral("intervalMs"), 100},
+                {QStringLiteral("timeoutMs"), 500},
+                {QStringLiteral("points"), QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("P1")}}}},
+            }},
+            {QStringLiteral("ssh"), QJsonObject{
+                {QStringLiteral("host"), QStringLiteral("192.168.1.50")},
+                {QStringLiteral("port"), 22},
+                {QStringLiteral("user"), QStringLiteral("pi")},
+            }},
+            {QStringLiteral("rtt"), QJsonObject{
+                {QStringLiteral("device"), QStringLiteral("STM32F407VG")},
+                {QStringLiteral("interface"), QStringLiteral("swd")},
+                {QStringLiteral("speedKHz"), 4000},
+            }},
+            {QStringLiteral("simulated"), QJsonObject{
+                {QStringLiteral("performance"), false},
+                {QStringLiteral("performanceRate"), 5000},
+                {QStringLiteral("performanceChannels"), 8},
+            }},
+        };
+        QString lastKind;
+        QJsonObject lastSettings;
+    } fake;
+
+    Ai::McpBridgeServer server;
+    server.setHostProvider([&fake]() {
+        Ai::ToolHost host;
+        host.readAppState = [&fake]() {
+            return QJsonObject{
+                {QStringLiteral("connection"), QJsonObject{
+                    {QStringLiteral("status"), fake.status},
+                    {QStringLiteral("currentKind"), fake.kind},
+                    {QStringLiteral("session"), QString::number(fake.session)},
+                    {QStringLiteral("serialPorts"), QJsonArray{
+                        QJsonObject{{QStringLiteral("label"), QStringLiteral("/dev/cu.usbA")},
+                                    {QStringLiteral("port"), QStringLiteral("/dev/cu.usbA")}},
+                    }},
+                    {QStringLiteral("availableKinds"), QJsonArray{
+                        QJsonObject{{QStringLiteral("kind"), QStringLiteral("modbus")}, {QStringLiteral("title"), QStringLiteral("Modbus")}},
+                        QJsonObject{{QStringLiteral("kind"), QStringLiteral("ssh")}, {QStringLiteral("title"), QStringLiteral("SSH")}},
+                        QJsonObject{{QStringLiteral("kind"), QStringLiteral("rtt")}, {QStringLiteral("title"), QStringLiteral("J-Link RTT")}},
+                        QJsonObject{{QStringLiteral("kind"), QStringLiteral("simulated")}, {QStringLiteral("title"), QStringLiteral("测试数据")}},
+                    }},
+                    {QStringLiteral("panelSettings"), fake.panelSettings},
+                }},
+                {QStringLiteral("protocol"), QJsonObject{
+                    {QStringLiteral("current"), QStringLiteral("auto")},
+                    {QStringLiteral("available"), QJsonArray{
+                        QJsonObject{{QStringLiteral("key"), QStringLiteral("auto")}, {QStringLiteral("label"), QStringLiteral("自动")}},
+                    }},
+                }},
+            };
+        };
+        host.controlConnection = [&fake](const QString &action, const QString &kind, const QJsonObject &settings,
+                                          const QString &, QString *) {
+            if (action == QLatin1String("connect")) {
+                fake.lastKind = kind;
+                fake.lastSettings = settings;
+                fake.status = QStringLiteral("connected");
+                fake.kind = kind;
+                ++fake.session;
+            } else if (action == QLatin1String("disconnect")) {
+                fake.status = QStringLiteral("disconnected");
+            }
+            return true;
+        };
+        return host;
+    });
+
+    Ai::McpBridgeServer::Config cfg;
+    cfg.enabled = true;
+    cfg.port = 0;
+    cfg.allowWrite = true;
+    QVERIFY(server.setConfig(cfg));
+
+    RemoteVelixPanel panel;
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    panel.setEndpoint(QStringLiteral("http://127.0.0.1:%1").arg(server.listeningPort()), cfg.accessKey, 50);
+    QString err;
+    QVERIFY(panel.open(&err));
+
+    auto *kindBox = panel.findChild<QComboBox *>(QStringLiteral("remoteDeviceKind"));
+    auto *connectBtn = panel.findChild<QPushButton *>(QStringLiteral("popoverConnect"));
+    auto *modbusMode = panel.findChild<QComboBox *>(QStringLiteral("remoteModbusMode"));
+    auto *modbusHost = panel.findChild<QLineEdit *>(QStringLiteral("remoteModbusHost"));
+    auto *modbusTcpPort = panel.findChild<QSpinBox *>(QStringLiteral("remoteModbusTcpPort"));
+    auto *modbusSlave = panel.findChild<QSpinBox *>(QStringLiteral("remoteModbusSlave"));
+    auto *modbusInterval = panel.findChild<QSpinBox *>(QStringLiteral("remoteModbusInterval"));
+    auto *modbusBase = panel.findChild<QComboBox *>(QStringLiteral("remoteModbusBase"));
+    auto *modbusPort = panel.findChild<QComboBox *>(QStringLiteral("remoteModbusPort"));
+    auto *modbusBaud = panel.findChild<QComboBox *>(QStringLiteral("remoteModbusBaud"));
+    QVERIFY(kindBox && connectBtn && modbusMode && modbusHost && modbusTcpPort && modbusSlave
+            && modbusInterval && modbusBase && modbusPort && modbusBaud);
+
+    QTRY_COMPARE_WITH_TIMEOUT(kindBox->currentData().toString(), QStringLiteral("modbus"), 3000);
+    QCOMPARE(modbusMode->currentData().toString(), QStringLiteral("rtu"));
+    QCOMPARE(modbusBaud->currentText(), QStringLiteral("115200"));
+    QVERIFY(modbusPort->isVisible());
+    QVERIFY(!modbusHost->isVisible());
+
+    // 切到 Modbus TCP 并修改参数后连接，应下发准确的设置补丁且不覆盖测点表 points
+    const int tcpIdx = modbusMode->findData(QStringLiteral("tcp"));
+    QVERIFY(tcpIdx >= 0);
+    modbusMode->setCurrentIndex(tcpIdx);
+    emit modbusMode->activated(tcpIdx);
+    QVERIFY(modbusHost->isVisible());
+    modbusHost->setText(QStringLiteral("10.0.0.25"));
+    emit modbusHost->textEdited(modbusHost->text());
+    modbusTcpPort->setValue(1502);
+    modbusSlave->setValue(3);
+    modbusInterval->setValue(250);
+    modbusBase->setCurrentIndex(1);
+    emit modbusBase->activated(1);
+
+    connectBtn->click();
+    QTRY_COMPARE_WITH_TIMEOUT(fake.lastKind, QStringLiteral("modbus"), 3000);
+    QCOMPARE(fake.lastSettings.value(QStringLiteral("mode")).toString(), QStringLiteral("tcp"));
+    QCOMPARE(fake.lastSettings.value(QStringLiteral("host")).toString(), QStringLiteral("10.0.0.25"));
+    QCOMPARE(fake.lastSettings.value(QStringLiteral("tcpPort")).toInt(), 1502);
+    QCOMPARE(fake.lastSettings.value(QStringLiteral("slave")).toInt(), 3);
+    QCOMPARE(fake.lastSettings.value(QStringLiteral("intervalMs")).toInt(), 250);
+    QCOMPARE(fake.lastSettings.value(QStringLiteral("addressBase")).toInt(), 1);
+    QVERIFY(!fake.lastSettings.contains(QStringLiteral("points")));
+
+    // 断开后切换 SSH 并修改主机
+    QTRY_COMPARE_WITH_TIMEOUT(connectBtn->text(), QStringLiteral("断开远端设备"), 3000);
+    connectBtn->click();
+    QTRY_COMPARE_WITH_TIMEOUT(connectBtn->text(), QStringLiteral("连接远端设备"), 3000);
+
+    const int sshIdx = kindBox->findData(QStringLiteral("ssh"));
+    QVERIFY(sshIdx >= 0);
+    kindBox->setCurrentIndex(sshIdx);
+    emit kindBox->activated(sshIdx);
+    auto *sshHost = panel.findChild<QLineEdit *>(QStringLiteral("remoteSshHost"));
+    QVERIFY(sshHost);
+    QCOMPARE(sshHost->text(), QStringLiteral("192.168.1.50"));
+    sshHost->setText(QStringLiteral("192.168.1.99"));
+    emit sshHost->textEdited(sshHost->text());
+    connectBtn->click();
+    QTRY_COMPARE_WITH_TIMEOUT(fake.lastKind, QStringLiteral("ssh"), 3000);
+    QCOMPARE(fake.lastSettings.value(QStringLiteral("host")).toString(), QStringLiteral("192.168.1.99"));
 
     panel.remoteSource()->close();
 }

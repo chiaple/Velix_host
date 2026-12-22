@@ -16,6 +16,7 @@
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
 #include "data/timewindow.h"
+#include "data/userdirectory.h"
 #include "ui/consolepanel.h"
 #include "ui/theme.h"
 #include "ui/workspace.h"
@@ -49,8 +50,10 @@ void MainWindow::toggleRecording()
         updateRecordButton();
         return;
     }
-    const QString name = QCoreApplication::translate("MainWindow", "/Velix 录制 %1.vxrec").arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
-    const QString path = QFileDialog::getSaveFileName(this, tr("录制到"), QDir::homePath() + name, tr("Velix 录制 (*.vxrec)"));
+    const QString name = QCoreApplication::translate("MainWindow", "Velix 录制 %1.vxrec").arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
+    const QString path = QFileDialog::getSaveFileName(this, tr("录制到"),
+                                                      QDir(UserDirectory::defaultExportsDir()).filePath(name),
+                                                      tr("Velix 录制 (*.vxrec)"));
     QString error;
     QJsonObject metadata;
     // 名字沿用 virtualTimeOrigin：老版本的录制文件也是这个键
