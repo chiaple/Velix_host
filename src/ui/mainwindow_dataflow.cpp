@@ -7,6 +7,8 @@
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
 #include "ui/connection/modbuspanel.h"
+#include "ui/connection/remotevelixpanel.h"
+#include <QSettings>
 #include "ui/stepdialog.h"
 #include "comm/replaysource.h"
 #include "comm/remotevelixsource.h"
@@ -897,11 +899,55 @@ void MainWindow::connectSending()
         if ((modbusPanel = qobject_cast<ModbusPanel *>(panel)))
             break;
     }
-    const auto modbusPoints = [modbusPanel] { return modbusPanel ? modbusPanel->points() : QList<Modbus::Point>(); };
-    const auto base = [modbusPanel] { return modbusPanel ? modbusPanel->addressBase() : 0; };
+    QPointer<RemoteVelixPanel> remotePanel;
+    for (auto *panel : std::as_const(m_panels))
+        if ((remotePanel = qobject_cast<RemoteVelixPanel *>(panel))) break;
+    m_workspace->activeModbusConfig = [this, remotePanel] {
+        auto *source = activeSource();
+        if (auto *modbus = qobject_cast<ModbusSource *>(source))
+            return ModbusConfig(modbus->config());
+        if (remotePanel && source == remotePanel->source() && remotePanel->remoteModbusActive())
+            return ModbusConfig::fromJson(remotePanel->remoteModbusSettings());
+        return ModbusConfig{};
+    };
+    QPointer<Workspace> workspace = m_workspace;
+    const auto useRemote = [workspace, remotePanel] {
+        return workspace && workspace->remoteGroupSelected() && remotePanel;
+    };
+    const auto modbusPoints = [modbusPanel, remotePanel, useRemote] {
+        if (useRemote()) return Modbus::pointsFromJson(remotePanel->remoteModbusSettings().value("points").toArray());
+        return modbusPanel ? modbusPanel->points() : QList<Modbus::Point>();
+    };
+    const auto base = [modbusPanel, remotePanel, useRemote] {
+        if (useRemote()) return remotePanel->remoteModbusSettings().value("addressBase").toInt();
+        return modbusPanel ? modbusPanel->addressBase() : 0;
+    };
+    if (remotePanel && modbusPanel) {
+        connect(m_workspace, &Workspace::workspaceGroupChanged, remotePanel, &RemoteVelixPanel::setRemoteGroup);
+        connect(remotePanel, &RemoteVelixPanel::editRegistersRequested, this,
+                [this, remotePanel, modbusPanel, useRemote, modbusPoints, base](bool remote) {
+            if (remote != useRemote()) return;
+            const int generation = remotePanel->registerGeneration();
+            const auto original = remote ? remotePanel->remoteModbusSettings() : modbusPanel->saveSettings();
+            auto draft = modbusPoints();
+            if (!ModbusPanel::editPointTable(this, draft, base(),
+                    remote ? tr("远端 Modbus 寄存器") : tr("本地 Modbus 寄存器"))) return;
+            if (remote) {
+                remotePanel->saveRemotePoints(Modbus::pointsToJson(draft), original, generation);
+            } else if (generation == remotePanel->registerGeneration() && !useRemote()
+                       && original == modbusPanel->saveSettings()) {
+                modbusPanel->setPoints(draft);
+            } else {
+                statusBar()->showMessage(tr("连接或工作台已变化，本地寄存器未保存"), 4000);
+            }
+        });
+    }
     m_commandPanel->setModbusPoints(modbusPoints, base);
     StepDialog::setModbusPoints(modbusPoints, base);
     if (modbusPanel) {
+        connect(modbusPanel, &ModbusPanel::pointsEdited, this, [this] {
+            QSettings().setValue("connection/panels", QJsonDocument(panelSettings()).toJson(QJsonDocument::Compact));
+        });
         connect(modbusPanel, &ModbusPanel::addressBaseChanged, m_commandPanel, &CommandPanel::rebaseModbusCommands);
         connect(modbusPanel, &ModbusPanel::addressBaseChanged, this, [this, modbusPanel] {
             if (modbusPanel && m_lastOpened == modbusPanel->source() && m_lastLayout == modbusPanel->channelLayout())

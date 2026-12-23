@@ -1012,6 +1012,14 @@ void McpBridgeServer::dispatchTool(const QJsonObject &obj, std::function<void(in
     if (name == "control_connection" && arguments.contains("expected") && host.readAppState) {
         const auto actual = host.readAppState().value("connection").toObject();
         const auto expected = arguments.value("expected").toObject();
+        if (expected.contains("modbusPoints")) {
+            const auto modbus = actual.value("panelSettings").toObject().value("modbus").toObject();
+            if (expected.value("modbusPoints") != modbus.value("points")
+                || expected.value("modbusBase") != modbus.value("addressBase")) {
+                respond(409, {{"ok", false}, {"output", tr("远端寄存器表已变化，请重新打开后编辑")}});
+                return;
+            }
+        }
         for (const auto key : {"session", "currentKind", "status"}) {
             if (expected.value(key) == actual.value(key)) continue;
             const QJsonObject err{{"ok", false}, {"output", tr("桌面端连接已变化，请确认当前设备后重试")}};

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
@@ -8,6 +9,7 @@
 #include "data/channelstore.h"
 #include "ui/tile.h"
 
+struct ModbusConfig;
 class ChannelStore;
 class QGraphicsOpacityEffect;
 class QMenu;
@@ -36,6 +38,7 @@ class ParameterTile : public Tile
 public:
     ParameterTile(const QString &title, ChannelStore *store, QWidget *parent = nullptr);
 
+    std::function<ModbusConfig()> activeModbusConfig;
     QString typeName() const override { return QStringLiteral("params"); }
     QSize defaultGridSize() const override { return {100, 60}; }
     QSize minimumGridSize() const override { return {60, 30}; }

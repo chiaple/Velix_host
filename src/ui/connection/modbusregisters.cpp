@@ -365,11 +365,25 @@ void batchEdit(QWidget *parent, PointModel *model, const QList<int> &rows)
 
 void ModbusPanel::editPoints()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Modbus 寄存器"));
+    auto draft = m_points;
+    if (editPointTable(this, draft, addressBase(), tr("Modbus 寄存器")))
+        setPoints(draft);
+}
+
+void ModbusPanel::setPoints(const QList<Modbus::Point> &points)
+{
+    m_points = points;
+    updatePointsLabel();
+    emit summaryChanged();
+    emit pointsEdited();
+}
+
+bool ModbusPanel::editPointTable(QWidget *parent, QList<Modbus::Point> &initial, int base, const QString &title)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle(title);
     dialog.resize(800, 520);
-    const int base = addressBase();
-    auto *model = new PointModel(m_points, base, &dialog);
+    auto *model = new PointModel(initial, base, &dialog);
     auto *search = new QLineEdit(&dialog);
     search->setObjectName("registerSearch");
     search->setPlaceholderText(tr("搜索区域或地址"));
@@ -402,7 +416,7 @@ void ModbusPanel::editPoints()
         table->setColumnHidden(Offset, !on);
     };
     connect(advanced, &QCheckBox::toggled, table, showAdvanced);
-    advanced->setChecked(hasConversion(m_points));
+    advanced->setChecked(hasConversion(initial));
     showAdvanced(advanced->isChecked());
 
     auto *add = new QPushButton(tr("＋ 添加"), &dialog);
@@ -452,8 +466,10 @@ void ModbusPanel::editPoints()
     };
     auto validate = [=] {
         const bool valid = model->validate();
-        save->setEnabled(valid && model->rowCount() <= Modbus::kMaxPoints);
-        if (model->rowCount() > Modbus::kMaxPoints)
+        save->setEnabled(model->rowCount() > 0 && valid && model->rowCount() <= Modbus::kMaxPoints);
+        if (!model->rowCount())
+            message(tr("请至少保留一个测点"));
+        else if (model->rowCount() > Modbus::kMaxPoints)
             message(tr("最多支持 %1 个测点").arg(Modbus::kMaxPoints));
         else if (!valid)
             message(tr("红色地址超出范围，32 位数据需要两个连续寄存器。"));
@@ -596,8 +612,7 @@ void ModbusPanel::editPoints()
     layout->addWidget(note);
     layout->addLayout(bottom);
     validate();
-    if (dialog.exec() != QDialog::Accepted) return;
-    m_points = model->points;
-    updatePointsLabel();
-    emit summaryChanged();
+    if (dialog.exec() != QDialog::Accepted) return false;
+    initial = model->points;
+    return true;
 }

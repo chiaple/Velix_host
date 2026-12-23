@@ -137,6 +137,7 @@ protected:
     QSize titleSize() const;
     // 暂时藏起名字(波形图：鼠标在图上时藏起来，方便看波形)。藏起来时也不能按住名字拖动
     void setTitleSuppressed(bool suppressed);
+    void revealCloseInCorner();
     void placeOverlays();  // 摆名字、✕、缩放把手的位置。子类内容区的布局变了也可以调
     // 名字标签本身：子类要自己控制它的显示效果时用(视频播放器让它跟控制栏一起淡入淡出)
     QLabel *titleLabel() const { return m_title; }
@@ -200,6 +201,9 @@ private:
     QString m_name;   // 控件名，存进布局；标签上显示的不一定是它(见 titleText)
     QLabel *m_title;  // 浮在角上的名字标签
     QToolButton *m_close;
+    bool m_cornerClose = false;
+    bool m_inCloseCorner = false;
+    void updateCloseCorner(const QPoint &pos);
     QVBoxLayout *m_layout;
     QWidget *m_grip;
     QLabel *m_badge;  // 选目标时中间的大编号，平时藏着

@@ -28,6 +28,8 @@ public:
     void loadSettings(const QJsonObject &settings) override;
     QString brief() const override;
     const QList<Modbus::Point> &points() const { return m_points; }  // 「寄存器…」里列的点
+    static bool editPointTable(QWidget *parent, QList<Modbus::Point> &points, int base, const QString &title);
+    void setPoints(const QList<Modbus::Point> &points);
     int addressBase() const;
     void setAddressBase(int base);
     QStringList generatedNames() const;
@@ -36,6 +38,7 @@ public:
     QStringList channelAddresses() const override;  // 每个点的地址，按 Modscan 的写法(45404)  // 寄存器表：点改了，通道就跟上次不一样
 
 signals:
+    void pointsEdited();
     void addressBaseChanged(int from, int to);
 
 private:

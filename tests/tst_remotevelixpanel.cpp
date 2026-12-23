@@ -390,7 +390,12 @@ void RemoteVelixPanelTest::configuresRemoteModbusAndOtherModes()
         };
         host.controlConnection = [&fake](const QString &action, const QString &kind, const QJsonObject &settings,
                                           const QString &, QString *) {
-            if (action == QLatin1String("connect")) {
+            if (action == "configure" && kind == "modbus") {
+                fake.lastSettings = settings;
+                auto config = fake.panelSettings.value(kind).toObject();
+                config.insert("points", settings.value("points"));
+                fake.panelSettings.insert(kind, config);
+            } else if (action == QLatin1String("connect")) {
                 fake.lastKind = kind;
                 fake.lastSettings = settings;
                 fake.status = QStringLiteral("connected");
@@ -420,6 +425,7 @@ void RemoteVelixPanelTest::configuresRemoteModbusAndOtherModes()
 
     auto *kindBox = panel.findChild<QComboBox *>(QStringLiteral("remoteDeviceKind"));
     auto *connectBtn = panel.findChild<QPushButton *>(QStringLiteral("popoverConnect"));
+    const auto closeSession = qScopeGuard([&panel] { panel.remoteSource()->close(); });
     auto *modbusMode = panel.findChild<QComboBox *>(QStringLiteral("remoteModbusMode"));
     auto *modbusHost = panel.findChild<QLineEdit *>(QStringLiteral("remoteModbusHost"));
     auto *modbusTcpPort = panel.findChild<QSpinBox *>(QStringLiteral("remoteModbusTcpPort"));
@@ -436,6 +442,37 @@ void RemoteVelixPanelTest::configuresRemoteModbusAndOtherModes()
     QCOMPARE(modbusBaud->currentText(), QStringLiteral("115200"));
     QVERIFY(modbusPort->isVisible());
     QVERIFY(!modbusHost->isVisible());
+
+    auto *registers = panel.findChild<QPushButton *>("modbusGroupRegisters");
+    QVERIFY(registers && registers->isEnabled());
+    QSignalSpy edits(&panel, &RemoteVelixPanel::editRegistersRequested);
+    registers->click();
+    QCOMPARE(edits.takeFirst().first().toBool(), false);
+    panel.setRemoteGroup(true);
+    registers->click();
+    QCOMPARE(edits.takeFirst().first().toBool(), true);
+    const auto original = panel.remoteModbusSettings();
+    const auto generation = panel.registerGeneration();
+    const QJsonArray changed{QJsonObject{{"name", "P2"}, {"address", 23}}};
+    panel.setRemoteGroup(false);
+    panel.setRemoteGroup(true);
+    panel.saveRemotePoints(changed, original, generation);
+    QVERIFY(connectBtn->isEnabled());
+    QVERIFY(fake.lastSettings.isEmpty());
+    // 在客户端发起保存前模拟服务端已经被另一个客户端修改，快照尚未到达。
+    auto competing = original;
+    competing.insert("points", QJsonArray{QJsonObject{{"address", 99}}});
+    fake.panelSettings.insert("modbus", competing);
+    QSignalSpy feedback(&panel, &ConnectionPanel::message);
+    panel.saveRemotePoints(changed, original, panel.registerGeneration());
+    QTRY_VERIFY_WITH_TIMEOUT(!feedback.isEmpty(), 3000);
+    QVERIFY(fake.lastSettings.isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(panel.remoteModbusSettings(), competing, 3000);
+    panel.saveRemotePoints(changed, competing, panel.registerGeneration());
+    QTRY_COMPARE_WITH_TIMEOUT(panel.remoteModbusSettings().value("points").toArray(), changed, 3000);
+    QCOMPARE(fake.lastSettings.size(), 1);
+    QCOMPARE(fake.status, QStringLiteral("disconnected"));
+    QTRY_VERIFY(connectBtn->isEnabled());
 
     // 切到 Modbus TCP 并修改参数后连接，应下发准确的设置补丁且不覆盖测点表 points
     const int tcpIdx = modbusMode->findData(QStringLiteral("tcp"));
@@ -461,8 +498,13 @@ void RemoteVelixPanelTest::configuresRemoteModbusAndOtherModes()
     QCOMPARE(fake.lastSettings.value(QStringLiteral("addressBase")).toInt(), 1);
     QVERIFY(!fake.lastSettings.contains(QStringLiteral("points")));
 
-    // 断开后切换 SSH 并修改主机
+    // 服务端处理连接后，等待客户端收到下一帧状态快照再检查控件。
     QTRY_COMPARE_WITH_TIMEOUT(connectBtn->text(), QStringLiteral("断开远端设备"), 3000);
+    QTRY_VERIFY(connectBtn->isEnabled());
+    QVERIFY(!registers->isEnabled());
+    panel.setRemoteGroup(false);
+    QVERIFY(registers->isEnabled());
+    // 断开后切换 SSH 并修改主机
     connectBtn->click();
     QTRY_COMPARE_WITH_TIMEOUT(connectBtn->text(), QStringLiteral("连接远端设备"), 3000);
 
@@ -479,7 +521,6 @@ void RemoteVelixPanelTest::configuresRemoteModbusAndOtherModes()
     QTRY_COMPARE_WITH_TIMEOUT(fake.lastKind, QStringLiteral("ssh"), 3000);
     QCOMPARE(fake.lastSettings.value(QStringLiteral("host")).toString(), QStringLiteral("192.168.1.99"));
 
-    panel.remoteSource()->close();
 }
 
 QTEST_MAIN(RemoteVelixPanelTest)

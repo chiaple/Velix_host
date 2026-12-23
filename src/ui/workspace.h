@@ -63,6 +63,8 @@ public:
     void attachRemoteWorkspace(class RemoteVelixSource *source);
     bool syncRemotePages(const QJsonObject &args, QString *error);
     bool selectWorkspaceGroup(bool remote);
+    std::function<ModbusConfig()> activeModbusConfig;
+    bool remoteGroupSelected() const { return !m_localPages.isEmpty(); }
     bool hasLocalCommands() const { return m_hasLocalCommands; }
     QJsonArray localCommands() const { return m_localCommands; }
 private:
@@ -171,6 +173,7 @@ public:
     void addHeaderWidget(QWidget *widget);
 
 signals:
+    void workspaceGroupChanged(bool remote);
     void imageReceived(int id, const QImage &image);
     void commandRequested(const QByteArray &data);  // 按钮控件要发的命令，交给主窗口发出去
     void flowRequested(const QString &flowId);

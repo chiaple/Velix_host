@@ -88,7 +88,8 @@ struct WaveformGpuLayer::Resources
     std::unique_ptr<QRhiShaderResourceBindings> curveBindings;
     std::vector<float> curveUploadScratch;
 
-    std::array<Quad, 3> quads;  // 0: 底层(X轴条/参考波形), 1: 回退曲线, 2: 上层
+    qint64 infoKey = 0;
+    std::array<Quad, 4> quads;  // 0: 底层(X轴条/参考波形), 1: 回退曲线, 2: 上层, 3: 统计标签
     bool hasUnder = false;
     bool hasOver = false;
     Quad resolve;  // 最后一步：贴中间贴图
@@ -508,6 +509,15 @@ void WaveformGpuLayer::render(QRhiCommandBuffer *cb)
     }
 
     // 2. 底层贴图（条件上传 + 目标矩形）
+    const bool drawInfo = frame.info && !frame.info->isNull();
+    if (drawInfo) {
+        auto &quad = m_res->quads[3];
+        if (m_res->infoKey != frame.info->cacheKey()) {
+            uploadImage(batch, quad, *frame.info, QRect());
+            m_res->infoKey = frame.info->cacheKey();
+        }
+        setQuad(batch, quad, QRectF(frame.infoPos * dpr, QSizeF(frame.info->size())), unit, 1.0);
+    }
     bool drawUnder = false;
     if (frame.under && !frame.under->isNull()) {
         if (!m_res->hasUnder || frame.underChanged || m_res->quads[0].texture->pixelSize() != frame.under->size()) {
@@ -588,6 +598,13 @@ void WaveformGpuLayer::render(QRhiCommandBuffer *cb)
         cb->draw(quint32(m_res->gridScratch.size()));
     }
     const QRhiCommandBuffer::VertexInput input(m_res->vertices.get(), 0);
+    if (drawInfo) {
+        cb->setGraphicsPipeline(m_res->pipeline.get());
+        cb->setScissor(QRhiScissor(0, 0, target.width(), target.height()));
+        cb->setShaderResources(m_res->quads[3].bindings.get());
+        cb->setVertexInput(0, 1, &input);
+        cb->draw(4);
+    }
     if (drawUnder) {
         cb->setGraphicsPipeline(m_res->pipeline.get());
         cb->setScissor(QRhiScissor(0, 0, target.width(), target.height()));

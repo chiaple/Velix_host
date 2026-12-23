@@ -94,6 +94,7 @@
 #include "ui/waterfalltile.h"
 #include "ui/joysticktile.h"
 #include "ui/parametertile.h"
+#include "comm/modbussource.h"
 #include "ui/knobtile.h"
 #include "ui/selecttile.h"
 #include "ui/switchtile.h"
@@ -909,8 +910,13 @@ Tile *Workspace::createTile(const QString &typeName)
         knob->setAutomationStore(m_automation, m_automationProfiles);
         tile = knob;
     }
-    else if (type == QLatin1String("params"))
-        tile = new ParameterTile(tr("参数表 %1").arg(number), m_store);
+    else if (type == QLatin1String("params")) {
+        auto *params = new ParameterTile(tr("参数表 %1").arg(number), m_store);
+        params->activeModbusConfig = [this] {
+            return activeModbusConfig ? activeModbusConfig() : ModbusConfig{};
+        };
+        tile = params;
+    }
     else if (type == QLatin1String("joystick"))
         tile = new JoystickTile(tr("摇杆 %1").arg(number));
     else if (type == QLatin1String("number"))
@@ -2488,6 +2494,7 @@ void Workspace::attachRemoteWorkspace(RemoteVelixSource *source)
             loadPageState(local);
             m_localPages = {};
         }
+        emit workspaceGroupChanged(remoteGroupSelected());
     });
     connect(source, &RemoteVelixSource::sessionClosed, this, [this, sync] {
         m_groupBox->setCurrentIndex(0);

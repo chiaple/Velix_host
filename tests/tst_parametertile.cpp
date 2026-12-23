@@ -1,5 +1,7 @@
 // 参数表：列出通道和当前值、双击当前值填数按模板发(用设备给的名字)、只列选的通道、导出 / 从文件写入、保存再读回
 #include <QHeaderView>
+#include <QLabel>
+#include "comm/modbussource.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -23,6 +25,7 @@ class TestParameterTile : public QObject
 {
     Q_OBJECT
 private slots:
+    void modbusEditHint();
     void listsAndWrites();
     void typingIsNotOverwritten();
     void chromeHiddenUntilHover();
@@ -44,6 +47,44 @@ static ChannelStore *makeStore()
     store->applyMeta({{QStringLiteral("Kp"), QString()}, {QStringLiteral("Speed"), QStringLiteral("rpm")}});
     store->appendFrames({{1.5f, 1200.0f}});
     return store;
+}
+
+void TestParameterTile::modbusEditHint()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    store->setAddresses({"45426", "45427"});
+    ParameterTile tile("params", store.get());
+    ModbusConfig cfg;
+    cfg.addressBase = 1;
+    Modbus::Point p;
+    p.address = 5425;
+    p.name = "Kp";
+    p.function = Modbus::Function::HoldingRegisters;
+    p.type = Modbus::ValueType::UInt16;
+    p.scale = -0.1;
+    p.offset = 10;
+    cfg.points = {p};
+    tile.activeModbusConfig = [&] { return cfg; };
+    tile.loadJson(QJsonObject());
+    tile.resize(600, 300);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *table = tile.findChild<QTableWidget *>();
+    QVERIFY(table->item(0, 2)->toolTip().isEmpty());
+    const auto index = table->model()->index(0, 2);
+    table->setCurrentIndex(index);
+    table->edit(index);
+    QLabel *hint = nullptr;
+    for (auto *label : tile.findChildren<QLabel *>())
+        if (label->text().contains("写入范围")) hint = label;
+    QVERIFY(hint);
+    QVERIFY(hint->text().contains("45426"));
+    QVERIFY(hint->text().contains("地址 5426"));
+    QVERIFY(hint->text().contains("-6543.5 ～ 10"));
+    auto *editor = table->findChild<QLineEdit *>();
+    QVERIFY(editor);
+    QTest::keyClick(editor, Qt::Key_Escape);
+    QTRY_VERIFY(hint->text().isEmpty());
 }
 
 void TestParameterTile::listsAndWrites()

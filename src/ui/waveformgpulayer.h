@@ -39,6 +39,8 @@ public:
 
     struct Frame
     {
+        const QImage *info = nullptr;
+        QPointF infoPos;
         const QImage *under = nullptr;   // 底层（预乘透明度，物理像素）
         QRectF underRect;                // 底层贴图目标逻辑坐标；空则铺满整块控件
         bool underChanged = true;        // false 时复用 GPU 已有底层纹理

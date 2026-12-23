@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QHoverEvent>
 #include <QPainter>
 #include <QTimer>
 #include <QToolButton>
@@ -454,11 +455,12 @@ void Tile::applyChromeOpacity(double opacity)
     };
     apply(m_title, m_titleEffect, titleMode() == ChromeMode::Hover ? opacity : 1.0, titleVisible());
     // ✕ 跟名字一样(停住才显示)；把手只看鼠标在不在控件上
-    const bool closeVisible =
-        !m_layoutLocked && (m_controlsMode == ChromeMode::Always || showing || opacity > 0.0);
+    const bool closeVisible = !m_layoutLocked && (m_cornerClose
+        ? m_inCloseCorner && m_pointerInside
+        : m_controlsMode == ChromeMode::Always || showing || opacity > 0.0);
     const bool gripVisible =
         !m_layoutLocked && (m_controlsMode == ChromeMode::Always || gripOpacity > 0.0);
-    apply(m_close, m_closeEffect, m_controlsMode == ChromeMode::Hover ? opacity : 1.0, closeVisible);
+    apply(m_close, m_closeEffect, !m_cornerClose && m_controlsMode == ChromeMode::Hover ? opacity : 1.0, closeVisible);
     apply(m_grip, m_gripEffect, m_controlsMode == ChromeMode::Hover ? gripOpacity : 1.0, gripVisible);
     chromeOpacityChanged(opacity);
 }
@@ -484,7 +486,7 @@ void Tile::addDisplayMenu(QMenu *menu)
         addChoice(tr("鼠标悬停时显示"), titleMode() == ChromeMode::Hover, [this] { setTitleMode(ChromeMode::Hover); });
         addChoice(tr("不显示"), titleMode() == ChromeMode::Never, [this] { setTitleMode(ChromeMode::Never); });
     }
-    addHeader(tr("关闭和缩放按钮"));
+    addHeader(m_cornerClose ? tr("缩放按钮") : tr("关闭和缩放按钮"));
     addChoice(tr("始终显示"), m_controlsMode == ChromeMode::Always, [this] { setControlsMode(ChromeMode::Always); });
     addChoice(tr("鼠标悬停时显示"), m_controlsMode == ChromeMode::Hover, [this] { setControlsMode(ChromeMode::Hover); });
 }
@@ -524,9 +526,27 @@ void Tile::setLayoutLocked(bool locked)
 }
 
 // 鼠标直接移到里面的子控件(比如波形图)上，外面的 Tile 也会先收到"进来"，所以在这一层管就够了
+void Tile::revealCloseInCorner()
+{
+    m_cornerClose = true;
+    // 子控件覆盖整张波形图，HoverMove 仍会向上传递到外框。
+    setAttribute(Qt::WA_Hover);
+    installEventFilter(this);
+    applyChromeOpacity(m_chromeOpacity);
+}
+
+void Tile::updateCloseCorner(const QPoint &pos)
+{
+    const bool inside = rect().contains(pos) && m_close->geometry().adjusted(-6, -6, 6, 6).contains(pos);
+    if (inside == m_inCloseCorner) return;
+    m_inCloseCorner = inside;
+    applyChromeOpacity(m_chromeOpacity);
+}
+
 void Tile::enterEvent(QEnterEvent *event)
 {
     m_pointerInside = true;
+    if (m_cornerClose) updateCloseCorner(event->position().toPoint());
     if (m_chromeRevealDelay > 0) {
         // 先不显示：等鼠标在顶上停住不动够久(见 updateChromeHover)。
         // 进来之后一直看着位置：挪到别处、或者一直在动，都不显示
@@ -543,6 +563,7 @@ void Tile::enterEvent(QEnterEvent *event)
 void Tile::leaveEvent(QEvent *event)
 {
     m_pointerInside = false;
+    m_inCloseCorner = false;
     if (m_chromeHoverPoll)
         m_chromeHoverPoll->stop();
     if (m_chromeRevealTimer)
@@ -568,6 +589,8 @@ void Tile::setDragHandle(QWidget *handle)
 
 bool Tile::eventFilter(QObject *watched, QEvent *event)
 {
+    if (m_cornerClose && watched == this && event->type() == QEvent::HoverMove)
+        updateCloseCorner(static_cast<QHoverEvent *>(event)->position().toPoint());
     if (m_nativeChrome && watched == this && event->type() == QEvent::Show) {
         // 网页的原生视图在显示时才挂上来，会盖住先建好的名字、按钮：等它挂好再把名字、按钮提上来
         QTimer::singleShot(0, this, [this] { placeOverlays(); });

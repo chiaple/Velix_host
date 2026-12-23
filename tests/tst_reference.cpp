@@ -57,6 +57,7 @@ class TestReference : public QObject
     Q_OBJECT
 private slots:
     void denseWaveformAntiAliased();
+    void infoBehindWaveform();
     void gpuLayersMatchCpu();
     void columnRasterCoverage();
     void columnRasterBreaksAndClips();
@@ -1282,8 +1283,46 @@ void TestReference::autoRangeGrowthKeepsScrolling()
             == full.copy(skip, 0, full.width() - skip, full.height()));
 }
 
-// 显卡绘制模式(WaveformGpuLayer)：底层图 + 曲线画布 + 上层图叠起来，要跟 CPU 一次画出来的一样。
-// 单元测试没有显卡(offscreen)，这里用 QPainter 按显卡层的叠法合成来比
+// 用周期脉冲穿过标签，比较完全覆盖的波形像素，避开抗锯齿边缘。
+void TestReference::infoBehindWaveform()
+{
+    ChannelStore store(20000);
+    QList<QList<float>> samples;
+    for (int i = 0; i < 12000; ++i)
+        samples.append(QList<float>{i % 96 < 48 ? 0.99f : 0.5f});
+    store.appendFrames(samples);
+    TimeWindow window(&store);
+    window.setSize(12000);
+    window.setPaused(true);
+    WaveformView view(&store, &window);
+    view.resize(800, 360);
+    view.setShowAllChannels(true);
+    view.setManualYRange(-1, 1);
+    view.setInfoVisible(false);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const auto plain = view.grab().toImage().convertToFormat(QImage::Format_RGB32);
+    view.setInfoVisible(true);
+    const auto tagged = view.grab().toImage().convertToFormat(QImage::Format_RGB32);
+    QVERIFY(!view.m_infoTag.isNull());
+    const auto plot = view.plotRect();
+    const auto dpr = view.devicePixelRatioF();
+    const auto color = store.channel(0).color.rgb();
+    int trace = 0, changed = 0;
+    for (int y = qCeil((plot.top() + 6) * dpr); y < (plot.top() + 6) * dpr + view.m_infoTag.height(); ++y) {
+        for (int x = qFloor((plot.right() - 90) * dpr); x < (plot.right() - 12) * dpr; ++x) {
+            if (plain.pixel(x, y) == color) {
+                ++trace;
+                QCOMPARE(tagged.pixel(x, y), color);
+            }
+            if (plain.pixel(x, y) != tagged.pixel(x, y)) ++changed;
+        }
+    }
+    QVERIFY2(trace > 30, qPrintable(QString("trace=%1 changed=%2").arg(trace).arg(changed)));
+    QVERIFY(changed > 30);
+}
+
+// 分层合成结果应与 CPU 直接绘制一致。
 void TestReference::gpuLayersMatchCpu()
 {
     ChannelStore store(20000);
@@ -1294,7 +1333,7 @@ void TestReference::gpuLayersMatchCpu()
     TimeWindow window(&store);
     window.setSize(samples.size()); window.setPaused(true);
     WaveformView view(&store, &window);
-    view.setShowAllChannels(true); view.setManualYRange(-1.3, 1.3); view.setInfoVisible(false);
+    view.setShowAllChannels(true); view.setManualYRange(-1.3, 1.3); view.setInfoVisible(true);
     view.resize(700, 360); view.show();
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     const QImage cpu = view.grab().toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -1660,6 +1699,10 @@ void TestReference::triggerHandleAvoidsCloseButton()
     auto *close = tile.findChild<QToolButton *>("closeButton");
     QVERIFY(close);
     QSignalSpy closed(&tile, &Tile::closeRequested);
+    auto hover = [&tile](const QPoint &pos) {
+        QHoverEvent event(QEvent::HoverMove, pos, tile.mapToGlobal(pos), QPoint(-1, -1));
+        QCoreApplication::sendEvent(&tile, &event);
+    };
     TimeWindow::Trigger trigger;
     trigger.enabled = true; trigger.channel = 0; trigger.level = 1;
     window.setTrigger(trigger);
@@ -1671,7 +1714,11 @@ void TestReference::triggerHandleAvoidsCloseButton()
         QCoreApplication::sendEvent(&tile, &enter);
         window.setTriggerLevel(1);
         view->grab();
+        QVERIFY(!close->isVisible());
+        hover(close->geometry().center());
         QVERIFY(close->isVisible());
+        hover(tile.rect().center());
+        QVERIFY(!close->isVisible());
         const QPoint closeCorner = view->mapFromGlobal(close->mapToGlobal(QPoint()));
         const QPoint handle(closeCorner.x() - 13, 9);
         QCOMPARE(tile.childAt(view->mapTo(&tile, handle)), view);
@@ -1686,6 +1733,8 @@ void TestReference::triggerHandleAvoidsCloseButton()
         QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, middle.toPoint());
         QCOMPARE(closed.count(), 0);
     }
+    hover(close->geometry().center());
+    QVERIFY(close->isVisible());
     QTest::mouseClick(close, Qt::LeftButton);
     QCOMPARE(closed.count(), 1); // 关闭按钮仍能独立使用。
 }

@@ -38,6 +38,17 @@ public:
 
 signals:
     void layoutSizeChanged();
+    void editRegistersRequested(bool remote);
+
+public:
+    void setRemoteGroup(bool remote);
+    bool remoteModbusActive() const {
+        return m_remoteConnection.value("currentKind").toString() == "modbus"
+            && m_remoteConnection.value("status").toString() == "connected";
+    }
+    QJsonObject remoteModbusSettings() const { return m_remotePanelSettings.value("modbus").toObject(); }
+    void saveRemotePoints(const QJsonArray &points, const QJsonObject &original, int generation);
+    int registerGeneration() const { return m_registerGeneration; }
 
 private:
     void buildRemoteDeviceSection();
@@ -109,6 +120,9 @@ private:
     QSpinBox *m_remoteModbusTcpPort = nullptr;
     QSpinBox *m_remoteModbusSlave = nullptr;
     QSpinBox *m_remoteModbusInterval = nullptr;
+    QPushButton *m_registerButton = nullptr;
+    bool m_remoteGroupSelected = false;
+    int m_registerGeneration = 0;
     QSpinBox *m_remoteModbusTimeout = nullptr;
     QComboBox *m_remoteModbusBase = nullptr;
 

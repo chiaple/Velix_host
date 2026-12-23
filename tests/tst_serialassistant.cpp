@@ -70,6 +70,27 @@ private:
     }
 
 private slots:
+    void independentRegisterDrafts()
+    {
+        ModbusPanel local;
+        auto original = local.saveSettings();
+        auto remote = Modbus::rangePoints(Modbus::Function::HoldingRegisters, 41, 1, Modbus::ValueType::UInt16);
+        for (bool commit : {false, true}) {
+            QTimer::singleShot(0, &local, [commit] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
+                auto *model = dialog->findChild<QTableView *>("registerTable")->model();
+                QCOMPARE(model->index(0, 1).data().toInt(), 42);
+                QVERIFY(model->setData(model->index(0, 1), 100));
+                if (commit) dialog->accept();
+            });
+            QCOMPARE(ModbusPanel::editPointTable(&local, remote, 1, "Remote"), commit);
+            QCOMPARE(remote.first().address, commit ? 99 : 41);
+            QCOMPARE(local.saveSettings(), original);
+        }
+    }
+
     void registerEditor()
     {
         ModbusPanel panel;

@@ -687,6 +687,32 @@ Ai::ToolHost MainWindow::makeAgentHost()
             return false;
         }
 
+        // 单独保存测点不能切换服务端当前连接方式。
+        if (action == "configure" && kind == "modbus" && protocol.isEmpty()
+            && settings.size() == 1 && settings.contains("points")) {
+            const auto array = settings.value("points").toArray();
+            if (activeSource() || connectingSource() || array.isEmpty() || array.size() > Modbus::kMaxPoints) {
+                if (error) *error = tr("请断开设备并检查 Modbus 测点数量");
+                return false;
+            }
+            const auto points = Modbus::pointsFromJson(array);
+            for (int i = 0; i < points.size(); ++i) {
+                const auto &point = points.at(i);
+                if (!array.at(i).isObject() || point.address + point.registers() > 65536
+                    || array.at(i).toObject().value("address").toInt(-1) != point.address) {
+                    if (error) *error = tr("Modbus 测点地址无效");
+                    return false;
+                }
+            }
+            for (auto *panel : std::as_const(m_panels)) {
+                if (auto *modbus = qobject_cast<ModbusPanel *>(panel)) {
+                    modbus->setPoints(points);
+                    return true;
+                }
+            }
+            if (error) *error = tr("Modbus 数据源不可用");
+            return false;
+        }
         if (action == QLatin1String("configure") || action == QLatin1String("connect")) {
             if (!kind.isEmpty()) {
                 const int idx = findPanelIndex(kind);

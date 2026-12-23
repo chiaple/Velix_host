@@ -416,6 +416,11 @@ private:
     bool m_measurePending = false;
     quint64 m_measureRevision = 0;
 
+    QImage m_infoTag;
+    QFont m_infoFont;
+    QString m_infoText;
+    QColor m_infoBg, m_infoFg;
+    std::optional<QPointF> m_gpuInfoPos;
     bool m_infoVisible = true;
     int m_titleReserve = 0;
     double m_yAxisRight = 48;  // 纵轴刻度数字那一条的右边：鼠标在它左边滚轮缩放纵轴(每次重画时更新)
@@ -463,10 +468,7 @@ private:
         int triggerState = 0;
         bool autoY = true;
         QString refFileName;
-        bool infoVisible = true;
-        int fps = 0;
         qsizetype count = 0;
-        size_t traceCount = 0;
         bool triggerEnabled = false;
         int triggerChannel = -1;
         double triggerLevel = 0.0;
@@ -506,8 +508,8 @@ private:
             return pixels == other.pixels && dpr == other.dpr && plot == other.plot && yLow == other.yLow
                 && yHigh == other.yHigh && titleReserve == other.titleReserve && paused == other.paused
                 && scrolledBack == other.scrolledBack && triggerState == other.triggerState && autoY == other.autoY
-                && refFileName == other.refFileName && infoVisible == other.infoVisible && fps == other.fps
-                && count == other.count && traceCount == other.traceCount && triggerEnabled == other.triggerEnabled
+                && refFileName == other.refFileName
+                && count == other.count && triggerEnabled == other.triggerEnabled
                 && triggerChannel == other.triggerChannel && triggerLevel == other.triggerLevel
                 && triggerMarker == other.triggerMarker && closeRect == other.closeRect
                 && cursorsShown == other.cursorsShown && cursorA == other.cursorA && cursorB == other.cursorB
@@ -542,6 +544,8 @@ private:
     // CPU 自适应静态底图缓存：仅在连续 2+ 帧底图完全相同时激活（悬停、游标拖动、静态曝光重绘零开销）
     struct CpuBaseKey
     {
+        qint64 infoKey = 0;
+        QPointF infoPos;
         QSize pixels;
         qreal dpr = 0.0;
         QRectF plot;
@@ -565,7 +569,8 @@ private:
         std::vector<quint64> revisions;
         bool operator==(const CpuBaseKey &other) const
         {
-            return pixels == other.pixels && dpr == other.dpr && plot == other.plot && bgColor == other.bgColor
+            return infoKey == other.infoKey && infoPos == other.infoPos
+                && pixels == other.pixels && dpr == other.dpr && plot == other.plot && bgColor == other.bgColor
                 && gridColor == other.gridColor && axisColor == other.axisColor
                 && overlayColor == other.overlayColor && viewFirst == other.viewFirst && count == other.count
                 && lead == other.lead && fraction == other.fraction && yLow == other.yLow && yHigh == other.yHigh

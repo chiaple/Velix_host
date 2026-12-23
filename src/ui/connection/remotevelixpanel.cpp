@@ -428,6 +428,12 @@ void RemoteVelixPanel::buildRemoteDeviceSection()
         timingRow->addWidget(m_remoteModbusInterval);
         timingRow->addWidget(new QLabel(tr("超时"), m_modbusPage));
         timingRow->addWidget(m_remoteModbusTimeout);
+        m_registerButton = new QPushButton(tr("本地寄存器…"), m_modbusPage);
+        m_registerButton->setObjectName("modbusGroupRegisters");
+        connect(m_registerButton, &QPushButton::clicked, this, [this] {
+            emit editRegistersRequested(m_remoteGroupSelected);
+        });
+        timingRow->addWidget(m_registerButton);
         timingRow->addStretch(1);
         vbox->addLayout(timingRow);
 
@@ -801,6 +807,7 @@ void RemoteVelixPanel::clearRemoteDeviceState()
         return;
     m_remoteConnection = {};
     m_remoteProtocol = {};
+    setRemoteGroup(false);
     m_remotePanelSettings = {};
     m_remoteSerialPorts = {};
     m_remoteWritable = false;
@@ -1165,6 +1172,8 @@ void RemoteVelixPanel::handleSnapshot(const QJsonObject &snapshot)
     const QJsonObject panelSettings = connection.value(QStringLiteral("panelSettings")).toObject();
     const bool firstLoad = m_remoteConnection.isEmpty();
     m_remoteConnection = connection;
+    if (m_remoteGroupSelected && (prevSession != nextSession || prevStatus != nextStatus || permissionChanged))
+        ++m_registerGeneration;
     m_remotePanelSettings = panelSettings;
 
     // 当远端状态切换或用户没有正在编辑时，将界面同步到远端当前连接方式与参数
@@ -1236,7 +1245,16 @@ void RemoteVelixPanel::refreshRemoteControls()
     m_udpPage->setEnabled(editable && idle);
     m_wsPage->setEnabled(editable && idle);
     m_mqttPage->setEnabled(editable && idle);
-    m_modbusPage->setEnabled(editable && idle);
+    const bool modbusEditable = editable && idle;
+    m_remoteModbusMode->setEnabled(modbusEditable);
+    m_remoteModbusSlave->setEnabled(modbusEditable);
+    m_remoteModbusBase->setEnabled(modbusEditable);
+    m_remoteModbusRtuBox->setEnabled(modbusEditable);
+    m_remoteModbusTcpBox->setEnabled(modbusEditable);
+    m_remoteModbusInterval->setEnabled(modbusEditable);
+    m_remoteModbusTimeout->setEnabled(modbusEditable);
+    m_registerButton->setEnabled(!m_remoteGroupSelected || (editable && idle
+                                 && remoteModbusSettings().value("points").isArray()));
     m_sshPage->setEnabled(editable && idle);
     m_canPage->setEnabled(editable && idle);
     m_canBusPage->setEnabled(editable && idle);
@@ -1244,6 +1262,40 @@ void RemoteVelixPanel::refreshRemoteControls()
     m_rttPage->setEnabled(editable && idle);
     m_memoryPage->setEnabled(editable && idle);
     m_simulatedPage->setEnabled(editable && idle);
+}
+
+void RemoteVelixPanel::setRemoteGroup(bool remote)
+{
+    ++m_registerGeneration;
+    m_remoteGroupSelected = remote;
+    m_registerButton->setToolTip(remote ? tr("编辑服务端测点，需断开远端设备并允许写入")
+                                        : tr("仅修改本机测点，不会发送到服务端"));
+    m_registerButton->setText(remote ? tr("远端寄存器…") : tr("本地寄存器…"));
+    refreshRemoteControls();
+}
+
+void RemoteVelixPanel::saveRemotePoints(const QJsonArray &points, const QJsonObject &original, int generation)
+{
+    if (generation != m_registerGeneration || !m_remoteGroupSelected || !m_source->online()
+        || !m_source->writable() || m_remotePending || original != remoteModbusSettings()
+        || m_remoteConnection.value("status").toString() != "disconnected") {
+        emit message(tr("远端连接或测点已变化，未保存，请重新打开寄存器表"));
+        return;
+    }
+    QJsonObject expected;
+    for (const char *key : {"session", "currentKind", "status"})
+        expected.insert(key, m_remoteConnection.value(key));
+    expected.insert("modbusPoints", original.value("points"));
+    expected.insert("modbusBase", original.value("addressBase"));
+    const QJsonObject args{{"action", "configure"}, {"kind", "modbus"},
+                           {"settings", QJsonObject{{"points", points}}}, {"expected", expected}};
+    m_remotePending = true;
+    refreshRemoteControls();
+    m_source->callTool("control_connection", args, [this](bool ok, const QString &output) {
+        m_remotePending = false;
+        emit message(ok ? tr("远端寄存器已保存") : tr("远端寄存器保存失败：%1").arg(output));
+        refreshRemoteControls();
+    });
 }
 
 void RemoteVelixPanel::submitRemoteConnectionToggle()

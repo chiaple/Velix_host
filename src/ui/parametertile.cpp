@@ -27,6 +27,9 @@
 #include <QEvent>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QStyledItemDelegate>
+#include "comm/modbussource.h"
+#include "comm/modbuscommand.h"
 #include <QTimer>
 #include <QShowEvent>
 #include <QHideEvent>
@@ -44,6 +47,39 @@
 namespace {
 
 enum Column { NameColumn, AddressColumn, ValueColumn, UnitColumn, NoteColumn, ColumnCount };
+
+class ValueDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QString hint;
+    std::function<bool(int)> beginEdit;
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        if (!beginEdit(index.row())) return nullptr;
+        return QStyledItemDelegate::createEditor(parent, option, index);
+    }
+};
+
+QString writeRange(const Modbus::Point &point)
+{
+    if (point.isBit()) return QObject::tr("0 或 1");
+    double low = 0, high = 0;
+    using Modbus::ValueType;
+    switch (point.type) {
+    case ValueType::UInt16: high = 65535; break;
+    case ValueType::Int16: low = -32768; high = 32767; break;
+    case ValueType::UInt32: high = 4294967295.; break;
+    case ValueType::Int32: low = -2147483648.; high = 2147483647.; break;
+    case ValueType::Float32: high = std::numeric_limits<float>::max(); low = -high; break;
+    }
+    if (point.scale != 0) {
+        low = low * point.scale + point.offset;
+        high = high * point.scale + point.offset;
+    }
+    if (low > high) std::swap(low, high);
+    return QStringLiteral("%1 ～ %2").arg(QString::number(low, 'g', 15), QString::number(high, 'g', 15));
+}
 
 constexpr int kTopGlassHeight = 64;  // 顶上那条渐变毛玻璃的高度，跟视频控件顶部一样
 
@@ -114,8 +150,38 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     m_table->setColumnCount(ColumnCount);
     // 名称：设备给的或用户起的；通道：这一路在设备里的位置(Modbus 寄存器地址 40001，别的连接方式 CH0)
     m_table->setHorizontalHeaderLabels({tr("名称"), tr("通道"), tr("当前值"), tr("单位"), tr("备注")});
-    if (QTableWidgetItem *item = m_table->horizontalHeaderItem(ValueColumn))
-        item->setToolTip(tr("双击这一格填要写入的值，按回车发送"));
+    auto *delegate = new ValueDelegate(m_table);
+    m_table->setItemDelegateForColumn(ValueColumn, delegate);
+    delegate->beginEdit = [this, delegate](int row) {
+        delegate->hint.clear();
+        if (!activeModbusConfig || row < 0 || row >= m_listed.size()) return true;
+        const auto config = activeModbusConfig();
+        if (config.points.isEmpty()) return true;
+        const auto &channel = m_store->channel(m_listed.at(row));
+        if (channel.virtualChannel || channel.staticChannel) return true;
+        const QString target = deviceName(m_listed.at(row)).trimmed();
+        for (int i = 0; i < config.points.size(); ++i) {
+            const auto &point = config.points.at(i);
+            const QString address = Modbus::modscanName(point.function, point.address);
+            // 镜像通道传输的是界面地址，本机通道保留完整 Modscan 编号。
+            const bool mirror = channel.address == QString::number(point.address + config.addressBase);
+            if (address != channel.address && !mirror) continue;
+            if (point.name.trimmed() != target && i != m_listed.at(row)) continue;
+            const QString label = tr("%1 %2（地址 %3）").arg(Modbus::functionName(point.function), address)
+                                      .arg(point.address + config.addressBase);
+            if (!Modbus::isWritable(point)) {
+                m_status->setText(tr("%1 · 只读").arg(label));
+                return false;
+            }
+            delegate->hint = tr("%1 · 写入范围 %2").arg(label, writeRange(point));
+            m_status->setText(delegate->hint);
+            return true;
+        }
+        return true;
+    };
+    connect(delegate, &QAbstractItemDelegate::closeEditor, this, [this, delegate] {
+        if (m_status->text() == delegate->hint) m_status->clear();
+    });
     m_table->verticalHeader()->hide();
     m_table->setSelectionMode(QAbstractItemView::NoSelection);
     // 双击能改的只有「当前值」(填要写入的数)和「备注」(写给自己看的)，别的格子去掉了可编辑的标记
@@ -420,14 +486,10 @@ void ParameterTile::setReadOnly(bool readOnly)
 {
     m_readOnly = readOnly;
     const QSignalBlocker blocker(m_table);
-    m_table->horizontalHeaderItem(ValueColumn)->setToolTip(readOnly ? QString()
-        : tr("双击这一格填要写入的值，按回车发送"));
     for (int row = 0; row < m_table->rowCount(); ++row) {
         auto *value = m_table->item(row, ValueColumn);
         const auto flags = value->flags();
         value->setFlags(readOnly ? flags & ~Qt::ItemIsEditable : flags | Qt::ItemIsEditable);
-        if (value->data(Qt::UserRole).toString().isEmpty())
-            value->setToolTip(readOnly ? QString() : tr("双击这一格填要写入的值，按回车发送"));
     }
     refreshOtherRow();
 }
@@ -481,8 +543,6 @@ void ParameterTile::rebuild()
         value->setFlags(m_readOnly ? Qt::ItemIsEnabled : Qt::ItemIsEnabled | Qt::ItemIsEditable);
         value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        if (!m_readOnly)
-            value->setToolTip(tr("双击填要写入的值，按回车发送，${name} 换成「%1」").arg(name));
         m_table->setItem(row, ValueColumn, value);
         auto *unit = new QTableWidgetItem(m_store->channel(channel).unit);
         unit->setFlags(readOnly);

@@ -1,5 +1,6 @@
 #include "ui/smoothing.h"
 #include "ui/waveformview.h"
+#include <QVarLengthArray>
 #include "ui/waveformgpulayer.h"
 #include "data/perfmonitor.h"
 #include "ui/waveformview_p.h"
@@ -734,6 +735,7 @@ void WaveformView::enableGpu()
         m_gpuPixels = pixels;
         m_gpuTraces = GpuTraces();
         m_gpuGridRects.clear();
+        m_gpuInfoPos.reset();
         m_gpuUnderChanged = false;
         m_gpuUnderHasContent = false;
         m_gpuUnderRect = QRectF();
@@ -751,6 +753,10 @@ void WaveformView::enableGpu()
             frame.under = &m_gpuUnder;
             frame.underRect = m_gpuUnderRect;
             frame.underChanged = m_gpuUnderChanged;
+        }
+        if (m_gpuInfoPos) {
+            frame.info = &m_infoTag;
+            frame.infoPos = *m_gpuInfoPos;
         }
         frame.showOver = m_gpuOverHasContent;
         if (m_gpuOverHasContent && !m_gpuOver.isNull()) {
@@ -1119,6 +1125,85 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         }
     }
 
+    // 先排版，状态提示仍在上层，右上角统计放在网格和所有曲线之间。
+    const QFontMetrics tagMetrics(fixedFont());
+    const double tagHeight = tagMetrics.height() + 4;
+    const double tagTop = plot.top() + 6;
+    struct StatusTag { QRectF box; QString text; QColor color; };
+    QVarLengthArray<StatusTag, 6> statusTags;
+    double x = plot.left() + 6 + m_titleReserve;
+    auto addStatus = [&](const QString &text, const QColor &color) {
+        const double w = tagMetrics.horizontalAdvance(text) + 12;
+        statusTags.append(StatusTag{QRectF(x, tagTop, w, tagHeight), text, color});
+        x += w + 6;
+    };
+    switch (m_window->triggerState()) {
+    case TimeWindow::TriggerState::Off:
+        break;
+    case TimeWindow::TriggerState::Triggered:
+        if (!m_window->isPaused())
+            addStatus(tr("已触发"), Theme::color(QStringLiteral("success")));
+        break;
+    case TimeWindow::TriggerState::Rolling:
+        if (!m_window->isPaused())
+            addStatus(tr("没等到触发 · 自动滚动"), axisText());
+        break;
+    case TimeWindow::TriggerState::Waiting:
+        if (!m_window->isPaused())
+            addStatus(tr("等待触发"), pausedText());
+        break;
+    case TimeWindow::TriggerState::Stopped:
+        addStatus(tr("单次触发 · 点「继续」再等一次"), manualText());
+        break;
+    }
+    if (!m_reference.isEmpty())
+        addStatus(tr("参考：%1").arg(m_reference.fileName), axisText());
+    QPointF infoPos;
+    bool showInfo = false;
+    if (m_infoVisible && plot.width() >= 240.0) {
+        const auto &trigger = m_window->trigger();
+        const bool hasTrigger = trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count()
+                                && isChannelShown(trigger.channel);
+        const double right = hasTrigger ? triggerHandleRight() - 18.0 - 6.0 : plot.right() - 6.0;
+        const QString fullInfo = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
+        const QString compactInfo = tr("%1 FPS").arg(m_fps);
+        const double fullWidth = tagMetrics.horizontalAdvance(fullInfo) + 12;
+        const bool useCompact = plot.width() < 380.0 || (right - fullWidth < x + 8.0);
+        const QString &info = useCompact ? compactInfo : fullInfo;
+        const double w = useCompact ? tagMetrics.horizontalAdvance(compactInfo) + 12 : fullWidth;
+        QRectF box(right - w, tagTop, w, tagHeight);
+        if (box.left() < x + 4.0)
+            box.translate(0, tagHeight + 4);
+        infoPos = QPointF(qRound(box.x() * dpr) / dpr, qRound(box.y() * dpr) / dpr);
+        const QSize pixels(qCeil(w * dpr), qCeil(tagHeight * dpr));
+        QColor bg = overlayBackground();
+        bg.setAlphaF(bg.alphaF() * 0.7);
+        const QColor fg = axisText();
+        if (m_infoTag.size() != pixels || m_infoTag.devicePixelRatio() != dpr || m_infoText != info
+            || m_infoBg != bg || m_infoFg != fg || m_infoFont != fixedFont()) {
+            m_infoTag = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+            m_infoTag.setDevicePixelRatio(dpr);
+            m_infoTag.fill(Qt::transparent);
+            m_infoText = info;
+            m_infoBg = bg;
+            m_infoFg = fg;
+            m_infoFont = fixedFont();
+            QPainter tag(&m_infoTag);
+            tag.setFont(m_infoFont);
+            tag.setPen(Qt::NoPen);
+            tag.setBrush(bg);
+            const QRectF local(QPointF(), box.size());
+            tag.drawRoundedRect(local, 4, 4);
+            tag.setPen(fg);
+            tag.drawText(local, Qt::AlignCenter, info);
+        }
+        showInfo = true;
+        if (gpuLayerActive) m_gpuInfoPos = infoPos;
+    }
+    auto drawInfo = [&](QPainter &target) {
+        if (showInfo) target.drawImage(infoPos, m_infoTag);
+    };
+
     // ---- CPU 自适应静态底图缓存：实时滚动零额外复制，暂停悬停 / 拖游标 / 重绘直接贴缓存 ----
     std::vector<quint64> currentRevisions;
     currentRevisions.reserve(traces.size());
@@ -1139,6 +1224,8 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
             const QSize basePixels(qMax(1, int(std::round(double(width()) * dpr))),
                                    qMax(1, int(std::round(double(height()) * dpr))));
             CpuBaseKey baseKey;
+            baseKey.infoKey = showInfo ? m_infoTag.cacheKey() : 0;
+            baseKey.infoPos = infoPos;
             baseKey.pixels = basePixels;
             baseKey.dpr = dpr;
             baseKey.plot = plot;
@@ -1592,6 +1679,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         if (!cpuBaseHit) {
             QPainter &scenePainter = cpuBaseBuilding ? cpuBasePainter : painter;
             drawGridAndXLabels(scenePainter);
+            drawInfo(scenePainter);
             drawReferenceTraces(scenePainter);
             if (columnFill) {
                 renderColumnTraces(&scenePainter);
@@ -1610,6 +1698,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     } else if (!gpuLayerActive) {
         // ---- 分支 B：TestReference::gpuLayersMatchCpu（gpu == true && m_gpu == nullptr）兼容路径 ----
         drawGridAndXLabels(painter);
+        drawInfo(painter);
         drawReferenceTraces(painter);
         if (columnFill) {
             renderColumnTraces(nullptr);
@@ -1705,68 +1794,14 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     }
 
     auto drawTagsAndOverlays = [&](QPainter &targetPainter, QRectF *boundsOut) {
-        const QFontMetrics tagMetrics = targetPainter.fontMetrics();
-        const double tagHeight = tagMetrics.height() + 4;
-        const double tagTop = plot.top() + 6;
-        auto drawOverlay = [&](const QRectF &box, const QString &text, const QColor &color) {
+        for (const auto &tag : statusTags) {
             targetPainter.setPen(Qt::NoPen);
             targetPainter.setBrush(overlayBackground());
-            targetPainter.drawRoundedRect(box, 4, 4);
-            targetPainter.setPen(color);
-            targetPainter.drawText(box, Qt::AlignCenter, text);
+            targetPainter.drawRoundedRect(tag.box, 4, 4);
+            targetPainter.setPen(tag.color);
+            targetPainter.drawText(tag.box, Qt::AlignCenter, tag.text);
             if (boundsOut)
-                *boundsOut = boundsOut->isEmpty() ? box : boundsOut->united(box);
-        };
-
-        double x = plot.left() + 6 + m_titleReserve;
-        auto drawTag = [&](const QString &text, const QColor &color) {
-            const double w = tagMetrics.horizontalAdvance(text) + 12;
-            drawOverlay(QRectF(x, tagTop, w, tagHeight), text, color);
-            x += w + 6;
-        };
-        if (m_window->isPaused()) {
-            drawTag(range.scrolledBack > 0 ? tr("已暂停 · 往回 %L1 帧").arg(range.scrolledBack) : tr("已暂停"),
-                    pausedText());
-        }
-        switch (m_window->triggerState()) {
-        case TimeWindow::TriggerState::Off:
-            break;
-        case TimeWindow::TriggerState::Triggered:
-            if (!m_window->isPaused())
-                drawTag(tr("已触发"), Theme::color(QStringLiteral("success")));
-            break;
-        case TimeWindow::TriggerState::Rolling:
-            if (!m_window->isPaused())
-                drawTag(tr("没等到触发 · 自动滚动"), axisText());
-            break;
-        case TimeWindow::TriggerState::Waiting:
-            if (!m_window->isPaused())
-                drawTag(tr("等待触发"), pausedText());
-            break;
-        case TimeWindow::TriggerState::Stopped:
-            drawTag(tr("单次触发 · 点「继续」再等一次"), manualText());
-            break;
-        }
-        if (!m_autoY)
-            drawTag(tr("纵轴手动 · 双击恢复自动"), manualText());
-        if (!m_reference.isEmpty())
-            drawTag(tr("参考：%1").arg(m_reference.fileName), axisText());
-
-        if (m_infoVisible && plot.width() >= 240.0) {
-            const auto &trigger = m_window->trigger();
-            const bool hasTrigger = trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count()
-                                    && isChannelShown(trigger.channel);
-            const double right = hasTrigger ? triggerHandleRight() - 18.0 - 6.0 : plot.right() - 6.0;
-            const QString fullInfo = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
-            const QString compactInfo = tr("%1 FPS").arg(m_fps);
-            const double fullWidth = tagMetrics.horizontalAdvance(fullInfo) + 12;
-            const bool useCompact = plot.width() < 380.0 || (right - fullWidth < x + 8.0);
-            const QString &info = useCompact ? compactInfo : fullInfo;
-            const double w = useCompact ? tagMetrics.horizontalAdvance(compactInfo) + 12 : fullWidth;
-            QRectF box(right - w, tagTop, w, tagHeight);
-            if (box.left() < x + 4.0)
-                box.translate(0, tagHeight + 4);
-            drawOverlay(box, info, axisText());
+                *boundsOut = boundsOut->isEmpty() ? tag.box : boundsOut->united(tag.box);
         }
 
         drawTrigger(targetPainter, range, m_channelList);
@@ -1800,10 +1835,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     overKey.triggerState = int(m_window->triggerState());
     overKey.autoY = m_autoY;
     overKey.refFileName = m_reference.isEmpty() ? QString() : m_reference.fileName;
-    overKey.infoVisible = m_infoVisible;
-    overKey.fps = m_fps;
     overKey.count = count;
-    overKey.traceCount = traces.size();
     const auto &trig = m_window->trigger();
     overKey.triggerEnabled = trig.enabled;
     overKey.triggerChannel = trig.channel;

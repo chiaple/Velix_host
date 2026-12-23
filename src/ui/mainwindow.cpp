@@ -1225,19 +1225,28 @@ void MainWindow::registerChoiceApis()
     registerChoiceApi({"ctx.modbus.registers()", "列出已配置点位", "", "对象数组",
                        "return ctx.modbus.registers().map(r => r.address);",
                        "address 跟随寻址方式，rawAddress 为协议地址，modscan 为完整编号", "() => read()", this, [this] {
+        const bool remote = m_workspace && m_workspace->remoteGroupSelected();
         for (auto *panel : std::as_const(m_panels)) {
-            if (auto *modbus = qobject_cast<ModbusPanel *>(panel)) {
-                QJsonArray entries;
-                for (const auto &point : modbus->points()) {
-                    auto entry = point.toJson();
-                    entry.insert("rawAddress", point.address);
-                    entry.insert("address", point.address + modbus->addressBase());
-                    entry.insert("addressBase", modbus->addressBase());
-                    entry.insert("modscan", Modbus::modscanName(point.function, point.address));
-                    entries.append(entry);
-                }
-                return entries;
+            QJsonObject settings;
+            if (remote) {
+                auto *source = qobject_cast<RemoteVelixPanel *>(panel);
+                if (!source) continue;
+                settings = source->remoteModbusSettings();
+            } else {
+                if (!qobject_cast<ModbusPanel *>(panel)) continue;
+                settings = panel->saveSettings();
             }
+            const auto config = ModbusConfig::fromJson(settings);
+            QJsonArray entries;
+            for (const auto &point : config.points) {
+                auto entry = point.toJson();
+                entry.insert("rawAddress", point.address);
+                entry.insert("address", point.address + config.addressBase);
+                entry.insert("addressBase", config.addressBase);
+                entry.insert("modscan", Modbus::modscanName(point.function, point.address));
+                entries.append(entry);
+            }
+            return entries;
         }
         return QJsonArray{};
     }});
