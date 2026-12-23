@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QVariantAnimation>
 #include <QTest>
 #include <QApplication>
 #include <QComboBox>
@@ -539,7 +540,11 @@ void TestKnobTile::boxEditAnimatesSliderOnly()
     box->setValue(900);
     QCOMPARE(box->value(), 900.0);
     QVERIFY(slider->value() < 900);
-    QTest::qWait(60);
+    // 显式推进动画，避免 CI 窗口刷新延迟让固定等待错过中间帧。
+    auto *animation = tile.findChild<QVariantAnimation *>("sliderValueAnimation");
+    QVERIFY(animation);
+    QCOMPARE(animation->state(), QAbstractAnimation::Running);
+    animation->setCurrentTime(animation->duration() / 2);
     QCOMPARE(box->value(), 900.0);
     QVERIFY(slider->value() > 0 && slider->value() < 900);
     QTRY_COMPARE(sent.size(), 1);
@@ -550,7 +555,8 @@ void TestKnobTile::boxEditAnimatesSliderOnly()
     // 动画途中再次改输入框：输入框保持最新值，滑条从当前位置平滑滑过去
     box->setValue(200);
     QCOMPARE(box->value(), 200.0);
-    QTest::qWait(40);
+    QCOMPARE(animation->state(), QAbstractAnimation::Running);
+    animation->setCurrentTime(animation->duration() / 2);
     QCOMPARE(box->value(), 200.0);
     QVERIFY(slider->value() > 200 && slider->value() < 900);
     QTRY_COMPARE(slider->value(), 200);

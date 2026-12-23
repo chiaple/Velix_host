@@ -342,6 +342,7 @@ void SliderTile::setValue(double value, bool animate, bool animateBox)
     m_animateBox = animateBox;
     if (!m_valueAnimation) {
         m_valueAnimation = new QVariantAnimation(this);
+        m_valueAnimation->setObjectName(QStringLiteral("sliderValueAnimation"));
         m_valueAnimation->setDuration(300);
         m_valueAnimation->setEasingCurve(QEasingCurve::OutCubic);
         connect(m_valueAnimation, &QVariantAnimation::valueChanged, this,
