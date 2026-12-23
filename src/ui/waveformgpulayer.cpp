@@ -598,13 +598,6 @@ void WaveformGpuLayer::render(QRhiCommandBuffer *cb)
         cb->draw(quint32(m_res->gridScratch.size()));
     }
     const QRhiCommandBuffer::VertexInput input(m_res->vertices.get(), 0);
-    if (drawInfo) {
-        cb->setGraphicsPipeline(m_res->pipeline.get());
-        cb->setScissor(QRhiScissor(0, 0, target.width(), target.height()));
-        cb->setShaderResources(m_res->quads[3].bindings.get());
-        cb->setVertexInput(0, 1, &input);
-        cb->draw(4);
-    }
     if (drawUnder) {
         cb->setGraphicsPipeline(m_res->pipeline.get());
         cb->setScissor(QRhiScissor(0, 0, target.width(), target.height()));
@@ -624,6 +617,13 @@ void WaveformGpuLayer::render(QRhiCommandBuffer *cb)
         cb->setScissor(QRhiScissor(traceScissor.left(), target.height() - traceScissor.bottom() - 1,
                                    traceScissor.width(), traceScissor.height()));
         cb->setShaderResources(m_res->quads[1].bindings.get());
+        cb->setVertexInput(0, 1, &input);
+        cb->draw(4);
+    }
+    if (drawInfo) {
+        cb->setGraphicsPipeline(m_res->pipeline.get());
+        cb->setScissor(QRhiScissor(0, 0, target.width(), target.height()));
+        cb->setShaderResources(m_res->quads[3].bindings.get());
         cb->setVertexInput(0, 1, &input);
         cb->draw(4);
     }

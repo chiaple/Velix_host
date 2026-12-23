@@ -425,7 +425,54 @@ void WaveformView::setInfoVisible(bool visible)
     if (m_infoVisible == visible)
         return;
     m_infoVisible = visible;
+    if (!m_infoVisible)
+        m_infoRect = QRectF();
     requestVisualFrame();
+}
+
+double WaveformView::infoRightEdge(const QRectF &plot, bool hasTrigger) const
+{
+    if (hasTrigger)
+        return triggerHandleRight() - 18.0 - 6.0;
+    double right = plot.right() - 6.0;
+    if (m_closeControl) {
+        const QPoint corner = mapFromGlobal(m_closeControl->mapToGlobal(QPoint()));
+        const QRect reserved(corner, m_closeControl->size());
+        if (reserved.intersects(rect()))
+            right = qMin(right, double(reserved.left()) - 6.0);
+    }
+    return right;
+}
+
+QRectF WaveformView::infoRect() const
+{
+    const QRectF plot = plotRect();
+    if (plot.width() < 240.0)
+        return {};
+    const auto &trigger = m_window->trigger();
+    const bool hasTrigger = trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count()
+                            && isChannelShown(trigger.channel);
+    const double right = infoRightEdge(plot, hasTrigger);
+    const QFontMetrics tagMetrics(fixedFont());
+    const double tagHeight = tagMetrics.height() + 4;
+    const double tagTop = plot.top() + 6;
+    const double x = plot.left() + 6 + m_titleReserve;
+    const TimeWindow::Range range = displayedRange();
+    const QString fullInfo = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(range.count).arg(visibleChannels().size());
+    const QString compactInfo = tr("%1 FPS").arg(m_fps);
+    const double fullWidth = tagMetrics.horizontalAdvance(fullInfo) + 12;
+    const bool useCompact = plot.width() < 380.0 || (right - fullWidth < x + 8.0);
+    const double w = useCompact ? tagMetrics.horizontalAdvance(compactInfo) + 12 : fullWidth;
+    QRectF box(right - w, tagTop, w, tagHeight);
+    if (box.left() < x + 4.0)
+        box.translate(0, tagHeight + 4);
+    return box;
+}
+
+QRectF WaveformView::infoHotZone() const
+{
+    const QRectF box = m_infoRect.isEmpty() ? infoRect() : m_infoRect;
+    return box.isEmpty() ? QRectF() : box.adjusted(-6.0, -6.0, 6.0, 6.0);
 }
 
 void WaveformView::setTitleReserve(int width)
@@ -1164,7 +1211,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         const auto &trigger = m_window->trigger();
         const bool hasTrigger = trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count()
                                 && isChannelShown(trigger.channel);
-        const double right = hasTrigger ? triggerHandleRight() - 18.0 - 6.0 : plot.right() - 6.0;
+        const double right = infoRightEdge(plot, hasTrigger);
         const QString fullInfo = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
         const QString compactInfo = tr("%1 FPS").arg(m_fps);
         const double fullWidth = tagMetrics.horizontalAdvance(fullInfo) + 12;
@@ -1174,10 +1221,10 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         QRectF box(right - w, tagTop, w, tagHeight);
         if (box.left() < x + 4.0)
             box.translate(0, tagHeight + 4);
+        m_infoRect = box;
         infoPos = QPointF(qRound(box.x() * dpr) / dpr, qRound(box.y() * dpr) / dpr);
         const QSize pixels(qCeil(w * dpr), qCeil(tagHeight * dpr));
-        QColor bg = overlayBackground();
-        bg.setAlphaF(bg.alphaF() * 0.7);
+        const QColor bg = overlayBackground();
         const QColor fg = axisText();
         if (m_infoTag.size() != pixels || m_infoTag.devicePixelRatio() != dpr || m_infoText != info
             || m_infoBg != bg || m_infoFg != fg || m_infoFont != fixedFont()) {
@@ -1199,6 +1246,8 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         }
         showInfo = true;
         if (gpuLayerActive) m_gpuInfoPos = infoPos;
+    } else {
+        m_infoRect = QRectF();
     }
     auto drawInfo = [&](QPainter &target) {
         if (showInfo) target.drawImage(infoPos, m_infoTag);
@@ -1224,8 +1273,6 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
             const QSize basePixels(qMax(1, int(std::round(double(width()) * dpr))),
                                    qMax(1, int(std::round(double(height()) * dpr))));
             CpuBaseKey baseKey;
-            baseKey.infoKey = showInfo ? m_infoTag.cacheKey() : 0;
-            baseKey.infoPos = infoPos;
             baseKey.pixels = basePixels;
             baseKey.dpr = dpr;
             baseKey.plot = plot;
@@ -1416,7 +1463,12 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         const QFontMetrics tagMetrics = targetPainter.fontMetrics();
         const double tagHeight = tagMetrics.height() + 4;
         const double tagTop = plot.top() + 6;
-        const QRectF topRow(plot.left(), plot.top(), plot.width(), tagTop + tagHeight + 2 - plot.top());
+        const double avoidLeft = m_titleReserve > 0
+            ? plot.left() + 56.0
+            : (statusTags.isEmpty() ? plot.right() : statusTags.front().box.left());
+        const QRectF topRow = avoidLeft < plot.right()
+            ? QRectF(avoidLeft, plot.top(), plot.right() - avoidLeft, tagTop + tagHeight + 2 - plot.top())
+            : QRectF();
         m_yAxisRight = plot.left() + 48;
         for (const auto &[py, text] : m_yLabels) {
             const QRectF box = drawYLabel(targetPainter, fontMetrics, plot, py, text, topRow);
@@ -1679,7 +1731,6 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         if (!cpuBaseHit) {
             QPainter &scenePainter = cpuBaseBuilding ? cpuBasePainter : painter;
             drawGridAndXLabels(scenePainter);
-            drawInfo(scenePainter);
             drawReferenceTraces(scenePainter);
             if (columnFill) {
                 renderColumnTraces(&scenePainter);
@@ -1698,7 +1749,6 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     } else if (!gpuLayerActive) {
         // ---- 分支 B：TestReference::gpuLayersMatchCpu（gpu == true && m_gpu == nullptr）兼容路径 ----
         drawGridAndXLabels(painter);
-        drawInfo(painter);
         drawReferenceTraces(painter);
         if (columnFill) {
             renderColumnTraces(nullptr);
@@ -1794,6 +1844,8 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     }
 
     auto drawTagsAndOverlays = [&](QPainter &targetPainter, QRectF *boundsOut) {
+        if (!gpuLayerActive)
+            drawInfo(targetPainter);
         for (const auto &tag : statusTags) {
             targetPainter.setPen(Qt::NoPen);
             targetPainter.setBrush(overlayBackground());

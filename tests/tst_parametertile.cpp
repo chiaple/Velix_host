@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QMenu>
@@ -260,6 +261,17 @@ void TestParameterTile::notes()
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"lineEnding", ""}}}});
     auto *table = tile.findChild<QTableWidget *>();
     QCOMPARE(table->horizontalHeaderItem(4)->text(), QStringLiteral("备注"));
+    QVERIFY(table->isColumnHidden(4));
+    QMenu menu;
+    tile.fillHeaderMenu(&menu);
+    QAction *noteAction = nullptr;
+    for (QAction *action : menu.actions()) {
+        if (action->text() == QStringLiteral("显示备注列"))
+            noteAction = action;
+    }
+    QVERIFY(noteAction && noteAction->isCheckable() && !noteAction->isChecked());
+    noteAction->trigger();
+    QVERIFY(!table->isColumnHidden(4));
     QVERIFY(table->item(0, 4)->flags() & Qt::ItemIsEditable);
     QVERIFY(!(table->item(0, 0)->flags() & Qt::ItemIsEditable));
     QVERIFY(!(table->item(0, 3)->flags() & Qt::ItemIsEditable));
@@ -286,6 +298,12 @@ void TestParameterTile::notes()
     other.loadJson(tile.toJson());
     QCOMPARE(other.note(QStringLiteral("Speed")), QStringLiteral("电机转速"));
     QCOMPARE(other.findChild<QTableWidget *>()->item(1, 4)->text(), QStringLiteral("电机转速"));
+    QVERIFY(!other.findChild<QTableWidget *>()->isColumnHidden(4));
+
+    // 旧布局里只有 notes 没有 showNote 时，有备注会自动显示备注列
+    ParameterTile legacy(QStringLiteral("l"), store.get());
+    legacy.loadJson(QJsonObject{{"settings", QJsonObject{{"notes", QJsonObject{{"Speed", "转速"}}}}}});
+    QVERIFY(!legacy.findChild<QTableWidget *>()->isColumnHidden(4));
 
     // 清空就是不要备注了
     table->item(1, 4)->setText(QString());
@@ -347,21 +365,6 @@ void TestParameterTile::addressColumn()
     // 不是 Modbus：地址列照样在，是第几路(CH0)
     QVERIFY(!plain.findChild<QTableWidget *>()->isColumnHidden(1));
     QCOMPARE(plain.findChild<QTableWidget *>()->item(0, 1)->text(), QStringLiteral("CH0"));
-    // 不是 Modbus：「写其他参数」那一行照样在
-    bool otherRow = false;
-    for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("名称或通道")) {
-            otherRow = true;
-            QVERIFY(edit->isVisibleTo(&plain));
-        }
-    }
-    QVERIFY(otherRow);
-    // 设置里关掉就藏起来
-    plain.loadJson(QJsonObject{{"settings", QJsonObject{{"showOther", false}}}});
-    for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("名称或通道"))
-            QVERIFY(!edit->isVisibleTo(&plain));
-    }
 
     store->setAddresses({QStringLiteral("45404"), QStringLiteral("45405")});
     store->setAlias(0, QStringLiteral("A相"));
@@ -393,7 +396,7 @@ void TestParameterTile::addressColumn()
     QCOMPARE(unnamedTable->item(0, 1)->text(), QStringLiteral("45404"));
     QCOMPARE(unnamed.commandFor(QStringLiteral("45404"), QStringLiteral("7")), QStringLiteral("W 45404 7"));
 
-    // 写其他参数那一行：Modbus 下提示填地址，填不在表里的地址也能写
+    // 顶部抽屉里的「写入其他参数」行：平时收起，填入内容时自动展开，填不在表里的地址也能写
     QLineEdit *directAddress = nullptr;
     QLineEdit *directValue = nullptr;
     for (QLineEdit *edit : unnamed.findChildren<QLineEdit *>()) {
@@ -403,9 +406,10 @@ void TestParameterTile::addressColumn()
             directValue = edit;
     }
     QVERIFY(directAddress && directValue);
-    QVERIFY(directAddress->isVisibleTo(&unnamed));
+    QVERIFY(!directAddress->isVisibleTo(&unnamed));
     QSignalSpy sent(&unnamed, &Tile::commandRequested);
     directAddress->setText(QStringLiteral("40101"));
+    QVERIFY(directAddress->isVisibleTo(&unnamed));
     directValue->setText(QStringLiteral("5"));
     emit directValue->returnPressed();
     QCOMPARE(sent.size(), 1);
@@ -423,9 +427,30 @@ void TestParameterTile::searchesAndMonitorsReadOnly()
     tile.resize(600, 320);
     tile.show();
     QVERIFY(QTest::qWaitForWindowExposed(&tile));
-    QVERIFY(search->isVisible());
-    QVERIFY(search->geometry().top() > table->geometry().bottom());
-    QCOMPARE(tile.childAt(search->mapTo(&tile, QPoint(15, search->height() / 2))), search);
+    QVERIFY(!search->isVisible());
+    const int widthBefore = table->viewport()->width();
+
+    QLineEdit *directValue = nullptr;
+    for (QLineEdit *edit : tile.findChildren<QLineEdit *>()) {
+        if (edit->placeholderText() == QStringLiteral("值"))
+            directValue = edit;
+    }
+    QVERIFY(directValue);
+    QVERIFY(!directValue->isVisible());
+
+    auto sendWheel = [&](int dy) {
+        const QPointF center = table->viewport()->rect().center();
+        QWheelEvent wheel(center, table->viewport()->mapToGlobal(center.toPoint()), QPoint(), QPoint(0, dy),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(table->viewport(), &wheel);
+    };
+    sendWheel(120);
+    QTRY_VERIFY(search->isVisible() && directValue->isVisible()
+                && search->height() >= search->sizeHint().height() - 1);
+    QCOMPARE(table->viewport()->width(), widthBefore);
+    QVERIFY(search->mapTo(&tile, QPoint(0, 0)).y() < table->mapTo(&tile, QPoint(0, 0)).y());
+    QVERIFY(directValue->mapTo(&tile, QPoint(0, 0)).y() < table->mapTo(&tile, QPoint(0, 0)).y());
+    QCOMPARE(tile.childAt(search->mapTo(&tile, QPoint(search->width() / 2, search->height() / 2))), search);
 
     search->setText(QStringLiteral("ch1"));
     QVERIFY(table->isRowHidden(0));
@@ -441,26 +466,41 @@ void TestParameterTile::searchesAndMonitorsReadOnly()
     search->clear();
     QVERIFY(!table->isRowHidden(1));
 
-    QLineEdit *directValue = nullptr;
-    for (QLineEdit *edit : tile.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("值"))
-            directValue = edit;
-    }
-    QVERIFY(directValue);
-    QVERIFY(directValue->isVisibleTo(&tile));
-    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"readOnly", true}}}});
-    QVERIFY(!(table->item(0, 2)->flags() & Qt::ItemIsEditable));
-    QVERIFY(!directValue->isVisibleTo(&tile));
-    QSignalSpy sent(&tile, &Tile::commandRequested);
-    table->item(0, 2)->setText(QStringLiteral("99"));
-    emit directValue->returnPressed();
-    QCOMPARE(sent.size(), 0);
-    store->appendFrames({{2.0f, 500.0f}});
+    sendWheel(-120);
+    QTRY_VERIFY(!search->isVisible());
+
+    // 无值时在表格上按 Esc 也能收起；有值时按 Esc 收起且保留已填内容
+    sendWheel(120);
+    QTRY_VERIFY(search->isVisible());
+    QTest::keyClick(table, Qt::Key_Escape);
+    QTRY_VERIFY(!search->isVisible());
+
+    sendWheel(120);
+    QTRY_VERIFY(search->isVisible());
+    search->setText(QStringLiteral("ch1"));
+    QTest::keyClick(search, Qt::Key_Escape);
+    QTRY_VERIFY(!search->isVisible());
+    QCOMPARE(search->text(), QStringLiteral("ch1"));
+    search->clear();
+    QVERIFY(table->item(0, 2)->flags() & Qt::ItemIsEditable);
+
+    // 收起搜索框的那一下向下滚轮不带动列表滚动，等搜索框完全收起后再继续滚列表
+    QList<ChannelMeta> many;
+    for (int i = 0; i < 12; ++i)
+        many.append({QStringLiteral("P%1").arg(i), QString()});
+    store->applyMeta(many);
     tile.refresh();
-    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("2.000"));
-    ParameterTile restored(QStringLiteral("备份"), store.get());
-    restored.loadJson(tile.toJson());
-    QVERIFY(!(restored.findChild<QTableWidget *>()->item(0, 2)->flags() & Qt::ItemIsEditable));
+    tile.resize(600, 220);
+    QTRY_VERIFY(table->verticalScrollBar()->maximum() > 0);
+    sendWheel(120);
+    QTRY_VERIFY(search->isVisible() && search->height() >= search->sizeHint().height() - 1);
+    QCOMPARE(table->verticalScrollBar()->value(), 0);
+    sendWheel(-120);
+    QCOMPARE(table->verticalScrollBar()->value(), 0);
+    QTRY_VERIFY(!search->isVisible());
+    QCOMPARE(table->verticalScrollBar()->value(), 0);
+    sendWheel(-120);
+    QVERIFY(table->verticalScrollBar()->value() > 0);
 }
 
 // 列宽自己拖：拖过的存进布局再读回；没拖过不存
@@ -480,7 +520,16 @@ void TestParameterTile::columnWidths()
 
     ParameterTile other(QStringLiteral("o"), store.get());
     other.loadJson(tile.toJson());
-    QCOMPARE(other.findChild<QTableWidget *>()->columnWidth(0), 150);
+    auto *otherTable = other.findChild<QTableWidget *>();
+    QCOMPARE(otherTable->columnWidth(0), 150);
+    other.resize(600, 300);
+    other.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&other));
+    QTRY_COMPARE(otherTable->horizontalHeader()->length(), otherTable->viewport()->width());
+    other.resize(280, 300);
+    QTRY_COMPARE(otherTable->horizontalHeader()->length(), otherTable->viewport()->width());
+    QVERIFY(otherTable->columnWidth(3)
+            > otherTable->horizontalHeader()->fontMetrics().horizontalAdvance(QStringLiteral("单位")));
 
     // 恢复默认列宽(右键表头的菜单项)：拖过的不要了，不再存。
     // 菜单内容用 fillHeaderMenu 建，不真的弹菜单：macOS 上是系统原生菜单，CI 机器上一弹就关，测试里拿不到

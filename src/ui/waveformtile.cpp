@@ -139,6 +139,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // 预留实际关闭按钮的位置，触发标记不与悬浮按钮争抢点击。
     revealCloseInCorner();
     m_view->setCloseControl(findChild<QWidget *>(QStringLiteral("closeButton"), Qt::FindDirectChildrenOnly));
+    m_view->setInfoVisible(false);
 
     // 「只画点」：每个采样点画一个圆点，不画连线。看数据是不是断续的、采样点落在哪
     m_pointsAction->setCheckable(true);
@@ -598,8 +599,8 @@ void WaveformTile::fillContextMenu(QMenu *menu)
 
 QPoint WaveformTile::titlePosition(const QSize &) const
 {
-    // 内容区从 (8, 8) 开始，波形图在内容区最上面；绘图区再往里缩进坐标轴留白。跟「纵轴手动」提示对齐
-    return {8 + PlotStyle::kMarginLeft + 6, 8 + PlotStyle::kMarginTop + 6};
+    // 内容区从 (8, 8) 开始，波形图在内容区最上面；绘图区再往右留出纵轴刻度数字空间
+    return {8 + PlotStyle::kMarginLeft + 54, 8 + PlotStyle::kMarginTop + 6};
 }
 
 QString WaveformTile::titleText() const
@@ -653,15 +654,21 @@ void WaveformTile::titleDoubleClicked()
 
 void WaveformTile::titleSizeChanged(const QSize &size)
 {
-    m_view->setTitleReserve(size.width() + 6);
+    m_view->setTitleReserve(54 + size.width());
+}
+
+void WaveformTile::updateInfoHover(const QPoint &tilePos)
+{
+    const QPoint viewPos = m_view->mapFrom(this, tilePos);
+    m_view->setInfoVisible(rect().contains(tilePos) && m_view->infoHotZone().contains(viewPos));
 }
 
 // enterEvent / leaveEvent：鼠标进出这个控件时 Qt 自动调用的虚函数，有点像 EXTI 的上升沿 / 下降沿中断。
-// 鼠标不在控件上：名字和帧率都显示，扫一眼知道是哪个图、刷得怎么样；
-// 鼠标移上来：说明要细看波形了，名字和帧率都藏起来(暂停、纵轴手动这些状态提示不藏)
+// 鼠标不在控件上：名字显示、右上角统计隐藏；
+// 鼠标移上来：名字平时藏起来(移回左上角热区才露出来)，右上角统计移到右上角热区才露出来
 void WaveformTile::enterEvent(QEnterEvent *event)
 {
-    m_view->setInfoVisible(false);
+    updateInfoHover(event->position().toPoint());
     m_spectrum->setInfoVisible(false);
     Tile::enterEvent(event);
     setTitleSuppressed(!titleHotZone().contains(event->position().toPoint()));
@@ -669,7 +676,7 @@ void WaveformTile::enterEvent(QEnterEvent *event)
 
 void WaveformTile::leaveEvent(QEvent *event)
 {
-    m_view->setInfoVisible(true);
+    m_view->setInfoVisible(false);
     m_spectrum->setInfoVisible(true);
     setTitleSuppressed(false);
     Tile::leaveEvent(event);
@@ -683,9 +690,13 @@ QRect WaveformTile::titleHotZone() const
 
 bool WaveformTile::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == this && event->type() == QEvent::HoverMove) {
+        updateInfoHover(static_cast<QHoverEvent *>(event)->position().toPoint());
+    }
     // 鼠标在波形图上移动(没按键也会收到，见构造函数里的 setMouseTracking)：靠近名字的位置就把名字放出来
     if (watched == m_view && event->type() == QEvent::MouseMove) {
         const QPoint pos = m_view->mapTo(this, static_cast<QMouseEvent *>(event)->position().toPoint());
+        updateInfoHover(pos);
         setTitleSuppressed(!titleHotZone().contains(pos));
     }
     if ((watched == m_channelMenu || watched->objectName() == QLatin1String("measurementMenu"))

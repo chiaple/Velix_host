@@ -55,6 +55,7 @@ protected:
 private:
     void rebuildChannelMenu();
     QRect titleHotZone() const;  // 鼠标在这一块里时名字露出来(可以按住拖动)
+    void updateInfoHover(const QPoint &tilePos);
     void setSpectrumShown(bool shown);
     void updateAnalysisSizes();
     // 参考波形：读 CSV 放到图上。anchor 是参考第 0 帧放在第几帧；失败返回 false，原因写进 error

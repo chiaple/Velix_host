@@ -15,8 +15,10 @@ class QGraphicsOpacityEffect;
 class QMenu;
 class QLabel;
 class QLineEdit;
+class QScrollBar;
 class QTableWidget;
 class QTimer;
+class QVariantAnimation;
 class TopGlass;
 
 // 参数表：一张表，每行一个通道，显示当前值；双击「当前值」那一格填要写的数，回车(或点别处)，
@@ -79,7 +81,6 @@ protected:
 private:
     void rebuild();               // 通道变了：整张表重新列
     void filterRows();
-    void setReadOnly(bool readOnly);
     void writeValue(int row, const QString &value);  // 用户在当前值那一格填完：按模板发出去
     void updateTopGlass();        // 顶上那条渐变毛玻璃显不显示、多不透明
     void refreshTopGlass();       // 底下那一条抓成图糊掉，玻璃才有"糊"的效果
@@ -90,16 +91,23 @@ private:
 
     ChannelStore *m_store;
     QTableWidget *m_table;
+    QScrollBar *m_vScroll = nullptr;
+    void placeVerticalScrollBar();
     QLineEdit *m_search;
     QLabel *m_status;
-    // 「写其他参数」那一行：不在表里的参数(Modbus 是没加进读取列表的地址)也能写，跟表里的「写」用同一个模板。
-    // 一直都在(设置里可以藏起来)，提示文字跟着连接方式变
     QWidget *m_direct = nullptr;
     QLineEdit *m_directAddress = nullptr;
     QLineEdit *m_directValue = nullptr;
     void writeDirect();
+    void refreshOtherRow();
     QTimer *m_timer;
     QWidget *m_content = nullptr;
+    QWidget *m_searchBar = nullptr;
+    QVariantAnimation *m_searchAnim = nullptr;
+    QTimer *m_searchHideTimer = nullptr;
+    bool m_searchOpen = false;
+    bool topBarHasText() const;
+    void setSearchBarOpen(bool open);
     // 顶上那条渐变毛玻璃：跟名字、✕ 一起淡入淡出，遮住压在表格上的那一条
     TopGlass *m_topGlass = nullptr;
     QGraphicsOpacityEffect *m_topGlassEffect = nullptr;
@@ -110,14 +118,14 @@ private:
     QString m_template = QStringLiteral("W ${name} ${value}");
     QByteArray m_lineEnding = "\r\n";
     int m_decimals = 3;
-    bool m_showOther = true;  // 「写其他参数」那一行
-    bool m_readOnly = false;
-    // 列宽：用户拖过就记下来(存进布局)；没拖过时「备注」那一列占剩下的地方，跟着控件变宽变窄
+    bool m_showNote = false;  // 备注列默认隐藏，可右键表头或设置开关
+    // 列宽：用户拖过就记下来(存进布局)；没拖过时最后一列占剩下的地方，跟着控件变宽变窄
     QList<int> m_columnWidths;
     bool m_applyingWidths = false;
+    void setNoteColumnVisible(bool visible);
     void applyColumnWidths();
-    bool eventFilter(QObject *watched, QEvent *event) override;  // 表格变宽变窄：没拖过列宽时「备注」跟着变
-    void refreshOtherRow();   // 按有没有地址换提示文字
+    void fitColumnWidths(int changed = -1, int oldSize = -1);
+    bool eventFilter(QObject *watched, QEvent *event) override;  // 表格变宽变窄与顶部滚轮呼出搜索
     Format m_format = Format::Decimal;
     QHash<QString, QString> m_notes;  // 设备给的名字 → 备注
     QList<int> m_listed;

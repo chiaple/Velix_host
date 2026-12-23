@@ -144,8 +144,10 @@ public:
     QRectF cursorPanelRect() const { return m_cursorPanel.rect; }
     QRectF measurementPanelRect() const { return m_measurePanel.rect; }
 
-    // 右上角的"帧率 · 点数 · 通道数"：平时显示，鼠标移到控件上时由控件关掉，让出地方看波形
+    // 右上角的"帧率 · 点数 · 通道数"：平时隐藏，鼠标移到右上角热区时由控件打开
     void setInfoVisible(bool visible);
+    QRectF infoRect() const;
+    QRectF infoHotZone() const;
     void setCloseControl(QWidget *control) { m_closeControl = control; requestVisualFrame(); }
     // 控件名字标签浮在绘图区左上角，占了多宽：左上角的「已暂停」「纵轴手动」从它右边接着画
     void setTitleReserve(int width);
@@ -370,6 +372,7 @@ private:
 
     // 触发电平的「T」这次画在哪(没画就是空的)，鼠标按在它上面就是拖电平
     double triggerHandleRight() const;
+    double infoRightEdge(const QRectF &plot, bool hasTrigger) const;
     QPointer<QWidget> m_closeControl; // 实际关闭按钮的几何范围；预留位置，避免悬停后重叠
     QRectF m_triggerHandle;
     bool m_dragTrigger = false;
@@ -417,6 +420,7 @@ private:
     quint64 m_measureRevision = 0;
 
     QImage m_infoTag;
+    QRectF m_infoRect;
     QFont m_infoFont;
     QString m_infoText;
     QColor m_infoBg, m_infoFg;
@@ -544,8 +548,6 @@ private:
     // CPU 自适应静态底图缓存：仅在连续 2+ 帧底图完全相同时激活（悬停、游标拖动、静态曝光重绘零开销）
     struct CpuBaseKey
     {
-        qint64 infoKey = 0;
-        QPointF infoPos;
         QSize pixels;
         qreal dpr = 0.0;
         QRectF plot;
@@ -569,8 +571,7 @@ private:
         std::vector<quint64> revisions;
         bool operator==(const CpuBaseKey &other) const
         {
-            return infoKey == other.infoKey && infoPos == other.infoPos
-                && pixels == other.pixels && dpr == other.dpr && plot == other.plot && bgColor == other.bgColor
+            return pixels == other.pixels && dpr == other.dpr && plot == other.plot && bgColor == other.bgColor
                 && gridColor == other.gridColor && axisColor == other.axisColor
                 && overlayColor == other.overlayColor && viewFirst == other.viewFirst && count == other.count
                 && lead == other.lead && fraction == other.fraction && yLow == other.yLow && yHigh == other.yHigh

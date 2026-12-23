@@ -57,7 +57,7 @@ class TestReference : public QObject
     Q_OBJECT
 private slots:
     void denseWaveformAntiAliased();
-    void infoBehindWaveform();
+    void infoAboveWaveformAndHoverReveal();
     void gpuLayersMatchCpu();
     void columnRasterCoverage();
     void columnRasterBreaksAndClips();
@@ -1283,8 +1283,8 @@ void TestReference::autoRangeGrowthKeepsScrolling()
             == full.copy(skip, 0, full.width() - skip, full.height()));
 }
 
-// 用周期脉冲穿过标签，比较完全覆盖的波形像素，避开抗锯齿边缘。
-void TestReference::infoBehindWaveform()
+// 用周期脉冲穿过标签，验证标签画在波形上层，且在 WaveformTile 中仅悬停右上角热区时显示、不与关闭按钮重叠。
+void TestReference::infoAboveWaveformAndHoverReveal()
 {
     ChannelStore store(20000);
     QList<QList<float>> samples;
@@ -1305,21 +1305,61 @@ void TestReference::infoBehindWaveform()
     view.setInfoVisible(true);
     const auto tagged = view.grab().toImage().convertToFormat(QImage::Format_RGB32);
     QVERIFY(!view.m_infoTag.isNull());
-    const auto plot = view.plotRect();
+    QVERIFY(!view.m_infoRect.isEmpty());
     const auto dpr = view.devicePixelRatioF();
     const auto color = store.channel(0).color.rgb();
-    int trace = 0, changed = 0;
-    for (int y = qCeil((plot.top() + 6) * dpr); y < (plot.top() + 6) * dpr + view.m_infoTag.height(); ++y) {
-        for (int x = qFloor((plot.right() - 90) * dpr); x < (plot.right() - 12) * dpr; ++x) {
+    int trace = 0, covered = 0;
+    const QRectF box = view.m_infoRect;
+    for (int y = qCeil(box.top() * dpr); y < qFloor(box.bottom() * dpr); ++y) {
+        for (int x = qCeil(box.left() * dpr); x < qFloor(box.right() * dpr); ++x) {
             if (plain.pixel(x, y) == color) {
                 ++trace;
-                QCOMPARE(tagged.pixel(x, y), color);
+                if (tagged.pixel(x, y) != color)
+                    ++covered;
             }
-            if (plain.pixel(x, y) != tagged.pixel(x, y)) ++changed;
         }
     }
-    QVERIFY2(trace > 30, qPrintable(QString("trace=%1 changed=%2").arg(trace).arg(changed)));
-    QVERIFY(changed > 30);
+    QVERIFY2(trace > 30, qPrintable(QString("trace=%1 covered=%2").arg(trace).arg(covered)));
+    QVERIFY2(covered > 30, qPrintable(QString("trace=%1 covered=%2").arg(trace).arg(covered)));
+
+    // WaveformTile：平时隐藏，移入中央仍隐藏，移入右上角热区才显示且不与关闭按钮重叠，移出后隐藏
+    FrameRateMeter meter(&store);
+    WaveformTile tile(QStringLiteral("info"), &store, &window, &meter);
+    tile.resize(800, 360);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *tileView = tile.view();
+    tileView->setShowAllChannels(true);
+    tileView->setManualYRange(-1, 1);
+    auto *close = tile.findChild<QToolButton *>(QStringLiteral("closeButton"));
+    QVERIFY(close);
+    QVERIFY(!tileView->m_infoVisible);
+
+    auto hover = [&tile](const QPoint &pos) {
+        QHoverEvent event(QEvent::HoverMove, pos, tile.mapToGlobal(pos), QPoint(-1, -1));
+        QCoreApplication::sendEvent(&tile, &event);
+    };
+    QEnterEvent enter(QPointF(2, 2), QPointF(2, 2), QPointF(tile.mapToGlobal(QPoint(2, 2))));
+    QCoreApplication::sendEvent(&tile, &enter);
+    QVERIFY(!tileView->m_infoVisible);
+
+    hover(tile.rect().center());
+    QVERIFY(!tileView->m_infoVisible);
+
+    const QRectF hot = tileView->infoHotZone();
+    QVERIFY(!hot.isEmpty());
+    const QPoint hotInTile = tileView->mapTo(&tile, hot.center().toPoint());
+    hover(hotInTile);
+    QVERIFY(tileView->m_infoVisible);
+    tileView->grab();
+    QVERIFY(!tileView->m_infoRect.isEmpty());
+    const QPoint closeTopLeft = tileView->mapFrom(&tile, close->geometry().topLeft());
+    const QRectF closeInView(closeTopLeft, close->size());
+    QVERIFY(!tileView->m_infoRect.intersects(closeInView));
+
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(&tile, &leave);
+    QVERIFY(!tileView->m_infoVisible);
 }
 
 // 分层合成结果应与 CPU 直接绘制一致。

@@ -13,6 +13,7 @@
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLinearGradient>
 #include <QLineEdit>
@@ -23,6 +24,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QEvent>
 #include <QSpinBox>
@@ -31,6 +33,8 @@
 #include "comm/modbussource.h"
 #include "comm/modbuscommand.h"
 #include <QTimer>
+#include <QVariantAnimation>
+#include <QWheelEvent>
 #include <QShowEvent>
 #include <QHideEvent>
 #include <QVBoxLayout>
@@ -191,12 +195,28 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     header->setSectionResizeMode(QHeaderView::Interactive);
     header->setStretchLastSection(false);
     header->setMinimumSectionSize(36);
-    connect(header, &QHeaderView::sectionResized, this, [this, header] {
+    m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_vScroll = new QScrollBar(Qt::Vertical, m_table);
+    m_vScroll->hide();
+    auto *innerVBar = m_table->verticalScrollBar();
+    connect(innerVBar, &QScrollBar::rangeChanged, this, [this, innerVBar](int min, int max) {
+        m_vScroll->setRange(min, max);
+        m_vScroll->setPageStep(innerVBar->pageStep());
+        m_vScroll->setSingleStep(innerVBar->singleStep());
+        m_vScroll->setVisible(max > min);
+        placeVerticalScrollBar();
+    });
+    connect(innerVBar, &QScrollBar::valueChanged, m_vScroll, &QScrollBar::setValue);
+    connect(m_vScroll, &QScrollBar::valueChanged, innerVBar, &QScrollBar::setValue);
+    m_table->installEventFilter(this);
+    connect(header, &QHeaderView::sectionResized, this, [this, header](int column, int oldSize, int) {
         if (m_applyingWidths)
             return;  // 程序自己调的(备注占剩下的地方)，不算用户拖的
+        fitColumnWidths(column, oldSize);
         m_columnWidths.clear();
-        for (int column = 0; column < ColumnCount; ++column)
-            m_columnWidths.append(header->sectionSize(column));
+        for (int c = 0; c < ColumnCount; ++c)
+            m_columnWidths.append(header->sectionSize(c));
     });
     connect(header, &QHeaderView::sectionHandleDoubleClicked, m_table, &QTableView::resizeColumnToContents);
     // 右键表头：调乱了一下恢复(「备注」重新占剩下的地方)
@@ -207,6 +227,7 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
         menu.exec(header->mapToGlobal(pos));
     });
     m_table->viewport()->installEventFilter(this);
+    m_table->setColumnHidden(NoteColumn, !m_showNote);
     applyColumnWidths();
     m_table->verticalHeader()->setDefaultSectionSize(30);
 
@@ -217,31 +238,76 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     auto *layout = new QVBoxLayout(m_content);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
-    layout->addWidget(m_table, 1);
+
+    m_searchBar = new QWidget(m_content);
+    auto *searchLayout = new QVBoxLayout(m_searchBar);
+    searchLayout->setContentsMargins(0, 0, 0, 0);
+    searchLayout->setSpacing(4);
     m_search->setObjectName(QStringLiteral("parameterSearch"));
     m_search->setPlaceholderText(tr("搜索名称或通道"));
     m_search->setClearButtonEnabled(true);
-    layout->addWidget(m_search);
-    connect(m_search, &QLineEdit::textChanged, this, &ParameterTile::filterRows);
+    m_search->installEventFilter(this);
+    searchLayout->addWidget(m_search);
 
-    // 写其他参数：要写的不在表里(Modbus：只写不读、没加进读取列表的寄存器)，填名字或地址直接写
-    m_direct = new QWidget(this);
+    // 写其他参数：要写的不在表里(Modbus：只写不读、没加进读取列表的寄存器)，填名字或地址直接写(收在顶部抽屉，只读时隐藏)
+    m_direct = new QWidget(m_searchBar);
     auto *direct = new QHBoxLayout(m_direct);
     direct->setContentsMargins(0, 0, 0, 0);
     direct->setSpacing(8);
     m_directAddress = new QLineEdit(m_direct);
     m_directValue = new QLineEdit(m_direct);
     m_directValue->setPlaceholderText(tr("值"));
+    m_directAddress->installEventFilter(this);
+    m_directValue->installEventFilter(this);
     auto *directWrite = new QPushButton(tr("写入"), m_direct);
     directWrite->setProperty("size", "small");
     connect(directWrite, &QPushButton::clicked, this, &ParameterTile::writeDirect);
     connect(m_directValue, &QLineEdit::returnPressed, this, &ParameterTile::writeDirect);
-    // 名字填完按回车跳到值
     connect(m_directAddress, &QLineEdit::returnPressed, m_directValue, qOverload<>(&QWidget::setFocus));
     direct->addWidget(m_directAddress, 1);
     direct->addWidget(m_directValue, 1);
     direct->addWidget(directWrite);
-    layout->addWidget(m_direct);
+    searchLayout->addWidget(m_direct);
+
+    m_searchBar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    m_searchBar->setMaximumHeight(0);
+    m_searchBar->hide();
+    layout->addWidget(m_searchBar);
+
+    m_searchAnim = new QVariantAnimation(this);
+    m_searchAnim->setDuration(180);
+    m_searchAnim->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_searchAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_searchBar->setMaximumHeight(v.toInt());
+    });
+    connect(m_searchAnim, &QVariantAnimation::finished, this, [this] {
+        if (!m_searchOpen)
+            m_searchBar->hide();
+    });
+
+    m_searchHideTimer = new QTimer(this);
+    m_searchHideTimer->setSingleShot(true);
+    m_searchHideTimer->setInterval(3500);
+    connect(m_searchHideTimer, &QTimer::timeout, this, [this] {
+        if (!topBarHasText())
+            setSearchBarOpen(false);
+    });
+
+    layout->addWidget(m_table, 1);
+    auto onTopTextChanged = [this] {
+        if (topBarHasText()) {
+            setSearchBarOpen(true);
+            m_searchHideTimer->stop();
+        } else if (m_searchOpen) {
+            m_searchHideTimer->start();
+        }
+    };
+    connect(m_search, &QLineEdit::textChanged, this, [this, onTopTextChanged] {
+        filterRows();
+        onTopTextChanged();
+    });
+    connect(m_directAddress, &QLineEdit::textChanged, this, onTopTextChanged);
+    connect(m_directValue, &QLineEdit::textChanged, this, onTopTextChanged);
     layout->addWidget(m_status);
     enableSettings();
     setContent(m_content);
@@ -375,38 +441,186 @@ QString ParameterTile::deviceName(int channel) const
 
 void ParameterTile::fillHeaderMenu(QMenu *menu)
 {
+    auto *showNote = menu->addAction(tr("显示备注列"));
+    showNote->setCheckable(true);
+    showNote->setChecked(m_showNote);
+    connect(showNote, &QAction::toggled, this, &ParameterTile::setNoteColumnVisible);
     menu->addAction(tr("恢复默认列宽"), this, [this] {
         m_columnWidths.clear();
         applyColumnWidths();
     });
 }
 
+void ParameterTile::setNoteColumnVisible(bool visible)
+{
+    if (m_showNote == visible)
+        return;
+    m_showNote = visible;
+    m_table->setColumnHidden(NoteColumn, !m_showNote);
+    applyColumnWidths();
+}
+
+bool ParameterTile::topBarHasText() const
+{
+    return !m_search->text().isEmpty() || !m_directAddress->text().isEmpty() || !m_directValue->text().isEmpty();
+}
+
+void ParameterTile::setSearchBarOpen(bool open)
+{
+    if (open) {
+        if (!m_searchOpen) {
+            m_searchOpen = true;
+            m_searchBar->show();
+            const int target = m_searchBar->sizeHint().height();
+            m_searchAnim->stop();
+            m_searchAnim->setStartValue(m_searchBar->maximumHeight());
+            m_searchAnim->setEndValue(target);
+            m_searchAnim->start();
+        }
+        if (!topBarHasText())
+            m_searchHideTimer->start();
+        else
+            m_searchHideTimer->stop();
+        return;
+    }
+    if (!m_searchOpen && m_searchBar->isHidden())
+        return;
+    m_searchOpen = false;
+    m_searchHideTimer->stop();
+    for (QLineEdit *edit : {m_search, m_directAddress, m_directValue}) {
+        if (edit && edit->hasFocus())
+            edit->clearFocus();
+    }
+    m_searchAnim->stop();
+    m_searchAnim->setStartValue(m_searchBar->maximumHeight());
+    m_searchAnim->setEndValue(0);
+    m_searchAnim->start();
+}
+
+void ParameterTile::fitColumnWidths(int changed, int oldSize)
+{
+    if (m_applyingWidths || !m_table->isVisible())
+        return;
+    QHeaderView *header = m_table->horizontalHeader();
+    const int last = m_showNote ? NoteColumn : UnitColumn;
+    const int available = m_table->viewport()->width();
+    const int minimum = header->minimumSectionSize();
+    const QString lastTitle = m_table->horizontalHeaderItem(last) ? m_table->horizontalHeaderItem(last)->text() : QString();
+    const int lastMinimum = qMax(minimum, header->fontMetrics().horizontalAdvance(lastTitle) + 24);
+    auto minimumOf = [&](int column) { return column == last ? lastMinimum : minimum; };
+    if (available < last * minimum + lastMinimum)
+        return;
+    m_applyingWidths = true;
+    auto othersWidth = [header, last] {
+        int width = 0;
+        for (int column = 0; column < last; ++column)
+            width += header->sectionSize(column);
+        return width;
+    };
+    if (changed >= 0 && changed < last && oldSize >= 0) {
+        const int neighbor = changed + 1;
+        const int room = header->sectionSize(neighbor) - minimumOf(neighbor);
+        const int delta = qMin(header->sectionSize(changed) - oldSize, room);
+        header->resizeSection(changed, qMax(minimum, oldSize + delta));
+        header->resizeSection(neighbor, header->sectionSize(neighbor) - (header->sectionSize(changed) - oldSize));
+    } else if (othersWidth() + lastMinimum > available) {
+        const int extra = othersWidth() - last * minimum;
+        int remaining = available - last * minimum - lastMinimum;
+        int remainingExtra = extra;
+        for (int column = 0; column < last; ++column) {
+            const int weight = header->sectionSize(column) - minimum;
+            const int share = remainingExtra > 0 ? int(qint64(remaining) * weight / remainingExtra) : 0;
+            header->resizeSection(column, minimum + share);
+            remaining -= share;
+            remainingExtra -= weight;
+        }
+    }
+    header->resizeSection(last, qMax(lastMinimum, available - othersWidth()));
+    m_applyingWidths = false;
+}
+
 void ParameterTile::applyColumnWidths()
 {
     m_applyingWidths = true;
-    if (m_columnWidths.size() == ColumnCount) {
-        for (int column = 0; column < ColumnCount; ++column)
-            m_table->setColumnWidth(column, qMax(36, m_columnWidths.at(column)));
-    } else {
-        // 没拖过：别的列用默认宽度，「备注」占剩下的地方
-        const int defaults[] = {80, 60, 80, 56, 0};
-        int used = 0;
-        for (int column = 0; column < ColumnCount; ++column) {
-            if (column == NoteColumn)
-                continue;
-            m_table->setColumnWidth(column, defaults[column]);
-            used += defaults[column];
-        }
-        m_table->setColumnWidth(NoteColumn, qMax(36, m_table->viewport()->width() - used));
+    const int last = m_showNote ? NoteColumn : UnitColumn;
+    const int defaults[] = {80, 60, 80, 56, 0};
+    const bool hasCustom = (m_columnWidths.size() == ColumnCount);
+    int used = 0;
+    for (int column = 0; column <= last; ++column) {
+        if (column == last)
+            continue;
+        const int width = qMax(36, hasCustom ? m_columnWidths.at(column) : defaults[column]);
+        m_table->setColumnWidth(column, width);
+        used += width;
     }
+    m_table->setColumnWidth(last, qMax(36, m_table->viewport()->width() - used));
     m_applyingWidths = false;
+    fitColumnWidths(-1, -1);
+}
+
+void ParameterTile::placeVerticalScrollBar()
+{
+    if (!m_vScroll)
+        return;
+    const int headerH = m_table->horizontalHeader()->height();
+    m_vScroll->setGeometry(m_table->width() - 9, headerH + 1, 8, qMax(0, m_table->height() - headerH - 2));
+    m_vScroll->raise();
 }
 
 bool ParameterTile::eventFilter(QObject *watched, QEvent *event)
 {
     // 看的是表格本身的大小：控件刚建好、布局还没排完时，控件的大小跟表格最后的大小对不上
-    if (watched == m_table->viewport() && event->type() == QEvent::Resize && m_columnWidths.isEmpty())
-        applyColumnWidths();
+    if (watched == m_table) {
+        if (event->type() == QEvent::Resize)
+            placeVerticalScrollBar();
+        else if (event->type() == QEvent::KeyPress && m_searchOpen
+                 && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            setSearchBarOpen(false);
+            return true;
+        }
+    } else if (watched == m_table->viewport()) {
+        if (event->type() == QEvent::Resize)
+            applyColumnWidths();
+        else if (event->type() == QEvent::KeyPress && m_searchOpen
+                 && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            setSearchBarOpen(false);
+            return true;
+        }
+        else if (event->type() == QEvent::Wheel) {
+            const int dy = static_cast<QWheelEvent *>(event)->angleDelta().y();
+            const auto *vbar = m_table->verticalScrollBar();
+            const bool atTop = !vbar || vbar->value() <= vbar->minimum();
+            if (dy > 0 && atTop) {
+                setSearchBarOpen(true);
+                event->accept();
+                return true;
+            }
+            if (dy < 0) {
+                if (m_searchOpen && !topBarHasText()) {
+                    setSearchBarOpen(false);
+                    event->accept();
+                    return true;
+                }
+                if (!m_searchOpen && m_searchBar->isVisible()) {
+                    event->accept();
+                    return true;
+                }
+            }
+        }
+    } else if (watched == m_search || watched == m_directAddress || watched == m_directValue) {
+        if (event->type() == QEvent::KeyPress) {
+            if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+                setSearchBarOpen(false);
+                return true;
+            }
+            if (m_searchOpen && !topBarHasText())
+                m_searchHideTimer->start();
+        } else if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::FocusIn
+                   || event->type() == QEvent::FocusOut) {
+            if (m_searchOpen && !topBarHasText())
+                m_searchHideTimer->start();
+        }
+    }
     return Tile::eventFilter(watched, event);
 }
 
@@ -482,18 +696,6 @@ void ParameterTile::filterRows()
     }
 }
 
-void ParameterTile::setReadOnly(bool readOnly)
-{
-    m_readOnly = readOnly;
-    const QSignalBlocker blocker(m_table);
-    for (int row = 0; row < m_table->rowCount(); ++row) {
-        auto *value = m_table->item(row, ValueColumn);
-        const auto flags = value->flags();
-        value->setFlags(readOnly ? flags & ~Qt::ItemIsEditable : flags | Qt::ItemIsEditable);
-    }
-    refreshOtherRow();
-}
-
 QString ParameterTile::formatValue(double value, Format format, int decimals)
 {
     if (!std::isfinite(value))
@@ -540,7 +742,7 @@ void ParameterTile::rebuild()
         m_table->setItem(row, AddressColumn, address);
         // 当前值：平时显示设备发来的值，双击就能填要写入的数，回车发送(见 itemChanged)
         auto *value = new QTableWidgetItem;
-        value->setFlags(m_readOnly ? Qt::ItemIsEnabled : Qt::ItemIsEnabled | Qt::ItemIsEditable);
+        value->setFlags(Qt::ItemIsEnabled | Qt::ItemIsEditable);
         value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         m_table->setItem(row, ValueColumn, value);
@@ -559,7 +761,7 @@ void ParameterTile::rebuild()
 // 空着不发；下一轮刷新会把设备发来的当前值填回去，所以这一格不会留着用户打的字
 void ParameterTile::writeValue(int row, const QString &value)
 {
-    if (m_readOnly || row < 0 || row >= m_listed.size())
+    if (row < 0 || row >= m_listed.size())
         return;
     if (value.isEmpty()) {
         m_status->setText(tr("「%1」没有填写要写入的值").arg(m_store->channel(m_listed.at(row)).name));
@@ -572,12 +774,8 @@ void ParameterTile::writeValue(int row, const QString &value)
 
 void ParameterTile::refreshOtherRow()
 {
-    const bool showOther = m_showOther && !m_readOnly;
-    if (m_direct->isHidden() == showOther)
-        m_direct->setVisible(showOther);
     if (!m_directAddress->placeholderText().isEmpty())
         return;
-    // 填什么都换成写命令模板里的 ${name}：Modbus 填地址(40101)或点名，别的设备填参数名
     m_directAddress->setPlaceholderText(tr("名称或通道"));
     m_directAddress->setToolTip(tr("表里没有的也能写，换成写命令模板里的 ${name}。\n"
                                    "Modbus：通道就是寄存器地址，保持寄存器写 40001 这种，线圈写 00001 这种，或者「寄存器…」里点的名字"));
@@ -586,8 +784,6 @@ void ParameterTile::refreshOtherRow()
 
 void ParameterTile::writeDirect()
 {
-    if (m_readOnly)
-        return;
     const QString address = m_directAddress->text().trimmed();
     const QString value = m_directValue->text().trimmed();
     if (address.isEmpty() || value.isEmpty()) {
@@ -658,8 +854,6 @@ void ParameterTile::exportToFile()
 
 void ParameterTile::writeFromFile()
 {
-    if (m_readOnly)
-        return;
     const QString path = QFileDialog::getOpenFileName(this, tr("从文件写入参数"), QString(), tr("参数文件 (*.json)"));
     if (path.isEmpty())
         return;
@@ -681,7 +875,7 @@ void ParameterTile::writeFromFile()
         preview << tr("…共 %1 条").arg(commands.size());
     if (QMessageBox::question(this, tr("从文件写入参数"),
                               tr("要给设备发这 %1 条命令：\n\n%2").arg(commands.size()).arg(preview.join(QLatin1Char('\n'))))
-        != QMessageBox::Yes || m_readOnly)
+        != QMessageBox::Yes)
         return;
     for (const QByteArray &command : commands)
         emit commandRequested(command);
@@ -690,12 +884,8 @@ void ParameterTile::writeFromFile()
 
 void ParameterTile::fillContextMenu(QMenu *menu)
 {
-    auto *readOnly = menu->addAction(tr("只读监看"));
-    readOnly->setCheckable(true);
-    readOnly->setChecked(m_readOnly);
-    connect(readOnly, &QAction::toggled, this, &ParameterTile::setReadOnly);
     menu->addAction(tr("导出当前值…"), this, &ParameterTile::exportToFile)->setEnabled(!m_listed.isEmpty());
-    menu->addAction(tr("从文件写入…"), this, &ParameterTile::writeFromFile)->setEnabled(!m_readOnly);
+    menu->addAction(tr("从文件写入…"), this, &ParameterTile::writeFromFile);
 }
 
 void ParameterTile::openSettings()
@@ -724,11 +914,19 @@ void ParameterTile::openSettings()
     format->addItem(tr("二进制"), int(Format::Binary));
     format->setToolTip(tr("十六进制和二进制仅适用于整数"));
     format->setCurrentIndex(format->findData(int(m_format)));
-    auto *showOther = new QCheckBox(tr("在表格下方显示「写入其他参数」"), &dialog);
-    showOther->setChecked(m_showOther);
-    auto *showAll = new QCheckBox(tr("显示全部通道"), &dialog);
-    showAll->setToolTip(tr("包含后续新增的通道"));
-    showAll->setChecked(m_showAll);
+    auto *showNote = new QCheckBox(tr("显示备注列"), &dialog);
+    showNote->setChecked(m_showNote);
+    auto *selectAll = new QPushButton(tr("全选"), &dialog);
+    auto *selectNone = new QPushButton(tr("全不选"), &dialog);
+    selectAll->setProperty("size", "small");
+    selectNone->setProperty("size", "small");
+    auto *channelHeader = new QHBoxLayout;
+    channelHeader->setContentsMargins(0, 0, 0, 0);
+    channelHeader->setSpacing(6);
+    channelHeader->addWidget(selectAll);
+    channelHeader->addWidget(selectNone);
+    channelHeader->addStretch();
+
     auto *list = new QListWidget(&dialog);
     for (int i = 0; i < m_store->count(); ++i) {
         auto *item = new QListWidgetItem(m_store->channel(i).name, list);
@@ -736,9 +934,15 @@ void ParameterTile::openSettings()
         item->setCheckState(m_showAll || m_channels.contains(i) ? Qt::Checked : Qt::Unchecked);
         item->setData(Qt::UserRole, i);
     }
-    list->setEnabled(!m_showAll);
     list->setMinimumHeight(140);
-    connect(showAll, &QCheckBox::toggled, list, [list](bool all) { list->setEnabled(!all); });
+    selectAll->setEnabled(list->count() > 0);
+    selectNone->setEnabled(list->count() > 0);
+    for (bool checked : {true, false}) {
+        connect(checked ? selectAll : selectNone, &QPushButton::clicked, list, [list, checked] {
+            for (int row = 0; row < list->count(); ++row)
+                list->item(row)->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        });
+    }
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -749,8 +953,8 @@ void ParameterTile::openSettings()
     form->addRow(tr("行尾"), ending);
     form->addRow(tr("当前值显示"), format);
     form->addRow(tr("小数位数"), decimals);
-    form->addRow(QString(), showOther);
-    form->addRow(tr("显示通道"), showAll);
+    form->addRow(QString(), showNote);
+    form->addRow(tr("显示通道"), channelHeader);
     form->addRow(QString(), list);
     form->addRow(buttons);
     if (dialog.exec() != QDialog::Accepted)
@@ -760,18 +964,18 @@ void ParameterTile::openSettings()
     m_lineEnding = ending->currentData().toByteArray();
     m_decimals = decimals->value();
     m_format = Format(format->currentData().toInt());
-    m_showOther = showOther->isChecked();
-    m_showAll = showAll->isChecked();
+    setNoteColumnVisible(showNote->isChecked());
     m_channels.clear();
     for (int row = 0; row < list->count(); ++row) {
         if (list->item(row)->checkState() == Qt::Checked)
             m_channels.append(list->item(row)->data(Qt::UserRole).toInt());
     }
+    m_showAll = (list->count() == 0 || m_channels.size() == list->count());
     m_listed.clear();  // 小数位数可能变了：重新列一遍
     refresh();
 }
 
-// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0, "notes": {"40001": "电机转速"}, "showOther": true, "columnWidths": [90, 70, 180, 90, 50, 100, 56]}
+// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0, "notes": {"40001": "电机转速"}, "showNote": false, "columnWidths": [90, 70, 180, 90, 50]}
 QJsonObject ParameterTile::saveSettings() const
 {
     QJsonArray channels;
@@ -780,12 +984,12 @@ QJsonObject ParameterTile::saveSettings() const
     QJsonObject notes;
     for (auto it = m_notes.cbegin(); it != m_notes.cend(); ++it)
         notes.insert(it.key(), it.value());
-    QJsonArray widths;  // 用户拖过的列宽；没拖过是空的(备注占剩下的地方)
+    QJsonArray widths;  // 用户拖过的列宽；没拖过是空的(最后一列占剩下的地方)
     for (int width : m_columnWidths)
         widths.append(width);
     return {{"showAll", m_showAll}, {"channels", channels}, {"command", m_template},
             {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}, {"format", int(m_format)},
-            {"notes", notes}, {"showOther", m_showOther}, {"readOnly", m_readOnly}, {"columnWidths", widths}};
+            {"notes", notes}, {"showNote", m_showNote}, {"columnWidths", widths}};
 }
 
 void ParameterTile::loadSettings(const QJsonObject &settings)
@@ -799,21 +1003,21 @@ void ParameterTile::loadSettings(const QJsonObject &settings)
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_decimals = qBound(0, settings.value("decimals").toInt(3), 8);
     m_format = Format(qBound(0, settings.value("format").toInt(0), 2));
-    m_showOther = settings.value("showOther").toBool(true);
-    setReadOnly(settings.value("readOnly").toBool());
-    m_columnWidths.clear();
-    const QJsonArray widths = settings.value("columnWidths").toArray();
-    if (widths.size() == ColumnCount) {
-        for (const QJsonValue &width : widths)
-            m_columnWidths.append(width.toInt());
-    }
-    applyColumnWidths();
     m_notes.clear();
     const QJsonObject notes = settings.value("notes").toObject();
     for (auto it = notes.constBegin(); it != notes.constEnd(); ++it) {
         if (!it.value().toString().trimmed().isEmpty())
             m_notes.insert(it.key(), it.value().toString().trimmed());
     }
+    const bool showNote = settings.contains("showNote") ? settings.value("showNote").toBool() : !m_notes.isEmpty();
+    m_columnWidths.clear();
+    const QJsonArray widths = settings.value("columnWidths").toArray();
+    if (widths.size() == ColumnCount) {
+        for (const QJsonValue &width : widths)
+            m_columnWidths.append(width.toInt());
+    }
+    setNoteColumnVisible(showNote);
+    applyColumnWidths();
     m_listed.clear();
     refresh();
 }
