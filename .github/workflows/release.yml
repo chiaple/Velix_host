@@ -112,8 +112,8 @@ jobs:
       matrix:
         include:
           - name: macOS
-            # macOS 14 runner 已于 2026-11-02 退役，改用 15
-            os: macos-15
+            # 改用 macos-26（当前 GitHub 默认 Apple Silicon runner，避免 macos-15 容量不足排队失败）
+            os: macos-26
             qt_arch: clang_64
             # 跟开发用的同一版(用户电脑、云端容器都是 6.12.0)，CMakeLists 要求 6.10 以上
             qt_version: '6.12.0'
