@@ -230,6 +230,7 @@ void RemoteVelixPanelTest::controlsRemoteDeviceConnectionAndProtocol()
     QTRY_COMPARE_WITH_TIMEOUT(desktopA.protocol, QStringLiteral("justfloat"), 3000);
 
     // 3. 断开远端设备
+    QTRY_VERIFY_WITH_TIMEOUT(connectBtn->isEnabled(), 3000);
     connectBtn->click();
     QTRY_COMPARE_WITH_TIMEOUT(desktopA.status, QStringLiteral("disconnected"), 3000);
     QTRY_COMPARE_WITH_TIMEOUT(connectBtn->property("state").toString(), QStringLiteral("idle"), 3000);
@@ -243,6 +244,7 @@ void RemoteVelixPanelTest::controlsRemoteDeviceConnectionAndProtocol()
     tcpHost->setText(QStringLiteral("10.1.2.3"));
     emit tcpHost->textEdited(QStringLiteral("10.1.2.3"));
     tcpPort->setValue(9090);
+    QTRY_VERIFY_WITH_TIMEOUT(connectBtn->isEnabled(), 3000);
     connectBtn->click();
 
     QTRY_COMPARE_WITH_TIMEOUT(desktopA.status, QStringLiteral("connected"), 3000);

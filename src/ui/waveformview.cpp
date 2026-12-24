@@ -1308,7 +1308,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
                     cpuBaseHit = true;
                 } else {
                     if (m_cpuBaseCache.size() != basePixels)
-                        m_cpuBaseCache = QImage(basePixels, QImage::Format_RGB32);
+                        m_cpuBaseCache = QImage(basePixels, QImage::Format_ARGB32_Premultiplied);
                     m_cpuBaseCache.setDevicePixelRatio(dpr);
                     m_cpuBaseCache.fill(baseFill);
                     cpuBasePainter.begin(&m_cpuBaseCache);
