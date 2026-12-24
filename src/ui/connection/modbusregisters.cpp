@@ -366,13 +366,15 @@ void batchEdit(QWidget *parent, PointModel *model, const QList<int> &rows)
 void ModbusPanel::editPoints()
 {
     auto draft = m_points;
-    if (editPointTable(this, draft, addressBase(), tr("Modbus 寄存器")))
+    if (editPointTable(this, draft, addressBase(), tr("Modbus 点表")))
         setPoints(draft);
 }
 
 void ModbusPanel::setPoints(const QList<Modbus::Point> &points)
 {
     m_points = points;
+    if (m_activePreset >= 0 && m_activePreset < m_presets.size())
+        m_presets[m_activePreset].points = points;
     updatePointsLabel();
     emit summaryChanged();
     emit pointsEdited();

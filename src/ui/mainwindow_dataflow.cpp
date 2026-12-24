@@ -924,6 +924,13 @@ void MainWindow::connectSending()
     };
     if (remotePanel && modbusPanel) {
         connect(m_workspace, &Workspace::workspaceGroupChanged, remotePanel, &RemoteVelixPanel::setRemoteGroup);
+        auto syncLocalPresets = [remotePanel, modbusPanel] {
+            remotePanel->setLocalModbusPresets(modbusPanel->presetNames(), modbusPanel->activePresetIndex());
+        };
+        syncLocalPresets();
+        connect(modbusPanel, &ModbusPanel::presetsChanged, remotePanel, syncLocalPresets);
+        connect(remotePanel, &RemoteVelixPanel::localPresetSelected, modbusPanel, &ModbusPanel::selectPreset);
+        connect(remotePanel, &RemoteVelixPanel::localPresetActionRequested, modbusPanel, &ModbusPanel::runPresetAction);
         connect(remotePanel, &RemoteVelixPanel::editRegistersRequested, this,
                 [this, remotePanel, modbusPanel, useRemote, modbusPoints, base](bool remote) {
             if (remote != useRemote()) return;
@@ -931,14 +938,14 @@ void MainWindow::connectSending()
             const auto original = remote ? remotePanel->remoteModbusSettings() : modbusPanel->saveSettings();
             auto draft = modbusPoints();
             if (!ModbusPanel::editPointTable(this, draft, base(),
-                    remote ? tr("远端 Modbus 寄存器") : tr("本地 Modbus 寄存器"))) return;
+                    remote ? tr("远端 Modbus 点表") : tr("本地 Modbus 点表"))) return;
             if (remote) {
                 remotePanel->saveRemotePoints(Modbus::pointsToJson(draft), original, generation);
             } else if (generation == remotePanel->registerGeneration() && !useRemote()
                        && original == modbusPanel->saveSettings()) {
                 modbusPanel->setPoints(draft);
             } else {
-                statusBar()->showMessage(tr("连接或工作台已变化，本地寄存器未保存"), 4000);
+                statusBar()->showMessage(tr("连接或工作台已变化，本地点表未保存"), 4000);
             }
         });
     }

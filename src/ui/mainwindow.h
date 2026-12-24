@@ -363,6 +363,8 @@ private:
     ConnectionChip *m_connectionChip = nullptr;     // 工具栏上的「串口 · COM3 · 115200 ⌄」，点开卡片
     ConnectionPopover *m_connectionPopover = nullptr;  // 连接方式、参数、连接按钮都在这张卡片里
     QPushButton *m_popoverConnect = nullptr;        // 卡片里的连接 / 断开 / 取消
+    QTimer *m_reconnectTimer = nullptr;             // 已连接时修改参数后防抖自动重连
+    void applyLiveReconnect();
     QComboBox *m_protocolBox = nullptr;
     CustomProtocolStore *m_customProtocols = nullptr;  // 用户保存的自定义协议
     QToolButton *m_brand = nullptr;  // 左上角的 VELIX：点一下连接 / 取消 / 断开，颜色表示状态

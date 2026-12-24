@@ -778,7 +778,7 @@ void ParameterTile::refreshOtherRow()
         return;
     m_directAddress->setPlaceholderText(tr("名称或通道"));
     m_directAddress->setToolTip(tr("表里没有的也能写，换成写命令模板里的 ${name}。\n"
-                                   "Modbus：通道就是寄存器地址，保持寄存器写 40001 这种，线圈写 00001 这种，或者「寄存器…」里点的名字"));
+                                   "Modbus：通道就是寄存器地址，保持寄存器写 40001 这种，线圈写 00001 这种，或者「编辑点表…」里点的名字"));
     m_directValue->setToolTip(tr("换成写命令模板里的 ${value}。Modbus 按地址写只能写整数(-32768 ~ 65535)"));
 }
 

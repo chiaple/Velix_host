@@ -749,18 +749,52 @@ void MainWindow::setupToolBar()
         showPanel(index);
         updateConnectionState();
     });
+    m_reconnectTimer = new QTimer(this);
+    m_reconnectTimer->setSingleShot(true);
+    m_reconnectTimer->setInterval(400);
+    connect(m_reconnectTimer, &QTimer::timeout, this, &MainWindow::applyLiveReconnect);
+    auto scheduleReconnect = [this] {
+        if (m_connectionPopover->isVisible() && activeSource() != nullptr && !connectingSource())
+            m_reconnectTimer->start();
+    };
+    connect(m_connectionBox, &QComboBox::activated, this, scheduleReconnect);
+    for (ConnectionPanel *panel : std::as_const(m_panels)) {
+        if (panel->key() == QLatin1String("remoteVelix") || panel->key() == QLatin1String("simulated"))
+            continue;
+        if (auto *modbus = qobject_cast<ModbusPanel *>(panel)) {
+            connect(modbus, &ModbusPanel::pointsEdited, this, scheduleReconnect);
+            connect(modbus, &ModbusPanel::addressBaseChanged, this, scheduleReconnect);
+        }
+        for (auto *box : panel->findChildren<QComboBox *>()) {
+            if (box->objectName() == QLatin1String("modbusPointPreset"))
+                continue;  // 点表切换由 pointsEdited 触发重连，重命名/取消不触发
+            connect(box, &QComboBox::activated, this, scheduleReconnect);
+        }
+        for (auto *spin : panel->findChildren<QSpinBox *>())
+            connect(spin, &QSpinBox::valueChanged, this, scheduleReconnect);
+        for (auto *edit : panel->findChildren<QLineEdit *>())
+            connect(edit, &QLineEdit::textEdited, this, scheduleReconnect);
+        for (auto *check : panel->findChildren<QCheckBox *>())
+            connect(check, &QCheckBox::clicked, this, scheduleReconnect);
+    }
+
     m_popoverConnect = new QPushButton(tr("连接"), m_connectionPopover);
     m_popoverConnect->setObjectName(QStringLiteral("popoverConnect"));
     connect(m_popoverConnect, &QPushButton::clicked, this, [this] {
 #ifdef __EMSCRIPTEN__
         if (m_web) {
+            const bool connecting = m_webConnection.value("status") == "disconnected";
             submitWebConnection(true);
-            m_connectionPopover->hide();
+            if (connecting)
+                m_connectionPopover->hide();
             return;
         }
 #endif
-        m_connectionPopover->hide();
+        m_reconnectTimer->stop();
+        const bool connecting = !activeSource() && !connectingSource();
         toggleConnection();
+        if (connecting)
+            m_connectionPopover->hide();
     });
     {
         auto *typeRow = new QHBoxLayout;
@@ -783,8 +817,14 @@ void MainWindow::setupToolBar()
         else
             m_connectionPopover->popUp(m_connectionChip);
     });
-    // 参数只在卡片里改：收起时更新按钮上的文字
-    connect(m_connectionPopover, &ConnectionPopover::hidden, this, &MainWindow::updateConnectionChip);
+    // 参数只在卡片里改：收起时若有待应用修改先重连，再更新按钮上的文字
+    connect(m_connectionPopover, &ConnectionPopover::hidden, this, [this] {
+        if (m_reconnectTimer->isActive()) {
+            m_reconnectTimer->stop();
+            applyLiveReconnect();
+        }
+        updateConnectionChip();
+    });
 
     // 协议：默认自动识别，同一条数据流里的波形帧和文字会自动分开；误判时可以手动锁定。
     // 用户保存的自定义协议也列在这里（设置 → 自定义协议…）

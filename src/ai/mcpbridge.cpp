@@ -1016,7 +1016,7 @@ void McpBridgeServer::dispatchTool(const QJsonObject &obj, std::function<void(in
             const auto modbus = actual.value("panelSettings").toObject().value("modbus").toObject();
             if (expected.value("modbusPoints") != modbus.value("points")
                 || expected.value("modbusBase") != modbus.value("addressBase")) {
-                respond(409, {{"ok", false}, {"output", tr("远端寄存器表已变化，请重新打开后编辑")}});
+                respond(409, {{"ok", false}, {"output", tr("远端点表已变化，请重新打开后编辑")}});
                 return;
             }
         }

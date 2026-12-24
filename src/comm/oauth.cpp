@@ -155,10 +155,13 @@ bool OAuthLogin::start(QUrl *url, QString *error)
     }
     cancel();
     m_done = false;
+    m_boundPort = m_redirectPort;
     // localhost 可能解析成 127.0.0.1，也可能是 ::1：两个都听
     for (const QHostAddress &address : {QHostAddress(QHostAddress::LocalHost), QHostAddress(QHostAddress::LocalHostIPv6)}) {
         auto *server = new QTcpServer(this);
-        if (server->listen(address, kRedirectPort)) {
+        if (server->listen(address, m_boundPort)) {
+            if (m_boundPort == 0)
+                m_boundPort = server->serverPort();
             connect(server, &QTcpServer::newConnection, this, [this, server] {
                 while (QTcpSocket *socket = server->nextPendingConnection())
                     handleConnection(socket);
@@ -169,7 +172,7 @@ bool OAuthLogin::start(QUrl *url, QString *error)
         }
     }
     if (m_servers.isEmpty()) {
-        *error = tr("本机端口 %1 已被占用，无法接收登录结果").arg(kRedirectPort);
+        *error = tr("本机端口 %1 已被占用，无法接收登录结果").arg(m_redirectPort);
         return false;
     }
     m_verifier = makeVerifier();
@@ -177,7 +180,7 @@ bool OAuthLogin::start(QUrl *url, QString *error)
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("response_type"), QStringLiteral("code"));
     query.addQueryItem(QStringLiteral("client_id"), m_clientId.trimmed());
-    query.addQueryItem(QStringLiteral("redirect_uri"), redirectUri());
+    query.addQueryItem(QStringLiteral("redirect_uri"), activeRedirectUri());
     if (!m_provider.scope.isEmpty())
         query.addQueryItem(QStringLiteral("scope"), m_provider.scope);
     query.addQueryItem(QStringLiteral("state"), m_state);
@@ -260,7 +263,7 @@ void OAuthLogin::exchange(const QString &code)
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     QList<QPair<QString, QString>> fields{{QStringLiteral("grant_type"), QStringLiteral("authorization_code")},
                                           {QStringLiteral("code"), code},
-                                          {QStringLiteral("redirect_uri"), redirectUri()},
+                                          {QStringLiteral("redirect_uri"), activeRedirectUri()},
                                           {QStringLiteral("client_id"), m_clientId.trimmed()},
                                           {QStringLiteral("code_verifier"), m_verifier}};
     if (!m_clientSecret.isEmpty())

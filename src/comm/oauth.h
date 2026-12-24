@@ -59,6 +59,9 @@ class OAuthLogin : public QObject
 public:
     static constexpr quint16 kRedirectPort = 53682;
     static QString redirectUri() { return QStringLiteral("http://localhost:%1/").arg(kRedirectPort); }
+    void setRedirectPortForTesting(quint16 port) { m_redirectPort = port; }
+    quint16 boundPort() const { return m_boundPort; }
+    QString activeRedirectUri() const { return QStringLiteral("http://localhost:%1/").arg(m_boundPort); }
 
     OAuthLogin(const OAuthProvider &provider, const QString &clientId, const QString &clientSecret,
                QObject *parent = nullptr);
@@ -84,6 +87,8 @@ private:
     QList<QTcpServer *> m_servers;
     QNetworkAccessManager *m_net;
     bool m_done = false;
+    quint16 m_redirectPort = kRedirectPort;
+    quint16 m_boundPort = kRedirectPort;
 
     void handleConnection(QTcpSocket *socket);
     void exchange(const QString &code);

@@ -30,6 +30,18 @@ public:
     const QList<Modbus::Point> &points() const { return m_points; }  // 「寄存器…」里列的点
     static bool editPointTable(QWidget *parent, QList<Modbus::Point> &points, int base, const QString &title);
     void setPoints(const QList<Modbus::Point> &points);
+    struct PointPreset
+    {
+        QString name;
+        QList<Modbus::Point> points;
+    };
+    QStringList presetNames() const;
+    int activePresetIndex() const { return m_activePreset; }
+    void selectPreset(int index);
+    void runPresetAction(int action);
+    void addPreset(const QString &name, const QList<Modbus::Point> &points);
+    void renamePreset(int index, const QString &name);
+    void removePreset(int index);
     int addressBase() const;
     void setAddressBase(int base);
     QStringList generatedNames() const;
@@ -39,6 +51,7 @@ public:
 
 signals:
     void pointsEdited();
+    void presetsChanged();
     void addressBaseChanged(int from, int to);
 
 private:
@@ -46,9 +59,13 @@ private:
     void editPoints();            // 「寄存器…」
     void updatePointsLabel();
     void updateMode();
+    void syncPresetBox();
 
     ModbusSource *m_source;
     QList<Modbus::Point> m_points;
+    QList<PointPreset> m_presets;
+    int m_activePreset = 0;
+    QComboBox *m_presetBox = nullptr;
     QComboBox *m_mode;
     QStackedWidget *m_transport;  // RTU：串口参数；TCP：地址、端口
     QComboBox *m_port;

@@ -101,7 +101,7 @@ private slots:
         cfg.points[0].unit = "rpm";
         cfg.points[2].unit = "V";
         panel.loadSettings(cfg.toJson());
-        auto *open = button(&panel, QStringLiteral("寄存器…"));
+        auto *open = button(&panel, QStringLiteral("编辑点表…"));
         QVERIFY(open);
         QTimer::singleShot(0, &panel, [&] {
             auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -176,7 +176,7 @@ private slots:
         coil.address = 5402;
         cfg.points.append(coil);
         panel.loadSettings(cfg.toJson());
-        auto *open = button(&panel, QStringLiteral("寄存器…"));
+        auto *open = button(&panel, QStringLiteral("编辑点表…"));
         QVERIFY(open);
         for (int base : {0, 1}) {
             panel.setAddressBase(base);
@@ -466,6 +466,63 @@ private slots:
         QGuiApplication::clipboard()->setText(QStringLiteral("pwd\n"));
         view->pasteClipboard();
         QCOMPARE(sent, QByteArray("pwd\r"));
+    }
+
+    void registerPresets()
+    {
+        ModbusPanel panel;
+        QCOMPARE(panel.presetNames(), QStringList{QStringLiteral("默认点表")});
+        QCOMPARE(panel.activePresetIndex(), 0);
+        auto *presetBox = panel.findChild<QComboBox *>(QStringLiteral("modbusPointPreset"));
+        QVERIFY(presetBox && presetBox->currentText() == QStringLiteral("默认点表"));
+
+        Modbus::Point p1;
+        p1.address = 10;
+        p1.name = QStringLiteral("转速");
+        Modbus::Point p2;
+        p2.address = 20;
+        p2.name = QStringLiteral("电流");
+
+        QSignalSpy edited(&panel, &ModbusPanel::pointsEdited);
+        panel.addPreset(QStringLiteral("电机状态"), {p1, p2});
+        QCOMPARE(panel.presetNames(), (QStringList{QStringLiteral("默认点表"), QStringLiteral("电机状态")}));
+        QCOMPARE(panel.activePresetIndex(), 1);
+        QCOMPARE(presetBox->currentIndex(), 1);
+        QCOMPARE(panel.points().size(), 2);
+        QCOMPARE(panel.points().at(0).address, 10);
+        QCOMPARE(edited.count(), 1);
+
+        // 切回默认点表，测点独立且发 pointsEdited
+        emit presetBox->activated(0);
+        QCOMPARE(panel.activePresetIndex(), 0);
+        QCOMPARE(panel.points().size(), 1);
+        QCOMPARE(panel.points().at(0).address, 0);
+        QCOMPARE(edited.count(), 2);
+
+        // 重命名并保存再读回
+        panel.renamePreset(1, QStringLiteral("驱动器"));
+        panel.selectPreset(1);
+        const QJsonObject saved = panel.saveSettings();
+        ModbusPanel restored;
+        restored.loadSettings(saved);
+        QCOMPARE(restored.presetNames(), (QStringList{QStringLiteral("默认点表"), QStringLiteral("驱动器")}));
+        QCOMPARE(restored.activePresetIndex(), 1);
+        QCOMPARE(restored.points().size(), 2);
+        QCOMPARE(restored.points().at(1).address, 20);
+
+        // 删除点表：切回剩余点表，且只剩一个时不能再删
+        restored.removePreset(1);
+        QCOMPARE(restored.presetNames(), QStringList{QStringLiteral("默认点表")});
+        QCOMPARE(restored.activePresetIndex(), 0);
+        restored.removePreset(0);
+        QCOMPARE(restored.presetNames().size(), 1);
+
+        // 兼容旧配置(只有 points，没有 pointPresets)
+        ModbusPanel legacy;
+        legacy.loadSettings(QJsonObject{{QStringLiteral("points"), Modbus::pointsToJson({p2})}});
+        QCOMPARE(legacy.presetNames(), QStringList{QStringLiteral("默认点表")});
+        QCOMPARE(legacy.points().size(), 1);
+        QCOMPARE(legacy.points().at(0).address, 20);
     }
 };
 

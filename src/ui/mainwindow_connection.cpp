@@ -60,6 +60,19 @@ DataSource *MainWindow::connectingSource() const
     return nullptr;
 }
 
+void MainWindow::applyLiveReconnect()
+{
+#ifdef __EMSCRIPTEN__
+    if (m_web) return;
+#endif
+    DataSource *source = activeSource();
+    if (!source || connectingSource())
+        return;
+    source->close();
+    toggleConnection();
+    updateConnectionChip();
+}
+
 void MainWindow::toggleConnection()
 {
 #ifdef __EMSCRIPTEN__
@@ -122,8 +135,9 @@ void MainWindow::updateConnectionChip()
     const QString brief = panel->brief();
     m_connectionChip->setFullText(brief.isEmpty() ? panel->title() : tr("%1 · %2").arg(panel->title(), brief));
     // 卡片里的按钮：没连是蓝色「连接」，正在连「取消」，连上了是红框「断开」(红色只给危险操作)
-    const char *state = activeSource() ? "connected" : connectingSource() ? "connecting" : "idle";
-    m_popoverConnect->setText(activeSource() ? tr("断开") : connectingSource() ? tr("取消连接") : tr("连接"));
+    const bool hasActive = activeSource() != nullptr;
+    const char *state = hasActive ? "connected" : connectingSource() ? "connecting" : "idle";
+    m_popoverConnect->setText(hasActive ? tr("断开") : connectingSource() ? tr("取消连接") : tr("连接"));
     m_popoverConnect->setProperty("state", QString::fromLatin1(state));
     Theme::repolish(m_popoverConnect);
 }
@@ -138,10 +152,13 @@ void MainWindow::updateConnectionState()
     const bool open = source != nullptr;
 
     // VELIX 就是连接按钮：颜色表示状态(没连白、正在连橙、连上绿)，点一下连接 / 取消 / 断开
-    m_connectionBox->setEnabled(!open && !pending);
+    m_connectionBox->setEnabled(!pending);
     updateConnectionChip();
-    for (ConnectionPanel *panel : std::as_const(m_panels))
-        panel->setConnected(panel->source()->isOpen() || panel->source()->isConnecting());
+    for (ConnectionPanel *panel : std::as_const(m_panels)) {
+        const bool isRemote = panel->key() == QLatin1String("remoteVelix");
+        panel->setConnected(isRemote ? (panel->source()->isOpen() || panel->source()->isConnecting())
+                                     : panel->source()->isConnecting());
+    }
 
     m_stateLabel->setToolTip({});
     if (pending) {

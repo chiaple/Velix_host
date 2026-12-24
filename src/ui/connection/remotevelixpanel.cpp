@@ -5,6 +5,7 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -12,8 +13,10 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStandardItemModel>
 #include <QVBoxLayout>
 
+#include "comm/modbus.h"
 #include "comm/remotevelixsource.h"
 #include "ui/theme.h"
 
@@ -428,11 +431,83 @@ void RemoteVelixPanel::buildRemoteDeviceSection()
         timingRow->addWidget(m_remoteModbusInterval);
         timingRow->addWidget(new QLabel(tr("超时"), m_modbusPage));
         timingRow->addWidget(m_remoteModbusTimeout);
-        m_registerButton = new QPushButton(tr("本地寄存器…"), m_modbusPage);
+        m_registerPresetBox = new QComboBox(m_modbusPage);
+        m_registerPresetBox->setObjectName(QStringLiteral("remoteModbusPointPreset"));
+        m_registerPresetBox->setToolTip(tr("切换或管理点表"));
+        connect(m_registerPresetBox, &QComboBox::activated, this, [this](int index) {
+            const int action = m_registerPresetBox->itemData(index).toInt();
+            if (!m_remoteGroupSelected) {
+                if (action >= 0)
+                    emit localPresetSelected(action);
+                else {
+                    syncRegisterPresetBox();
+                    emit localPresetActionRequested(action);
+                }
+                return;
+            }
+            const QJsonObject settings = remoteModbusSettings();
+            QJsonArray presets = settings.value(QStringLiteral("pointPresets")).toArray();
+            if (presets.isEmpty()) {
+                presets.append(QJsonObject{
+                    {"name", tr("默认点表")},
+                    {"points", settings.value(QStringLiteral("points")).toArray()},
+                });
+            }
+            int active = qBound(0, settings.value(QStringLiteral("activePointPreset")).toInt(0), presets.size() - 1);
+            if (action >= 0) {
+                if (action >= presets.size() || action == active)
+                    return;
+                const QJsonArray pts = presets.at(action).toObject().value(QStringLiteral("points")).toArray();
+                saveRemoteModbusPresets(presets, action, pts);
+                return;
+            }
+            syncRegisterPresetBox();
+            if (action == -1) {
+                bool ok = false;
+                const QString name = QInputDialog::getText(this, tr("新建点表"), tr("点表名称："), QLineEdit::Normal,
+                                                           tr("点表 %1").arg(presets.size() + 1), &ok).trimmed();
+                if (!ok || name.isEmpty())
+                    return;
+                Modbus::Point example;
+                example.generatedName = true;
+                example.name = example.displayName(settings.value(QStringLiteral("addressBase")).toInt());
+                const QJsonArray pts = Modbus::pointsToJson({example});
+                presets.append(QJsonObject{{"name", name}, {"points", pts}});
+                saveRemoteModbusPresets(presets, presets.size() - 1, pts);
+            } else if (action == -2) {
+                const QString currentName = presets.at(active).toObject().value(QStringLiteral("name")).toString(tr("默认点表"));
+                bool ok = false;
+                const QString name = QInputDialog::getText(this, tr("复制点表"), tr("新点表名称："), QLineEdit::Normal,
+                                                           tr("%1 副本").arg(currentName), &ok).trimmed();
+                if (!ok || name.isEmpty())
+                    return;
+                const QJsonArray pts = settings.value(QStringLiteral("points")).toArray();
+                presets.append(QJsonObject{{"name", name}, {"points", pts}});
+                saveRemoteModbusPresets(presets, presets.size() - 1, pts);
+            } else if (action == -3) {
+                const QString currentName = presets.at(active).toObject().value(QStringLiteral("name")).toString();
+                bool ok = false;
+                const QString name = QInputDialog::getText(this, tr("重命名点表"), tr("点表名称："), QLineEdit::Normal,
+                                                           currentName, &ok).trimmed();
+                if (!ok || name.isEmpty())
+                    return;
+                QJsonObject obj = presets.at(active).toObject();
+                obj.insert(QStringLiteral("name"), name);
+                presets[active] = obj;
+                saveRemoteModbusPresets(presets, active, settings.value(QStringLiteral("points")).toArray());
+            } else if (action == -4 && presets.size() > 1) {
+                presets.removeAt(active);
+                const int next = qBound(0, active, presets.size() - 1);
+                const QJsonArray pts = presets.at(next).toObject().value(QStringLiteral("points")).toArray();
+                saveRemoteModbusPresets(presets, next, pts);
+            }
+        });
+        m_registerButton = new QPushButton(tr("本地点表…"), m_modbusPage);
         m_registerButton->setObjectName("modbusGroupRegisters");
         connect(m_registerButton, &QPushButton::clicked, this, [this] {
             emit editRegistersRequested(m_remoteGroupSelected);
         });
+        timingRow->addWidget(m_registerPresetBox);
         timingRow->addWidget(m_registerButton);
         timingRow->addStretch(1);
         vbox->addLayout(timingRow);
@@ -1194,6 +1269,7 @@ void RemoteVelixPanel::handleSnapshot(const QJsonObject &snapshot)
     }
 
     refreshRemoteControls();
+    syncRegisterPresetBox();
     if (!wasVisible)
         emit layoutSizeChanged();
     if (firstLoad || statusChanged)
@@ -1253,8 +1329,11 @@ void RemoteVelixPanel::refreshRemoteControls()
     m_remoteModbusTcpBox->setEnabled(modbusEditable);
     m_remoteModbusInterval->setEnabled(modbusEditable);
     m_remoteModbusTimeout->setEnabled(modbusEditable);
-    m_registerButton->setEnabled(!m_remoteGroupSelected || (editable && idle
-                                 && remoteModbusSettings().value("points").isArray()));
+    const bool regEnabled = !m_remoteGroupSelected || (editable && idle
+                                 && remoteModbusSettings().value("points").isArray());
+    m_registerButton->setEnabled(regEnabled);
+    if (m_registerPresetBox)
+        m_registerPresetBox->setEnabled(regEnabled);
     m_sshPage->setEnabled(editable && idle);
     m_canPage->setEnabled(editable && idle);
     m_canBusPage->setEnabled(editable && idle);
@@ -1264,14 +1343,91 @@ void RemoteVelixPanel::refreshRemoteControls()
     m_simulatedPage->setEnabled(editable && idle);
 }
 
+void RemoteVelixPanel::setLocalModbusPresets(const QStringList &names, int activeIndex)
+{
+    m_localPresetNames = names;
+    m_localPresetActive = activeIndex;
+    if (!m_remoteGroupSelected)
+        syncRegisterPresetBox();
+}
+
+void RemoteVelixPanel::syncRegisterPresetBox()
+{
+    if (!m_registerPresetBox)
+        return;
+    QStringList names;
+    int active = 0;
+    if (m_remoteGroupSelected) {
+        const QJsonObject settings = remoteModbusSettings();
+        const QJsonArray presets = settings.value(QStringLiteral("pointPresets")).toArray();
+        for (const QJsonValue &entry : presets) {
+            const QString n = entry.toObject().value(QStringLiteral("name")).toString().trimmed();
+            if (!n.isEmpty())
+                names.append(n);
+        }
+        if (names.isEmpty())
+            names.append(tr("默认点表"));
+        active = qBound(0, settings.value(QStringLiteral("activePointPreset")).toInt(0), names.size() - 1);
+    } else {
+        names = m_localPresetNames.isEmpty() ? QStringList{tr("默认点表")} : m_localPresetNames;
+        active = qBound(0, m_localPresetActive, names.size() - 1);
+    }
+    const QSignalBlocker blocker(m_registerPresetBox);
+    m_registerPresetBox->clear();
+    for (int i = 0; i < names.size(); ++i)
+        m_registerPresetBox->addItem(names.at(i), i);
+    m_registerPresetBox->insertSeparator(m_registerPresetBox->count());
+    m_registerPresetBox->addItem(tr("＋ 新建点表…"), -1);
+    m_registerPresetBox->addItem(tr("复制当前点表…"), -2);
+    m_registerPresetBox->addItem(tr("重命名…"), -3);
+    const int deleteIdx = m_registerPresetBox->count();
+    m_registerPresetBox->addItem(tr("删除当前点表"), -4);
+    if (auto *model = qobject_cast<QStandardItemModel *>(m_registerPresetBox->model())) {
+        if (auto *item = model->item(deleteIdx))
+            item->setEnabled(names.size() > 1);
+    }
+    m_registerPresetBox->setCurrentIndex(active);
+}
+
 void RemoteVelixPanel::setRemoteGroup(bool remote)
 {
     ++m_registerGeneration;
     m_remoteGroupSelected = remote;
     m_registerButton->setToolTip(remote ? tr("编辑服务端测点，需断开远端设备并允许写入")
                                         : tr("仅修改本机测点，不会发送到服务端"));
-    m_registerButton->setText(remote ? tr("远端寄存器…") : tr("本地寄存器…"));
+    m_registerButton->setText(remote ? tr("远端点表…") : tr("本地点表…"));
+    syncRegisterPresetBox();
     refreshRemoteControls();
+}
+
+void RemoteVelixPanel::saveRemoteModbusPresets(const QJsonArray &presets, int activeIndex, const QJsonArray &activePoints)
+{
+    if (!m_remoteGroupSelected || !m_source->online() || !m_source->writable() || m_remotePending
+        || m_remoteConnection.value("status").toString() != "disconnected") {
+        emit message(tr("远端连接状态已变化，未保存点表"));
+        syncRegisterPresetBox();
+        return;
+    }
+    const QJsonObject original = remoteModbusSettings();
+    QJsonObject expected;
+    for (const char *key : {"session", "currentKind", "status"})
+        expected.insert(key, m_remoteConnection.value(key));
+    expected.insert("modbusPoints", original.value("points"));
+    expected.insert("modbusBase", original.value("addressBase"));
+    const QJsonObject modbusPatch{
+        {"points", activePoints},
+        {"pointPresets", presets},
+        {"activePointPreset", activeIndex},
+    };
+    const QJsonObject args{{"action", "configure"}, {"kind", "modbus"},
+                           {"settings", modbusPatch}, {"expected", expected}};
+    m_remotePending = true;
+    refreshRemoteControls();
+    m_source->callTool("control_connection", args, [this](bool ok, const QString &output) {
+        m_remotePending = false;
+        emit message(ok ? tr("远端点表已更新") : tr("远端点表保存失败：%1").arg(output));
+        refreshRemoteControls();
+    });
 }
 
 void RemoteVelixPanel::saveRemotePoints(const QJsonArray &points, const QJsonObject &original, int generation)
@@ -1279,7 +1435,7 @@ void RemoteVelixPanel::saveRemotePoints(const QJsonArray &points, const QJsonObj
     if (generation != m_registerGeneration || !m_remoteGroupSelected || !m_source->online()
         || !m_source->writable() || m_remotePending || original != remoteModbusSettings()
         || m_remoteConnection.value("status").toString() != "disconnected") {
-        emit message(tr("远端连接或测点已变化，未保存，请重新打开寄存器表"));
+        emit message(tr("远端连接或测点已变化，未保存，请重新打开点表"));
         return;
     }
     QJsonObject expected;
@@ -1287,13 +1443,23 @@ void RemoteVelixPanel::saveRemotePoints(const QJsonArray &points, const QJsonObj
         expected.insert(key, m_remoteConnection.value(key));
     expected.insert("modbusPoints", original.value("points"));
     expected.insert("modbusBase", original.value("addressBase"));
+    QJsonArray presets = original.value(QStringLiteral("pointPresets")).toArray();
+    const int active = qBound(0, original.value(QStringLiteral("activePointPreset")).toInt(0), qMax(0, presets.size() - 1));
+    QJsonObject settingsPatch{{"points", points}};
+    if (!presets.isEmpty()) {
+        QJsonObject obj = presets.at(active).toObject();
+        obj.insert(QStringLiteral("points"), points);
+        presets[active] = obj;
+        settingsPatch.insert(QStringLiteral("pointPresets"), presets);
+        settingsPatch.insert(QStringLiteral("activePointPreset"), active);
+    }
     const QJsonObject args{{"action", "configure"}, {"kind", "modbus"},
-                           {"settings", QJsonObject{{"points", points}}}, {"expected", expected}};
+                           {"settings", settingsPatch}, {"expected", expected}};
     m_remotePending = true;
     refreshRemoteControls();
     m_source->callTool("control_connection", args, [this](bool ok, const QString &output) {
         m_remotePending = false;
-        emit message(ok ? tr("远端寄存器已保存") : tr("远端寄存器保存失败：%1").arg(output));
+        emit message(ok ? tr("远端点表已保存") : tr("远端点表保存失败：%1").arg(output));
         refreshRemoteControls();
     });
 }

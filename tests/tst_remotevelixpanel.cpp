@@ -395,7 +395,8 @@ void RemoteVelixPanelTest::configuresRemoteModbusAndOtherModes()
             if (action == "configure" && kind == "modbus") {
                 fake.lastSettings = settings;
                 auto config = fake.panelSettings.value(kind).toObject();
-                config.insert("points", settings.value("points"));
+                for (auto it = settings.constBegin(); it != settings.constEnd(); ++it)
+                    config.insert(it.key(), it.value());
                 fake.panelSettings.insert(kind, config);
             } else if (action == QLatin1String("connect")) {
                 fake.lastKind = kind;
@@ -475,6 +476,33 @@ void RemoteVelixPanelTest::configuresRemoteModbusAndOtherModes()
     QCOMPARE(fake.lastSettings.size(), 1);
     QCOMPARE(fake.status, QStringLiteral("disconnected"));
     QTRY_VERIFY(connectBtn->isEnabled());
+
+    // 远程点表下拉框：本地工作台显示本地点表并触发 localPresetSelected，远端工作台显示远端点表并保存回服务端
+    auto *presetBox = panel.findChild<QComboBox *>(QStringLiteral("remoteModbusPointPreset"));
+    QVERIFY(presetBox);
+    panel.setLocalModbusPresets({QStringLiteral("本地A"), QStringLiteral("本地B")}, 0);
+    panel.setRemoteGroup(false);
+    QCOMPARE(presetBox->currentText(), QStringLiteral("本地A"));
+    QSignalSpy localSelected(&panel, &RemoteVelixPanel::localPresetSelected);
+    emit presetBox->activated(1);
+    QCOMPARE(localSelected.count(), 1);
+    QCOMPARE(localSelected.takeFirst().first().toInt(), 1);
+
+    auto withPresets = competing;
+    const QJsonArray remotePreset1{QJsonObject{{"name", "R1"}, {"address", 11}}};
+    const QJsonArray remotePreset2{QJsonObject{{"name", "R2"}, {"address", 22}}};
+    withPresets.insert(QStringLiteral("pointPresets"), QJsonArray{
+        QJsonObject{{"name", "远端1"}, {"points", remotePreset1}},
+        QJsonObject{{"name", "远端2"}, {"points", remotePreset2}},
+    });
+    withPresets.insert(QStringLiteral("activePointPreset"), 0);
+    withPresets.insert(QStringLiteral("points"), remotePreset1);
+    fake.panelSettings.insert(QStringLiteral("modbus"), withPresets);
+    panel.setRemoteGroup(true);
+    QTRY_COMPARE_WITH_TIMEOUT(presetBox->currentText(), QStringLiteral("远端1"), 3000);
+    emit presetBox->activated(1);
+    QTRY_COMPARE_WITH_TIMEOUT(panel.remoteModbusSettings().value(QStringLiteral("activePointPreset")).toInt(), 1, 3000);
+    QCOMPARE(panel.remoteModbusSettings().value(QStringLiteral("points")).toArray(), remotePreset2);
 
     // 切到 Modbus TCP 并修改参数后连接，应下发准确的设置补丁且不覆盖测点表 points
     const int tcpIdx = modbusMode->findData(QStringLiteral("tcp"));

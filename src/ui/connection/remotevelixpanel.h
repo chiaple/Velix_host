@@ -39,9 +39,12 @@ public:
 signals:
     void layoutSizeChanged();
     void editRegistersRequested(bool remote);
+    void localPresetSelected(int index);
+    void localPresetActionRequested(int action);
 
 public:
     void setRemoteGroup(bool remote);
+    void setLocalModbusPresets(const QStringList &names, int activeIndex);
     bool remoteModbusActive() const {
         return m_remoteConnection.value("currentKind").toString() == "modbus"
             && m_remoteConnection.value("status").toString() == "connected";
@@ -60,6 +63,8 @@ private:
     void updateRemoteModbusModeUi();
     void fillRemoteSerialPorts(const QJsonArray &ports, const QString &preferred);
     void refreshRemoteControls();
+    void syncRegisterPresetBox();
+    void saveRemoteModbusPresets(const QJsonArray &presets, int activeIndex, const QJsonArray &activePoints);
     void submitRemoteConnectionToggle();
     void submitRemoteSerialOptions();
     void submitRemoteProtocol();
@@ -120,7 +125,10 @@ private:
     QSpinBox *m_remoteModbusTcpPort = nullptr;
     QSpinBox *m_remoteModbusSlave = nullptr;
     QSpinBox *m_remoteModbusInterval = nullptr;
+    QComboBox *m_registerPresetBox = nullptr;
     QPushButton *m_registerButton = nullptr;
+    QStringList m_localPresetNames;
+    int m_localPresetActive = 0;
     bool m_remoteGroupSelected = false;
     int m_registerGeneration = 0;
     QSpinBox *m_remoteModbusTimeout = nullptr;

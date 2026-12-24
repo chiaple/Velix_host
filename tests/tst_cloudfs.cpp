@@ -181,12 +181,14 @@ void TestCloudFs::loginWithPkce()
         return {404, {}, {}};
     };
     OAuthLogin login(fakeProvider("googledrive", http), "cid", "secret");
+    login.setRedirectPortForTesting(0);
     QUrl url;
     QString error;
     QVERIFY2(login.start(&url, &error), qPrintable(error));
+    QVERIFY(login.boundPort() != 0);
     const QUrlQuery query(url);
     QCOMPARE(query.queryItemValue("client_id"), QStringLiteral("cid"));
-    QCOMPARE(query.queryItemValue("redirect_uri", QUrl::FullyDecoded), OAuthLogin::redirectUri());
+    QCOMPARE(query.queryItemValue("redirect_uri", QUrl::FullyDecoded), login.activeRedirectUri());
     QCOMPARE(query.queryItemValue("code_challenge_method"), QStringLiteral("S256"));
     QCOMPARE(query.queryItemValue("access_type"), QStringLiteral("offline"));
     const QString state = query.queryItemValue("state");
@@ -195,7 +197,7 @@ void TestCloudFs::loginWithPkce()
     QSignalSpy finished(&login, &OAuthLogin::finished);
     QNetworkAccessManager browser;
     QNetworkReply *page = browser.get(QNetworkRequest(QUrl(QStringLiteral("http://127.0.0.1:%1/?code=CODE1&state=%2")
-                                                                .arg(OAuthLogin::kRedirectPort).arg(state))));
+                                                                .arg(login.boundPort()).arg(state))));
     QTRY_COMPARE(finished.size(), 1);
     QCOMPARE(finished.at(0).at(1).toString(), QString());
     const auto credentials = finished.at(0).at(0).value<OAuthCredentials>();
@@ -224,13 +226,14 @@ void TestCloudFs::loginRejectsWrongState()
     FakeHttp http;
     http.handler = [](const Request &) -> Response { return {200, json({{"access_token", "AT"}}), {}}; };
     OAuthLogin login(fakeProvider("dropbox", http), "cid", QString());
+    login.setRedirectPortForTesting(0);
     QUrl url;
     QString error;
     QVERIFY(login.start(&url, &error));
     QSignalSpy finished(&login, &OAuthLogin::finished);
     QNetworkAccessManager browser;
     QNetworkReply *page = browser.get(QNetworkRequest(QUrl(QStringLiteral("http://127.0.0.1:%1/?code=X&state=forged")
-                                                                .arg(OAuthLogin::kRedirectPort))));
+                                                                .arg(login.boundPort()))));
     QTRY_VERIFY(page->isFinished());
     QVERIFY(page->readAll().contains("登录失败"));
     delete page;

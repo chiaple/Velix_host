@@ -70,18 +70,38 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: 安装 Qt 和 Emscripten
+      - name: 安装系统构建工具
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libgl1 libegl1 libxkbcommon0
+      - name: 缓存 Qt 和 Emscripten
+        id: wasm-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ runner.temp }}/Qt
+            ${{ runner.temp }}/emsdk
+          key: wasm-qt-6.12.0-emsdk-5.0.5-ubuntu24-v1
+      - name: 安装 Qt 和 Emscripten
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        run: |
           python -m pip install aqtinstall==3.3.0
-          python -m aqt install-qt linux desktop 6.12.0 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
-          python -m aqt install-qt all_os wasm 6.12.0 wasm_singlethread -O "$RUNNER_TEMP/Qt" -m qtwebsockets
-          git clone --depth 1 --branch 5.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          retry() {
+            for i in 1 2 3; do
+              "$@" && return 0
+              echo "命令失败，10 秒后重试 ($i/3)..."
+              sleep 10
+            done
+            return 1
+          }
+          retry python -m aqt install-qt linux desktop 6.12.0 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
+          retry python -m aqt install-qt all_os wasm 6.12.0 wasm_singlethread -O "$RUNNER_TEMP/Qt" -m qtwebsockets
+          retry git clone --depth 1 --branch 5.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
           "$RUNNER_TEMP/emsdk/emsdk" install 5.0.5
           "$RUNNER_TEMP/emsdk/emsdk" activate 5.0.5
       - name: 生成工作台资源
         run: |
+          "$RUNNER_TEMP/emsdk/emsdk" activate 5.0.5
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           qt="$RUNNER_TEMP/Qt/6.12.0"
           # aqt 安装的跨平台 qt-cmake 脚本可能没有执行位。直接加载同一个工具链。
@@ -157,7 +177,12 @@ jobs:
       # ---------- macOS ----------
       - name: 安装 libssh (macOS)
         if: runner.os == 'macOS'
-        run: brew install libssh ninja
+        run: |
+          for i in 1 2 3; do
+            brew install libssh ninja && break
+            echo "brew install 失败，10 秒后重试 ($i/3)..."
+            sleep 10
+          done
 
       - name: 编译 (macOS)
         if: runner.os == 'macOS'
@@ -167,7 +192,7 @@ jobs:
 
       - name: 单元测试 (macOS)
         if: runner.os == 'macOS'
-        run: ctest --test-dir build --repeat until-pass:3 --output-on-failure
+        run: ctest --test-dir build --repeat until-pass:3 --timeout 120 --output-on-failure
 
       - name: 打包 dmg (macOS)
         if: runner.os == 'macOS'
@@ -216,7 +241,7 @@ jobs:
       - name: 单元测试 (Windows)
         if: runner.os == 'Windows'
         run: |
-          ctest --test-dir build --repeat until-pass:3 --output-on-failure
+          ctest --test-dir build --repeat until-pass:3 --timeout 120 --output-on-failure
           if ($LASTEXITCODE -ne 0) {
             # 有测试没过，ctest 却没打出任何输出：直接运行没过的测试程序，让 QTest 把结果写进文件(-o 文件,txt)再打印，
             # 同时打印退出码(-1073741515 表示缺 DLL，程序根本没启动)
@@ -251,7 +276,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # --clobber：重跑时覆盖上次传了一半的
-        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          for i in 1 2 3; do
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber && exit 0
+            echo "gh release upload 失败，10 秒后重试 ($i/3)..."
+            sleep 10
+          done
+          exit 1
 
       - name: 上传安装包(手动运行时)
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
@@ -349,7 +380,13 @@ jobs:
         if: env.CONFIGURED == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist
+        run: |
+          for i in 1 2 3; do
+            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist && exit 0
+            echo "gh release download 失败，10 秒后重试 ($i/3)..."
+            sleep 10
+          done
+          exit 1
 
       - name: 生成 latest.json
         if: env.CONFIGURED == 'true'
@@ -397,9 +434,17 @@ jobs:
           SSH="ssh -i $HOME/.ssh/deploy_key -p $PORT -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
           DIR="$TARGET/download/$GITHUB_REF_NAME"
           $SSH "$USER@$HOST" "mkdir -p '$DIR'"
-          rsync -a --chmod=D755,F644 -e "$SSH" dist/ "$USER@$HOST:$DIR/"
+          retry() {
+            for i in 1 2 3; do
+              "$@" && return 0
+              echo "命令失败，10 秒后重试 ($i/3)..."
+              sleep 10
+            done
+            return 1
+          }
+          retry rsync -a --chmod=D755,F644 -e "$SSH" dist/ "$USER@$HOST:$DIR/"
           # 安装包传完再换 latest.json，网页不会指向还没传完的文件
-          rsync -a --chmod=F644 -e "$SSH" latest.json "$USER@$HOST:$TARGET/download/latest.json"
+          retry rsync -a --chmod=F644 -e "$SSH" latest.json "$USER@$HOST:$TARGET/download/latest.json"
           echo "已传到 $HOST:$DIR"
 
       - name: 删掉密钥

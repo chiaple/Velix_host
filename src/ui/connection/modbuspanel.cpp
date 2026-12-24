@@ -3,14 +3,17 @@
 #include <QComboBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 #include "ui/connection/serialpanel.h"
@@ -45,7 +48,7 @@ ModbusPanel::ModbusPanel(QWidget *parent)
     , m_base(new QComboBox(this))
     , m_interval(spin(this, 10, 3600000, 100, QStringLiteral(" ms")))
     , m_timeout(spin(this, 20, 60000, 500, QStringLiteral(" ms")))
-    , m_pointsButton(new QPushButton(tr("寄存器…"), this))
+    , m_pointsButton(new QPushButton(tr("编辑点表…"), this))
     , m_pointsLabel(new QLabel(this))
 {
     m_mode->addItem(tr("RTU(串口)"), int(ModbusConfig::Mode::Rtu));
@@ -123,23 +126,42 @@ ModbusPanel::ModbusPanel(QWidget *parent)
         updatePointsLabel();
         emit addressBaseChanged(1 - base, base);
     });
+    m_presetBox = new QComboBox(this);
+    m_presetBox->setObjectName(QStringLiteral("modbusPointPreset"));
+    m_presetBox->setToolTip(tr("切换或管理点表"));
+    connect(m_presetBox, &QComboBox::activated, this, [this](int index) {
+        const int action = m_presetBox->itemData(index).toInt();
+        if (action >= 0) {
+            selectPreset(action);
+            return;
+        }
+        syncPresetBox();
+        runPresetAction(action);
+    });
+
     auto *third = new QHBoxLayout;
     third->addWidget(new QLabel(tr("寻址方式"), this));
     third->addWidget(m_base);
+    third->addSpacing(8);
+    third->addWidget(m_presetBox);
     third->addWidget(m_pointsButton);
-    m_pointsLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    third->addWidget(m_pointsLabel, 1);
+    third->addStretch(1);
     grid->addLayout(third, 2, 0);
+    m_pointsLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    grid->addWidget(m_pointsLabel, 3, 0);
     auto *baseNote = new QLabel(tr("切换时自动换算测点和 Modbus 预设指令中的固定地址。流程和文本命令中的十进制地址按当前基准执行，请核对后再运行。"), this);
     baseNote->setWordWrap(true);
     baseNote->setProperty("role", "note");
-    grid->addWidget(baseNote, 3, 0);
+    grid->addWidget(baseNote, 4, 0);
 
     // 默认给一个点，打开就能看到怎么填
     Modbus::Point example;
     example.generatedName = true;
     example.name = example.displayName(0);
     m_points = {example};
+    m_presets = {{tr("默认点表"), m_points}};
+    m_activePreset = 0;
+    syncPresetBox();
     updateMode();
     updatePointsLabel();
 }
@@ -191,17 +213,131 @@ bool ModbusPanel::open(QString *error)
     return m_source->open(current, error);
 }
 
-void ModbusPanel::setConnected(bool connected)
+void ModbusPanel::setConnected(bool)
 {
-    for (QWidget *widget : {static_cast<QWidget *>(m_mode), static_cast<QWidget *>(m_transport),
-                            static_cast<QWidget *>(m_slave), static_cast<QWidget *>(m_interval),
-                            static_cast<QWidget *>(m_timeout), static_cast<QWidget *>(m_base), static_cast<QWidget *>(m_pointsButton)})
-        widget->setEnabled(!connected);
+    // 已连接时允许在卡片内调整参数，点击「重新连接」后再应用
+}
+
+void ModbusPanel::syncPresetBox()
+{
+    if (!m_presetBox)
+        return;
+    const QSignalBlocker blocker(m_presetBox);
+    m_presetBox->clear();
+    for (int i = 0; i < m_presets.size(); ++i)
+        m_presetBox->addItem(m_presets.at(i).name, i);
+    m_presetBox->insertSeparator(m_presetBox->count());
+    m_presetBox->addItem(tr("＋ 新建点表…"), -1);
+    m_presetBox->addItem(tr("复制当前点表…"), -2);
+    m_presetBox->addItem(tr("重命名…"), -3);
+    const int deleteIdx = m_presetBox->count();
+    m_presetBox->addItem(tr("删除当前点表"), -4);
+    if (auto *model = qobject_cast<QStandardItemModel *>(m_presetBox->model())) {
+        if (auto *item = model->item(deleteIdx))
+            item->setEnabled(m_presets.size() > 1);
+    }
+    if (m_activePreset >= 0 && m_activePreset < m_presets.size())
+        m_presetBox->setCurrentIndex(m_activePreset);
+    emit presetsChanged();
+}
+
+void ModbusPanel::runPresetAction(int action)
+{
+    if (action == -1) {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("新建点表"), tr("点表名称："), QLineEdit::Normal,
+                                                   tr("点表 %1").arg(m_presets.size() + 1), &ok).trimmed();
+        if (!ok || name.isEmpty())
+            return;
+        Modbus::Point example;
+        example.generatedName = true;
+        example.name = example.displayName(addressBase());
+        addPreset(name, {example});
+    } else if (action == -2) {
+        const QString currentName = (m_activePreset >= 0 && m_activePreset < m_presets.size())
+            ? m_presets.at(m_activePreset).name : tr("默认点表");
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("复制点表"), tr("新点表名称："), QLineEdit::Normal,
+                                                   tr("%1 副本").arg(currentName), &ok).trimmed();
+        if (!ok || name.isEmpty())
+            return;
+        addPreset(name, m_points);
+    } else if (action == -3) {
+        if (m_activePreset < 0 || m_activePreset >= m_presets.size())
+            return;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("重命名点表"), tr("点表名称："), QLineEdit::Normal,
+                                                   m_presets.at(m_activePreset).name, &ok).trimmed();
+        if (ok && !name.isEmpty())
+            renamePreset(m_activePreset, name);
+    } else if (action == -4) {
+        removePreset(m_activePreset);
+    }
+}
+
+QStringList ModbusPanel::presetNames() const
+{
+    QStringList names;
+    for (const PointPreset &preset : m_presets)
+        names.append(preset.name);
+    return names;
+}
+
+void ModbusPanel::selectPreset(int index)
+{
+    if (index < 0 || index >= m_presets.size())
+        return;
+    if (m_activePreset == index && m_points.size() == m_presets.at(index).points.size())
+        return;
+    m_activePreset = index;
+    syncPresetBox();
+    setPoints(m_presets.at(index).points);
+}
+
+void ModbusPanel::addPreset(const QString &name, const QList<Modbus::Point> &points)
+{
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty())
+        return;
+    m_presets.append(PointPreset{trimmed, points});
+    m_activePreset = m_presets.size() - 1;
+    syncPresetBox();
+    setPoints(points);
+}
+
+void ModbusPanel::renamePreset(int index, const QString &name)
+{
+    const QString trimmed = name.trimmed();
+    if (index < 0 || index >= m_presets.size() || trimmed.isEmpty())
+        return;
+    m_presets[index].name = trimmed;
+    syncPresetBox();
+}
+
+void ModbusPanel::removePreset(int index)
+{
+    if (m_presets.size() <= 1 || index < 0 || index >= m_presets.size())
+        return;
+    m_presets.removeAt(index);
+    m_activePreset = qBound(0, index, m_presets.size() - 1);
+    syncPresetBox();
+    setPoints(m_presets.at(m_activePreset).points);
 }
 
 QJsonObject ModbusPanel::saveSettings() const
 {
-    return config().toJson();
+    QJsonObject json = config().toJson();
+    QJsonArray presets;
+    for (int i = 0; i < m_presets.size(); ++i) {
+        const QList<Modbus::Point> &pts = (i == m_activePreset) ? m_points : m_presets.at(i).points;
+        presets.append(QJsonObject{
+            {"name", m_presets.at(i).name},
+            {"points", Modbus::pointsToJson(pts)},
+        });
+    }
+    json.insert(QStringLiteral("pointPresets"), presets);
+    json.insert(QStringLiteral("activePointPreset"), m_activePreset);
+    return json;
 }
 
 void ModbusPanel::loadSettings(const QJsonObject &settings)
@@ -225,8 +361,27 @@ void ModbusPanel::loadSettings(const QJsonObject &settings)
     m_slave->setValue(loaded.slave);
     m_interval->setValue(loaded.intervalMs);
     m_timeout->setValue(loaded.timeoutMs);
-    if (!loaded.points.isEmpty())
-        m_points = loaded.points;
+
+    m_presets.clear();
+    const QJsonArray presets = settings.value(QStringLiteral("pointPresets")).toArray();
+    for (const QJsonValue &entry : presets) {
+        const QJsonObject obj = entry.toObject();
+        const QString name = obj.value(QStringLiteral("name")).toString().trimmed();
+        const QList<Modbus::Point> pts = Modbus::pointsFromJson(obj.value(QStringLiteral("points")).toArray());
+        if (!name.isEmpty() && !pts.isEmpty())
+            m_presets.append(PointPreset{name, pts});
+    }
+    if (m_presets.isEmpty()) {
+        QList<Modbus::Point> fallback = loaded.points;
+        if (fallback.isEmpty())
+            fallback = m_points;
+        m_presets.append(PointPreset{tr("默认点表"), fallback});
+        m_activePreset = 0;
+    } else {
+        m_activePreset = qBound(0, settings.value(QStringLiteral("activePointPreset")).toInt(0), m_presets.size() - 1);
+    }
+    m_points = m_presets.at(m_activePreset).points;
+    syncPresetBox();
     updatePointsLabel();
 }
 

@@ -1,0 +1,166 @@
+# 持续集成：平时 push 到 main 或发起 PR 时自动验证 WASM、macOS、Windows 三套环境的编译与单元测试，
+# 提前发现跨平台编译差异和脆弱测试，避免打 tag 发布时才集中踩坑。
+
+name: 持续集成 (CI)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'website/**'
+      - '**.md'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: 编译检查 (WebAssembly)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装系统构建工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgl1 libegl1 libxkbcommon0
+      - name: 缓存 Qt 和 Emscripten
+        id: wasm-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ runner.temp }}/Qt
+            ${{ runner.temp }}/emsdk
+          key: wasm-qt-6.12.0-emsdk-5.0.5-ubuntu24-v1
+      - name: 安装 Qt 和 Emscripten
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install aqtinstall==3.3.0
+          retry() {
+            for i in 1 2 3; do
+              "$@" && return 0
+              echo "命令失败，10 秒后重试 ($i/3)..."
+              sleep 10
+            done
+            return 1
+          }
+          retry python -m aqt install-qt linux desktop 6.12.0 linux_gcc_64 -O "$RUNNER_TEMP/Qt"
+          retry python -m aqt install-qt all_os wasm 6.12.0 wasm_singlethread -O "$RUNNER_TEMP/Qt" -m qtwebsockets
+          retry git clone --depth 1 --branch 5.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 5.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 5.0.5
+      - name: 编译网页工作台
+        run: |
+          "$RUNNER_TEMP/emsdk/emsdk" activate 5.0.5
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          qt="$RUNNER_TEMP/Qt/6.12.0"
+          toolchain="$qt/wasm_singlethread/lib/cmake/Qt6/qt.toolchain.cmake"
+          test -r "$toolchain"
+          cmake -S . -B build-wasm -G Ninja -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
+            -DQT_HOST_PATH="$qt/gcc_64" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O1
+          cmake --build build-wasm --target appVelixHost --parallel 3
+          for f in Velix.wasm Velix.js qtloader.js; do
+            test -s "build-wasm/$f"
+          done
+
+  desktop:
+    name: 编译与测试 (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-26
+            qt_arch: clang_64
+            qt_version: '6.12.0'
+          - name: Windows
+            os: windows-2022
+            qt_arch: win64_msvc2022_64
+            qt_version: '6.10.2'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 安装 Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qt_version }}
+          arch: ${{ matrix.qt_arch }}
+          modules: 'qtserialport qtwebsockets qtmultimedia qtserialbus'
+          cache: true
+
+      # ---------- macOS ----------
+      - name: 安装 libssh (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for i in 1 2 3; do
+            brew install libssh ninja && break
+            echo "brew install 失败，10 秒后重试 ($i/3)..."
+            sleep 10
+          done
+
+      - name: 编译 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: 单元测试 (macOS)
+        if: runner.os == 'macOS'
+        run: ctest --test-dir build --repeat until-pass:3 --timeout 120 --output-on-failure
+
+      # ---------- Windows ----------
+      - name: 准备 MSVC 编译环境 (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: 取 vcpkg 缓存 (Windows)
+        id: vcpkg-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v5
+        with:
+          path: C:/vcpkg/installed
+          key: vcpkg-libssh-x64-windows-v1
+
+      - name: 安装 libssh (Windows)
+        if: runner.os == 'Windows'
+        run: '& "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libssh:x64-windows'
+
+      - name: 存 vcpkg 缓存 (Windows)
+        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: C:/vcpkg/installed
+          key: vcpkg-libssh-x64-windows-v1
+
+      - name: 编译 (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake --build build
+
+      - name: 单元测试 (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          ctest --test-dir build --repeat until-pass:3 --timeout 120 --output-on-failure
+          if ($LASTEXITCODE -ne 0) {
+            $failed = Get-Content build/Testing/Temporary/LastTestsFailed.log | ForEach-Object { ($_ -split ':')[1] }
+            foreach ($t in $failed) {
+              Write-Host "==================== $t ===================="
+              & "build/$t.exe" -o "build/$t.txt,txt"
+              Write-Host "退出码: $LASTEXITCODE"
+              if (Test-Path "build/$t.txt") { Get-Content "build/$t.txt" } else { Write-Host "(没有生成结果文件)" }
+            }
+            exit 1
+          }
