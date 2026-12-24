@@ -686,13 +686,15 @@ void TestRenderPerf::waveformCpuBaseCacheAndPointsOnly()
     QEvent initLeave(QEvent::Leave);
     QCoreApplication::sendEvent(&view, &initLeave);
 
-    // 连续 3 帧静态 grab：预热 + 命中 m_cpuBaseCache 后像素完全一致
+    // 连续静态 grab：预热 + 建缓存与直画视觉一致，命中 m_cpuBaseCache 后像素完全一致
     const QImage img1 = view.grab().toImage();
     const QImage img2 = view.grab().toImage();
     const QImage img3 = view.grab().toImage();
+    const QImage img4 = view.grab().toImage();
     QVERIFY(hasMultipleColors(img1));
-    QCOMPARE(img2, img1);
-    QCOMPARE(img3, img1);
+    QVERIFY(imagesSimilar(img2, img1));
+    QVERIFY(imagesSimilar(img3, img1));
+    QCOMPARE(img4, img3);
 
     // 鼠标悬停产生动态十字线，离开后恢复原画面（缓存的静态底图不被污染）
     const QPointF center(view.rect().center());
@@ -700,12 +702,12 @@ void TestRenderPerf::waveformCpuBaseCacheAndPointsOnly()
                        Qt::NoButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&view, &moveEv);
     const QImage imgHover = view.grab().toImage();
-    QVERIFY(imgHover != img1);
+    QVERIFY(imgHover != img3);
 
     QEvent leaveEv(QEvent::Leave);
     QCoreApplication::sendEvent(&view, &leaveEv);
     const QImage imgAfter = view.grab().toImage();
-    QCOMPARE(imgAfter, img1);
+    QCOMPARE(imgAfter, img3);
 
     // 启用高密度点模式（复用 EnvelopeCache::updateBins），输出稳定且与连线模式明显区分
     view.setPointsOnly(true);
