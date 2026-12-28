@@ -774,6 +774,7 @@ FileStore::Scope Step::fileScope(const QString &expandedFolder) const
     scope.folder = folder;
     scope.subfolders = fileSubfolders;
     scope.newest = fileNewest;
+    scope.caseSensitive = fileCaseSensitive;
     return scope;
 }
 

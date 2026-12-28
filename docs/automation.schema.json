@@ -32,6 +32,7 @@
             "properties": {
               "value": {"type": ["string", "number"]},
               "fileBy": {"enum": ["tag", "name"], "description": "OLD, don't write: moved onto transfer steps whose file is exactly \"${NAME}\" when loaded; put fileBy on the transfer step instead"},
+              "caseSensitive": {"type": "boolean", "default": true, "description": "Set false to ignore case in text conditions and file name or tag lookups using this global variable"},
               "static": {"type": "boolean", "default": false, "description": "static variable (like C static): not reset when a flow starts; set/saveAs updates the stored value (shared by all flows, survives restarts)"},
               "keep": {"type": "boolean", "description": "old name of static, still read"},
               "ask": {"type": "boolean", "default": false, "description": "ask the operator before every run of a flow (or its sub-flows) that uses it, e.g. serial number; last answer becomes the default"},

@@ -466,6 +466,11 @@ bool editDeclaration(QWidget *parent, Automation::VariableDecl &decl, const Auto
     auto *form = new QFormLayout(&dialog);
     form->addRow(QObject::tr("变量名"), name);
     form->addRow(isNew ? QObject::tr("初始值（可选）") : QObject::tr("变量的值"), value);
+    auto *matchCase = new QCheckBox(QObject::tr("区分大小写"), &dialog);
+    matchCase->setObjectName(QStringLiteral("globalCaseSensitive"));
+    matchCase->setChecked(decl.caseSensitive);
+    matchCase->setToolTip(QObject::tr("适用于文本条件、文件名和标签"));
+    form->addRow(QString(), matchCase);
     form->addRow(QObject::tr("候选值表达式"), choices);
     form->addRow(error);
     form->addRow(buttons);
@@ -484,6 +489,7 @@ bool editDeclaration(QWidget *parent, Automation::VariableDecl &decl, const Auto
                 return;
             decl.name = key;
             decl.value = value->text();
+            decl.caseSensitive = matchCase->isChecked();
             decl.choices = updated.choices;
             decl.choicesFrom = updated.choicesFrom;
             decl.choicesScript = updated.choicesScript;

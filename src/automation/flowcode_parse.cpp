@@ -1,6 +1,7 @@
 #include "automation/flowcode.h"
 #include "automation/automationstore.h"
 
+#include <type_traits>
 #include <QJsonObject>
 #include <QObject>
 #include <QStringList>
@@ -377,6 +378,8 @@ private:
             } else if (consumeIdent(QStringLiteral("label"))) {
                 if (!readScalar(&input.label))
                     return false;
+            } else if (std::is_same_v<Input, VariableDecl> && consumeIdent(QStringLiteral("nocase"))) {
+                input.caseSensitive = false;
             } else if (consumeIdent(QStringLiteral("allow_custom"))) {
                 input.allowCustom = true;
             } else if (consumeIdent(QStringLiteral("choices_js"))) {

@@ -549,7 +549,7 @@ Automation::VariableDecl FlowDialog::globalDeclaration(const QString &name) cons
     const auto input = m_store ? m_store->variableInputSettings(name) : Automation::VariableInput{};
     return {name, m_variables.value(name), !m_flow.runInputs && input.ask,
             m_flow.runInputs ? QString() : input.label, input.choices, input.choicesFrom,
-            input.choicesScript, input.allowCustom};
+            input.choicesScript, input.allowCustom, input.caseSensitive};
 }
 
 void FlowDialog::editRunInput(const QString &name)

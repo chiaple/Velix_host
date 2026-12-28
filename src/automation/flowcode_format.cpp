@@ -625,6 +625,8 @@ QString format(const Flow &flow)
         if (decl.ask)
             line += QStringLiteral(" ask");
         appendInputAttributes(line, decl);
+        if (!decl.caseSensitive)
+            line += QStringLiteral(" nocase");
         lines.append(line);
     }
     for (const auto &[lName, init] : flow.locals) {

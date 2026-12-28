@@ -703,7 +703,7 @@ void MainWindow::restoreState()
 
     // 布局文件不存在或者读不出来，就用默认布局
     QString warning;
-    const QJsonObject layout = SafeConfigFile::read(layoutFilePath(), &warning);
+    QJsonObject layout = SafeConfigFile::read(layoutFilePath(), &warning);
     if (!warning.isEmpty())
         m_console->appendInfo(warning);
     if (!layout.isEmpty()) {
@@ -713,6 +713,7 @@ void MainWindow::restoreState()
         m_commands->loadJson(layout.value("commands").toArray());  // 老文件没有这一项：没有指令
         m_console->loadSettings(layout.value("console").toObject());  // 老文件没有：用默认值
         // 方案(流程、规则、文件区)。流程要查指令，所以放在指令后面读。读不进来的原因写进命令行，那份配置原样留着
+        Automation::ProfileStore::migrateAirchicoTargets(layout);
         const QStringList errors = m_profiles->restore(layout);
         for (const QString &error : errors)
             m_console->appendInfo(tr("流程配置读不进来：%1").arg(error));
@@ -814,6 +815,8 @@ void MainWindow::saveState()
     layout.insert("commands", (m_workspace && m_workspace->hasLocalCommands()) ? m_workspace->localCommands()
                                                                              : m_commands->toJson());
     m_profiles->save(&layout);
+    // 标记和方案一起落盘，用户之后重新勾选「区分大小写」时不再覆盖。
+    layout.insert("airchicoTargetCaseMigrated", true);
     layout.insert("console", m_console->saveSettings());
     QString error;
     if (!SafeConfigFile::write(layoutFilePath(), layout, &error)) {

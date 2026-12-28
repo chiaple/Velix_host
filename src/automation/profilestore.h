@@ -62,6 +62,8 @@ public:
     // 启动时从布局文件读：当前方案的流程放进 AutomationStore，文件区(连同老布局里各方案的)放进 FileStore。
     // 返回流程配置读不进来的原因(读进来了返回空)
     QStringList restore(const QJsonObject &layout);
+    // 仅在启动时升级旧工作区，不改用户之后导入的方案。
+    static void migrateAirchicoTargets(QJsonObject &layout);
     // 写进布局文件：加上 "profiles"、共用的 "files"，以及当前方案的 "automation"
     void save(QJsonObject *layout) const;
 

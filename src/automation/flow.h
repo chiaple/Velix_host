@@ -162,6 +162,7 @@ struct Step
     // Transfer、Checksum(文件区的文件)、File 的查找范围(#13)：fileScoped 时只在 fileFolder(可带 ${变量}，空 = 未分类)里找，
     // fileSubfolders 连同子文件夹；file 可以写通配符(*.bin)；fileNewest 匹配到多个时取修改时间最新的。
     // fileRefresh：使用前先刷新在线 / 关联本机目录的文件夹；fileDownload：在线文件本机没有副本时先下载(默认开)
+    bool fileCaseSensitive = true;  // 由引用的全局变量决定，仅运行时使用
     bool fileScoped = false;
     QString fileFolder;
     bool fileSubfolders = false;
@@ -251,6 +252,7 @@ struct VariableDecl
     QString choicesFrom;  // 可选值来源(配置里的写法，如 checksumModels)，代替 choices
     QString choicesScript = {};
     bool allowCustom = false;
+    bool caseSensitive = true;
 };
 
 struct VariableInput
@@ -266,10 +268,11 @@ struct VariableInput
     QHash<QString, QString> choiceLabels;  // 候选值 → 显示名称
     QString choiceError;
     QStringList choiceDependencies;
+    bool caseSensitive = true;
     bool isDefault() const
     {
         return !ask && label.isEmpty() && choices.isEmpty() && choicesFrom.isEmpty() && choicesScript.isEmpty()
-               && !allowCustom && !min && !max;
+               && caseSensitive && !allowCustom && !min && !max;
     }
     // 这个值能不能用：不在可选值里、不是数字、超出范围时返回原因，能用返回空
     QString check(const QString &value) const;

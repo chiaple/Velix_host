@@ -48,6 +48,70 @@ void applyFileBy(QJsonArray &steps, const QMap<QString, FileStore::Match> &fileB
     }
 }
 
+// 用原始引用决定运行时的匹配方式。普通变量此时已展开，共享变量可能仍是占位符。
+class VariableMatching
+{
+public:
+    explicit VariableMatching(const QMap<QString, VariableInput> &inputs)
+    {
+        for (auto it = inputs.cbegin(); it != inputs.cend(); ++it)
+            if (!it->caseSensitive)
+                ignored.insert(it.key());
+    }
+
+    void apply(const Flow &source, Flow &runtime) const
+    {
+        if (ignored.isEmpty())
+            return;
+        auto local = *this;
+        for (const QString &name : source.paramNames()) local.ignored.remove(name);
+        for (const QString &name : source.localNames()) local.ignored.remove(name);
+        local.steps(source.steps, runtime.steps);
+        local.steps(source.cleanup, runtime.cleanup);
+    }
+
+    void apply(const Rule &source, Rule &runtime) const
+    {
+        if (!ignored.isEmpty())
+            conditions(source.condition, source.moreChecks, runtime.condition, runtime.moreChecks);
+    }
+
+private:
+    QSet<QString> ignored;
+
+    bool insensitive(const QString &text) const
+    {
+        QStringList names;
+        expandVariables(text, {}, &names);
+        return std::any_of(names.cbegin(), names.cend(), [this](const QString &name) { return ignored.contains(name); });
+    }
+
+    void conditions(const Condition &first, const std::vector<Check> &more,
+                    Condition &target, std::vector<Check> &others) const
+    {
+        if (insensitive(first.expected))
+            target.caseSensitive = false;
+        for (size_t i = 0; i < more.size(); ++i)
+            if (ignored.contains(more[i].variable) || insensitive(more[i].condition.expected))
+                others[i].condition.caseSensitive = false;
+    }
+
+    void steps(const std::vector<Step> &source, std::vector<Step> &runtime) const
+    {
+        for (size_t i = 0; i < source.size(); ++i) {
+            const Step &from = source[i];
+            Step &to = runtime[i];
+            conditions(from.condition, from.moreChecks, to.condition, to.moreChecks);
+            if (ignored.contains(from.variable))
+                to.condition.caseSensitive = false;
+            to.fileCaseSensitive = !insensitive(from.file);
+            steps(from.thenSteps, to.thenSteps);
+            steps(from.elseSteps, to.elseSteps);
+            steps(from.repeatSteps, to.repeatSteps);
+        }
+    }
+};
+
 void collectStructuralInSteps(const std::vector<Step> &steps, QSet<QString> &names)
 {
     auto record = [&names](const QString &text) {
@@ -155,6 +219,7 @@ void AutomationStore::refreshRuntimeValues()
     for (const QString &kept : std::as_const(m_keptVariables))
         if (!structural.contains(kept) && !globalDefer.contains(kept))
             globalDefer.append(kept);
+    const VariableMatching matching(m_variableInputs);
     QList<Flow> flows;
     for (const Flow &flow : std::as_const(m_flows)) {
         QStringList deferNames = globalDefer;
@@ -171,6 +236,7 @@ void AutomationStore::refreshRuntimeValues()
         Flow runtime;
         if (!missing.isEmpty() || !Flow::fromJson(expanded, runtime, &error))
             return;
+        matching.apply(flow, runtime);
         flows.append(runtime);
     }
     QList<Rule> rules;
@@ -179,6 +245,7 @@ void AutomationStore::refreshRuntimeValues()
         Rule runtime;
         if (!Rule::fromJson(expandVariables(rule.toJson(), m_variables, &missing).toObject(), runtime, &error)
             || !missing.isEmpty()) return;
+        matching.apply(rule, runtime);
         rules.append(runtime);
     }
     m_runtimeFlows = flows;
@@ -416,6 +483,9 @@ QStringList VariableInput::readSettings(const QJsonObject &object, VariableInput
 {
     QStringList problems;
     input = {};
+    if (object.contains("caseSensitive") && !object.value("caseSensitive").isBool())
+        problems.append(QObject::tr("caseSensitive 必须是布尔值"));
+    input.caseSensitive = object.value("caseSensitive").toBool(true);
     input.ask = object.value("ask").toBool();
     input.label = object.value("label").toString().trimmed();
     input.choicesScript = object.value("choicesScript").toString().trimmed();
@@ -456,6 +526,8 @@ QStringList VariableInput::readSettings(const QJsonObject &object, VariableInput
 QJsonObject VariableInput::settingsJson() const
 {
     QJsonObject object;
+    if (!caseSensitive)
+        object.insert("caseSensitive", false);
     if (ask)
         object.insert("ask", true);
     if (!label.isEmpty())
@@ -759,6 +831,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
             globalDefer.append(kept);
     }
 
+    const VariableMatching matching(variableInputs);
     QList<Flow> runtimeFlows;
     for (const Flow &flow : std::as_const(flows)) {
         QStringList deferNames = globalDefer;
@@ -782,8 +855,10 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
             problems.append(tr("流程「%1」用到的变量 %2 没有定义").arg(flow.id, missing.join(QStringLiteral("、"))));
         else if (!Flow::fromJson(expanded, runtime, &error))
             problems.append(tr("代入变量后，%1").arg(error));
-        else
+        else {
+            matching.apply(flow, runtime);
             runtimeFlows.append(runtime);
+        }
     }
     QList<Rule> runtimeRules;
     for (const Rule &rule : std::as_const(rules)) {
@@ -794,8 +869,10 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
             problems.append(tr("规则「%1」用到的变量 %2 没有定义").arg(rule.name, missing.join(QStringLiteral("、"))));
         else if (!Rule::fromJson(expanded, runtime, &error))
             problems.append(tr("代入变量后，规则「%1」：%2").arg(rule.name, error));
-        else
+        else {
+            matching.apply(rule, runtime);
             runtimeRules.append(runtime);
+        }
     }
 
     // 结构上的问题(编号重复、调用不存在的流程、循环调用)挡着不让用；
@@ -906,7 +983,7 @@ QList<VariableDecl> AutomationStore::declarationsFor(const Flow &flow) const
             continue;
         const VariableInput input = m_variableInputs.value(name);
         decls.append({name, m_variables.value(name), input.ask, input.label, input.choices, input.choicesFrom,
-                      input.choicesScript, input.allowCustom});
+                      input.choicesScript, input.allowCustom, input.caseSensitive});
     }
     return decls;
 }
@@ -925,6 +1002,10 @@ void AutomationStore::mergeDeclarations(QJsonObject &config, const QList<Variabl
             if (!decl.label.isEmpty()) object.insert("label", decl.label); else object.remove("label");
         }
         if (mode != DeclarationMerge::ValuesOnly) {
+            if (decl.caseSensitive)
+                object.remove("caseSensitive");
+            else
+                object.insert("caseSensitive", false);
             object.remove("choices");
             object.remove("choicesFrom");
             object.remove("choicesScript");

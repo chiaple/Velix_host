@@ -378,10 +378,12 @@
                                                            "value":  "CRC-16/XMODEM"
                                                        },
                                          "EEPROM_TARGET":  {
+                                                               "caseSensitive":  false,
                                                                "static":  true,
                                                                "value":  "039C"
                                                            },
                                          "FLASH_TARGET":  {
+                                                              "caseSensitive":  false,
                                                               "static":  true,
                                                               "value":  "7613"
                                                           }

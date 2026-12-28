@@ -562,6 +562,9 @@ void TestAutomationUi::flowEditorCreatesGlobalVariable()
         auto *folders = dialog->findChild<QAction *>(QStringLiteral("ctx.files.folders()"));
         auto *value = dialog->findChild<QLineEdit *>(QStringLiteral("globalInitialValue"));
         QVERIFY(name && folders && value && okButton(dialog));
+        auto *matchCase = dialog->findChild<QCheckBox *>(QStringLiteral("globalCaseSensitive"));
+        QVERIFY(matchCase && matchCase->isChecked());
+        matchCase->click();
         QVERIFY(!dialog->findChild<QComboBox *>(QStringLiteral("globalInputType")));
         name->setText(QStringLiteral("EXISTING"));
         okButton(dialog)->click();
@@ -584,11 +587,12 @@ void TestAutomationUi::flowEditorCreatesGlobalVariable()
     auto *code = editor.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
     QVERIFY(codeTab && code);
     codeTab->click();
-    QVERIFY(code->toPlainText().contains(QStringLiteral("var CRC_FOLDER = \"客户A/固件\" choices(file_folders)")));
+    QVERIFY(code->toPlainText().contains(QStringLiteral("var CRC_FOLDER = \"客户A/固件\" choices(file_folders) nocase")));
     auto *save = editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
     QVERIFY(save);
     save->click();
     const auto globals = config.value("variables").toObject();
+    QCOMPARE(globals.value("CRC_FOLDER").toObject().value("caseSensitive"), QJsonValue(false));
     QCOMPARE(globals.value("CRC_FOLDER").toObject().value("value").toString(), QStringLiteral("客户A/固件"));
     QCOMPARE(globals.value("CRC_FOLDER").toObject().value("choicesFrom").toString(), QStringLiteral("fileFolders"));
     QCOMPARE(globals.value("EXISTING").toString(), QStringLiteral("kept"));
@@ -602,6 +606,7 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
     flow.runInputs->insert(QStringLiteral("FOLDER"), VariableInput{});
     QJsonObject config{{"variables", QJsonObject{{"FOLDER", QJsonObject{{"value", "客户A"},
                                                                        {"choicesFrom", "fileFolders"},
+                                                                       {"caseSensitive", false},
                                                                        {"label", "目标目录"}}}}},
                        {"flows", QJsonArray{flow.toJson()}}};
     AutomationStore store;
@@ -624,6 +629,9 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
         QVERIFY(dialog && dialog != &editor);
         auto *script = dialog->findChild<QPlainTextEdit *>(QStringLiteral("variableChoicesScript"));
         QVERIFY(script && okButton(dialog));
+        auto *matchCase = dialog->findChild<QCheckBox *>(QStringLiteral("globalCaseSensitive"));
+        QVERIFY(matchCase && !matchCase->isChecked());
+        matchCase->click();
         QCOMPARE(script->toPlainText(), QStringLiteral("return ctx.files.folders();"));
         script->clear();
         okButton(dialog)->click();
@@ -639,6 +647,7 @@ void TestAutomationUi::flowEditorChangesGlobalInputType()
     save->click();
     const auto variable = config.value("variables").toObject().value("FOLDER").toObject();
     QVERIFY(!variable.contains("choicesFrom"));
+    QVERIFY(!variable.contains("caseSensitive"));
     QCOMPARE(variable.value("label").toString(), QStringLiteral("目标目录"));
     QCOMPARE(variable.value("value").toString(), QStringLiteral("客户A"));
 }

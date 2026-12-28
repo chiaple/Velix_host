@@ -321,6 +321,7 @@ private slots:
     void profilesSwitchAndSave();
     void profilesImportExport();
     void profilesMigrateWaitTimeout();
+    void profilesMigrateAirchicoTargets();
     void referenceExamplesLoad();
     void describeSteps();
     void logLevelColors();
@@ -335,6 +336,8 @@ private slots:
     void storeVariables();
     void fileTags();
     void variableFileBy();
+    void variableCaseSensitivity();
+    void defaultFirmwareTargets();
     void fileFoldersAndSearch();
     void nestedFolders();
     void schemaMatchesEngine();
@@ -2605,6 +2608,116 @@ void TestAutomation::fileTags()
         {"type": "transfer", "file": "${FLASH_TARGET}"}, {"type": "transfer", "file": "0x1234"}]})").object(), flow, nullptr));
     QCOMPARE(describeStep(flow.steps[0], nullptr, nullptr, &files), QString("${FLASH_TARGET}"));  // 运行时才知道是哪个文件
     QCOMPARE(describeStep(flow.steps[1], nullptr, nullptr, &files), QString("标签「0x1234」→「主控固件」 · YMODEM"));
+}
+
+void TestAutomation::profilesMigrateAirchicoTargets()
+{
+    auto layout = QJsonDocument::fromJson(R"json({
+      "profiles":{"current":"p1","list":[
+        {"id":"p1","name":"airchico","automation":{
+          "flows":[{"id":"BootCheck","name":"固件更新","steps":[
+            {"type":"transfer","file":"${FLASH_TARGET}","fileBy":"tag"}]}],
+          "variables":{"FLASH_TARGET":"b76a","EEPROM_TARGET":{"value":"3","static":true},"OTHER":"x"}}},
+        {"id":"p2","name":"airchico (2)","automation":{
+          "flows":[{"id":"BootCheck","steps":[]}],"variables":{"FLASH_TARGET":"abc"}}}
+      ]}
+    })json").object();
+    const auto original = layout;
+    ProfileStore::migrateAirchicoTargets(layout);
+    AutomationStore store;
+    FileStore files;
+    CommandStore commands;
+    ProfileStore profiles(&store, &files, &commands);
+    QVERIFY(profiles.restore(layout).isEmpty());
+    QCOMPARE(store.variables().value("FLASH_TARGET"), QString("b76a"));
+    QCOMPARE(store.variables().value("EEPROM_TARGET"), QString("3"));
+    QVERIFY(store.isKept("EEPROM_TARGET"));
+    QVERIFY(!store.variableInputSettings("FLASH_TARGET").caseSensitive);
+    QVERIFY(!store.variableInputSettings("EEPROM_TARGET").caseSensitive);
+    QVERIFY(!store.runtimeFlows().first().steps.front().fileCaseSensitive);
+    QVERIFY(store.variableInputSettings("OTHER").caseSensitive);
+    QCOMPARE(profiles.at(1).automation.value("variables").toObject().value("FLASH_TARGET"), QJsonValue("abc"));
+
+    layout = original;
+    layout.insert("airchicoTargetCaseMigrated", true);
+    const auto saved = layout;
+    ProfileStore::migrateAirchicoTargets(layout);
+    QCOMPARE(layout, saved);
+}
+
+void TestAutomation::defaultFirmwareTargets()
+{
+    QFile file(QStringLiteral(VELIX_DOCS_DIR "/../assets/defaults/airchico.json"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto profile = QJsonDocument::fromJson(file.readAll()).object();
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(profile.value("automation").toObject(), nullptr, &errors), qPrintable(errors.join('\n')));
+    for (const auto &name : {QStringLiteral("EEPROM_TARGET"), QStringLiteral("FLASH_TARGET")}) {
+        QVERIFY(store.isKept(name));
+        QVERIFY(!store.variableInputSettings(name).caseSensitive);
+    }
+}
+
+void TestAutomation::variableCaseSensitivity()
+{
+    const auto config = QJsonDocument::fromJson(R"json({
+      "variables": {"CRC":{"value":"d4e5","static":true,"caseSensitive":false},
+                    "FW":{"value":"flash","caseSensitive":false}, "OLD":"flash"},
+      "flows":[{"id":"Boot","steps":[
+        {"type":"if","variable":"CRC","condition":{"op":"==","expected":"D4E5"},
+         "then":[{"type":"transfer","file":"${CRC}","fileBy":"tag"}]},
+        {"type":"transfer","file":"${FW}.bin","fileBy":"name"},
+        {"type":"log","message":"${FW}"}]}],
+      "rules":[{"id":"Check","name":"CRC","condition":{"op":"==","expected":"${CRC}"},"startFlow":"Boot"}]
+    })json").object();
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    QVERIFY(store.variableInputSettings("OLD").caseSensitive);
+    QVERIFY(store.flows().first().steps[0].condition.caseSensitive);
+    QVERIFY(!store.runtimeFlows().first().steps[0].condition.caseSensitive);
+    QCOMPARE(store.runtimeFlows().first().steps[2].message, QString("flash"));
+    QVERIFY(store.load(store.toJson(), nullptr, &errors));
+    QVERIFY(store.setSharedValue("CRC", "D4e5"));
+    QVERIFY(evaluate(store.runtimeRules().first().condition, QString("d4E5")).matched);
+    QCOMPARE(store.variables().value("CRC"), QString("D4e5"));
+
+    FileStore files;
+    FileEntry fw;
+    fw.name = "FLASH.BIN";
+    fw.tags = {"D4E5"};
+    fw.path = QCoreApplication::applicationFilePath();
+    const QString id = files.add(fw);
+    QCOMPARE(files.find("d4e5", FileStore::Match::Tag), -1);
+    QVERIFY(transferProblems(store.runtimeFlows(), "Boot", files, store.variables()).isEmpty());
+    FlowRunner runner;
+    runner.setFileStore(&files);
+    runner.setFlows(store.runtimeFlows());
+    runner.setVariables(store.variables());
+    QStringList requested;
+    connect(&runner, &FlowRunner::transferRequested, &runner, [&](const QString &key) {
+        requested.append(key);
+        QTimer::singleShot(0, &runner, [&runner] { runner.transferFinished(true, {}); });
+    });
+    QCOMPARE(runFlow(runner, "Boot"), FlowRunner::Result::Success);
+    QCOMPARE(requested, (QStringList{id, id}));
+
+    FileStore::Scope scope;
+    scope.caseSensitive = false;
+    FileEntry named;
+    named.name = "d4E5";
+    files.add(named);
+    QCOMPARE(files.find("D4e5", FileStore::Match::Any, scope), -1);
+    QCOMPARE(files.find("D4e5", FileStore::Match::Name, scope), 1);
+    QCOMPARE(files.find("D4e5", FileStore::Match::Tag, scope), 0);
+    fw.name = "Other";
+    fw.tags = {"d4e5"};
+    files.add(fw);
+    QCOMPARE(transferProblems(store.runtimeFlows(), "Boot", files, store.variables()).size(), 1);
+    requested.clear();
+    QCOMPARE(runFlow(runner, "Boot"), FlowRunner::Result::Failed);
+    QVERIFY(requested.isEmpty());
 }
 
 void TestAutomation::variableFileBy()

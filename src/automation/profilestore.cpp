@@ -92,6 +92,48 @@ ProfileStore::Profile ProfileStore::snapshot(int index) const
     return profile;
 }
 
+void ProfileStore::migrateAirchicoTargets(QJsonObject &layout)
+{
+    if (layout.value("airchicoTargetCaseMigrated").toBool())
+        return;
+    auto profiles = layout.value("profiles").toObject();
+    auto list = profiles.value("list").toArray();
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        auto profile = list.at(i).toObject();
+        if (profile.value("name").toString().compare(QLatin1String("airchico"), Qt::CaseInsensitive) != 0)
+            continue;
+        auto automation = profile.value("automation").toObject();
+        bool hasBootCheck = false;
+        for (const auto &flow : automation.value("flows").toArray()) {
+            if (flow.toObject().value("id").toString() == QLatin1String("BootCheck")) {
+                hasBootCheck = true;
+                break;
+            }
+        }
+        if (!hasBootCheck)
+            continue;
+        auto variables = automation.value("variables").toObject();
+        for (const auto &key : {QStringLiteral("EEPROM_TARGET"), QStringLiteral("FLASH_TARGET")}) {
+            const QJsonValue raw = variables.value(key);
+            auto settings = raw.toObject();
+            if (raw.isString() || raw.isDouble())
+                settings.insert("value", raw);
+            if (!settings.contains("value") || settings.contains("caseSensitive"))
+                continue;
+            settings.insert("caseSensitive", false);
+            variables.insert(key, settings);
+        }
+        automation.insert("variables", variables);
+        profile.insert("automation", automation);
+        list.replace(i, profile);
+        profiles.insert("list", list);
+        layout.insert("profiles", profiles);
+        if (profile.value("id") == profiles.value("current"))
+            layout.insert("automation", automation);
+        break;
+    }
+}
+
 QStringList ProfileStore::restore(const QJsonObject &layout)
 {
     m_profiles.clear();

@@ -188,7 +188,7 @@ bool FileStore::inScope(const FileEntry &file, const Scope &scope) const
 int FileStore::find(const QString &key, Match match, const Scope &scope, QString *error) const
 {
     const bool wildcard = isWildcard(key);
-    if (!scope.scoped && !scope.newest && !wildcard)
+    if (scope.caseSensitive && !scope.scoped && !scope.newest && !wildcard)
         return find(key, match, error);
     if (!wildcard) {
         if (const int index = indexOf(key); index >= 0 && inScope(m_files.at(index), scope))
@@ -197,30 +197,34 @@ int FileStore::find(const QString &key, Match match, const Scope &scope, QString
     const QRegularExpression re(wildcard ? QRegularExpression::wildcardToRegularExpression(key.isEmpty() ? QStringLiteral("*") : key)
                                          : QString(),
                                 QRegularExpression::CaseInsensitiveOption);
-    const auto same = [&](const QString &text) { return wildcard ? re.match(text).hasMatch() : text == key; };
+    const auto cs = scope.caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const auto same = [&](const QString &text) { return wildcard ? re.match(text).hasMatch() : text.compare(key, cs) == 0; };
     const QString where = !scope.scoped           ? QObject::tr("文件区")
                           : scope.folder.isEmpty() ? QObject::tr("「未分类」")
                                                    : QObject::tr("文件夹「%1」").arg(scope.folder);
+    // 忽略大小写时，名字和标签可能分别指向不同文件。一起查，同一文件只计一次。
+    const bool combined = !scope.caseSensitive && match == Match::Any;
     for (const bool byTag : {false, true}) {
-        if ((byTag && match == Match::Name) || (!byTag && match == Match::Tag))
+        if ((byTag && (combined || match == Match::Name)) || (!byTag && match == Match::Tag))
             continue;
         QList<int> matches;
         for (int i = 0; i < count(); ++i) {
             const FileEntry &file = m_files.at(i);
             if (!inScope(file, scope))
                 continue;
-            bool hit = false;
-            if (byTag) {
-                hit = std::any_of(file.tags.cbegin(), file.tags.cend(), same);
-            } else {
-                hit = same(file.name) || (wildcard && !file.fileName().isEmpty() && same(file.fileName()));
-            }
-            if (hit)
+            const bool nameHit = !byTag && (same(file.name) || (wildcard && !file.fileName().isEmpty() && same(file.fileName())));
+            if (nameHit || ((byTag || combined) && std::any_of(file.tags.cbegin(), file.tags.cend(), same)))
                 matches.append(i);
         }
         if (matches.size() == 1)
             return matches.first();
         if (matches.size() > 1) {
+            if (!scope.caseSensitive) {
+                if (error)
+                    *error = QObject::tr("%1中忽略大小写后有 %2 个文件匹配「%3」，无法确定要使用的文件")
+                                 .arg(where).arg(matches.size()).arg(key);
+                return -1;
+            }
             if (scope.newest) {
                 int best = -1;
                 QDateTime bestTime;

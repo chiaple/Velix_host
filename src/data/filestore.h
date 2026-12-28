@@ -85,6 +85,7 @@ public:
         QString folder;
         bool subfolders = false;
         bool newest = false;
+        bool caseSensitive = true;
     };
     int find(const QString &key, Match match, const Scope &scope, QString *error = nullptr) const;
     bool inScope(const FileEntry &file, const Scope &scope) const;

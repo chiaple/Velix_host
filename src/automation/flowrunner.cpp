@@ -874,7 +874,7 @@ void FlowRunner::execute(const Step &step)
         // 限定了文件夹、写了通配符或取最新：这里先找好，按文件编号交给主窗口
         QString key = expand(step.file);
         FileStore::Match by = step.fileBy;
-        if (step.fileScoped || step.fileNewest || FileStore::isWildcard(key)) {
+        if (!step.fileCaseSensitive || step.fileScoped || step.fileNewest || FileStore::isWildcard(key)) {
             QString error;
             const int index = resolveFile(step, &error);
             if (index < 0) {
