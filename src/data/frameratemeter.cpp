@@ -18,6 +18,15 @@ FrameRateMeter::FrameRateMeter(ChannelStore *store, QObject *parent)
     , m_store(store)
 {
     m_clock.start();
+    // 重连时累计帧数可能继续增长，不能拿上一次连接的速率校准新数据。
+    const auto reset = [this] {
+        m_history.clear();
+        m_lastFrames = m_store->sampledFrames();
+        m_lastChangeMs = -1;
+        m_rate = 0.0;
+    };
+    connect(store, &ChannelStore::liveSessionStarted, this, reset);
+    connect(store, &ChannelStore::dataCleared, this, reset);
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] { addSample(m_clock.elapsed(), m_store->sampledFrames()); });
     timer->start(kSampleIntervalMs);
@@ -52,6 +61,10 @@ void FrameRateMeter::addSample(qint64 ms, qint64 totalFrames)
 
     const Sample &oldest = m_history.first();
     const qint64 span = ms - oldest.ms;
-    if (span >= kMinSpanMs)
+    if (span >= kMinSpanMs) {
+        const bool first = m_rate == 0.0;
         m_rate = double(totalFrames - oldest.frames) * 1000.0 / double(span);
+        if (first)
+            emit firstRateAvailable(m_rate);
+    }
 }

@@ -6,7 +6,9 @@
 #include <QObject>
 #include <QTimer>
 
+#include <deque>
 #include <limits>
+#include <optional>
 
 #include "analysis/axissmoother.h"
 #include "data/edgetrigger.h"
@@ -112,6 +114,17 @@ public:
     double frameIntervalUs() const;
     double manualFrameIntervalUs() const { return m_frameIntervalUs; }  // 用户填的 Δt(存布局用)
     void setFrameIntervalUs(double microseconds);
+    enum class Timing { Manual, Measured, Received };
+    // 指定时间戳时，timing 是时间戳不可用时的计时方式。旧配置先沿用上次有效间隔。
+    Timing timing() const { return m_timestampFallback.value_or(m_timing); }
+    std::optional<Timing> timestampFallback() const { return m_timestampFallback; }
+    void setTiming(Timing timing);
+    // 上位机接收时刻只精确到批，保留批末帧的时间，批内按帧序插值。
+    void noteReceivedBatch(double monotonicSeconds);
+    bool hasReceiveTimes() const { return timing() == Timing::Received && m_receipts.size() >= 2 && !hasTimestamp(); }
+    void updateMeasuredRate(double framesPerSecond);
+    double lastMeasuredIntervalUs() const { return m_measuredUs; }
+    bool usingMeasuredRate() const { return timing() != Timing::Manual && m_measuredUs > 0.0; }
     bool hasFrameInterval() const { return frameIntervalUs() > 0.0; }
     // 第 frame 帧是第几秒(没设 Δt 时是 0)
     // 只换算时长：frame 帧有多长。第几帧是什么时刻用 timeOfFrame(开了时间戳通道时两者不一样)
@@ -120,7 +133,7 @@ public:
     // 时间戳通道：设备每帧带一路时间(比如单片机的毫秒计数)，选它当横轴。设备丢帧、发得不匀时
     // 横轴刻度、游标、悬停读数照样是设备的真实时间。channel 按通道名找(ChannelStore::findChannel)，空 = 不用；
     // unitUs 是通道里 1 等于多少微秒(1 = µs，1000 = ms，1e6 = s)。曲线还是按帧等距画，只有时刻跟着时间戳
-    void setTimestampChannel(const QString &channel, double unitUs);
+    void setTimestampChannel(const QString &channel, double unitUs, std::optional<Timing> fallback = std::nullopt);
     QString timestampChannel() const { return m_timestampChannel; }
     double timestampUnitUs() const { return m_timestampUnitUs; }
     bool hasTimestamp() const;  // 设了、而且通道现在有、读得到数
@@ -238,6 +251,20 @@ private:
     bool m_cursorsShown = false;
     qint64 m_cursorFrame[2] = {0, 0};
     double m_frameIntervalUs = 0.0;
+    Timing m_timing = Timing::Manual;
+    std::optional<Timing> m_timestampFallback;
+    struct Receipt { qint64 frame; double seconds; };
+    std::deque<Receipt> m_receipts;
+    double m_receiptOrigin = 0.0;
+    double receiveTime(double frame) const;
+    double m_measuredUs = 0.0;
+    double fixedStepUs() const
+    {
+        if (!m_timestampChannel.isEmpty() && !m_timestampFallback && m_lastStepUs > 0)
+            return m_lastStepUs;
+        return usingMeasuredRate() ? m_measuredUs : m_frameIntervalUs;
+    }
+    void intervalChanged();
     QString m_timestampChannel;
     double m_timestampUnitUs = 1000.0;
     int timestampIndex() const;

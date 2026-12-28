@@ -31,6 +31,9 @@ public:
     // 内部定时器每 200 ms 调一次；单元测试直接调它，自己编时间，不用真等
     void addSample(qint64 ms, qint64 totalFrames);
 
+signals:
+    void firstRateAvailable(double framesPerSecond);
+
 private:
     struct Sample
     {

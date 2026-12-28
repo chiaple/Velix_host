@@ -25,11 +25,15 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     m_gapTimer.setInterval(20);
     connect(&m_gapTimer, &QTimer::timeout, this, &TimeWindow::advanceGap);
     connect(store, &ChannelStore::liveSessionStarted, this, [this] {
+        // 保留历史分段的原有间隔，新连接单独测量帧率。
+        m_measuredUs = 0.0;
         const qint64 start = m_store->totalFrames();
         if (start > 0 && !m_segments.isEmpty() && m_segments.lastKey() < start) {
             const double step = m_segments.last().step;
             const double origin = segmentTime(start - 1) + step;
-            m_segments.insert(start, {origin, step});
+            const double nextStep = m_timestampChannel.isEmpty() && m_frameIntervalUs > 0
+                ? m_frameIntervalUs * 1e-6 : step;
+            m_segments.insert(start, {origin, nextStep});
             while (m_segments.size() > 1 && std::next(m_segments.cbegin()).key() <= start - m_store->bufferedFrames())
                 m_segments.erase(m_segments.begin());
         }
@@ -46,6 +50,8 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     // 保持用户的暂停状态；新数据照常接收，点「继续」后才能重新显示和触发。
     connect(m_store, &ChannelStore::dataCleared, this, [this] {
         m_segments.clear();
+        m_measuredUs = 0.0;
+        m_receipts.clear();
         m_lastStepUs = 0;
         resetGapClock();
         m_presentationTimeCached = false;
@@ -195,19 +201,99 @@ void TimeWindow::setFrameIntervalUs(double microseconds)
     if (value == m_frameIntervalUs)
         return;
     m_frameIntervalUs = value;
-    if (!m_segments.isEmpty() && m_gapTimer.isActive() && value > 0)
+    intervalChanged();
+}
+
+void TimeWindow::setTiming(Timing timing)
+{
+    if (!m_timestampChannel.isEmpty())
+        timing = Timing::Manual;
+    if (timing == m_timing)
+        return;
+    m_timing = timing;
+    intervalChanged();
+}
+
+void TimeWindow::noteReceivedBatch(double monotonicSeconds)
+{
+    if (!m_gapTimer.isActive() || m_externalFrameClock || !std::isfinite(monotonicSeconds))
+        return;
+    const qint64 last = m_store->totalFrames() - 1;
+    if (last < 0 || (!m_receipts.empty() && last <= m_receipts.back().frame))
+        return;
+    if (m_receipts.empty()) {
+        m_receiptOrigin = monotonicSeconds;
+        m_receipts.push_back({last, 0.0});
+        return;
+    }
+    // 首批之前没有参考点，按前两批之间的平均间隔推算首批的起点。
+    if (m_receipts.size() == 1) {
+        auto &first = m_receipts.front();
+        const double step = std::max(1e-9, (monotonicSeconds - m_receiptOrigin) / (last - first.frame));
+        first.seconds = first.frame * step;
+        m_receiptOrigin -= first.seconds;
+    }
+    const double seconds = std::max(m_receipts.back().seconds + 1e-9, monotonicSeconds - m_receiptOrigin);
+    m_receipts.push_back({last, seconds});
+    // 缓冲区最老一帧的左边留一个点，供插值。
+    const qint64 oldest = m_store->totalFrames() - m_store->bufferedFrames();
+    while (m_receipts.size() > 2 && m_receipts[1].frame <= oldest)
+        m_receipts.pop_front();
+}
+
+double TimeWindow::receiveTime(double frame) const
+{
+    const auto &last = m_receipts.back();
+    if (frame > last.frame && fixedStepUs() > 0.0)
+        return last.seconds + (frame - last.frame) * fixedStepUs() * 1e-6;
+    auto right = std::lower_bound(m_receipts.begin() + 1, m_receipts.end(), frame,
+                                  [](const Receipt &r, double f) { return r.frame < f; });
+    if (right == m_receipts.end())
+        --right;
+    const auto &left = *(right - 1);
+    return left.seconds + (frame - left.frame) * (right->seconds - left.seconds) / (right->frame - left.frame);
+}
+
+void TimeWindow::updateMeasuredRate(double framesPerSecond)
+{
+    // 只跟随本机实时采集。暂停时固定游标读数，文件回放和远程镜像使用源时间。
+    if (!m_gapTimer.isActive() || m_externalFrameClock || m_paused
+        || !std::isfinite(framesPerSecond) || framesPerSecond <= 0.0)
+        return;
+    const double us = std::min(1e6 / framesPerSecond, kMaxFrameIntervalUs);
+    if (us == m_measuredUs)
+        return;
+    // 各模式共用本次采集的最近有效值。仅缓存时无需刷新时间轴。
+    m_measuredUs = us;
+    if (usingMeasuredRate() && !hasTimestamp())
+        intervalChanged();
+}
+
+void TimeWindow::intervalChanged()
+{
+    const double value = fixedStepUs();
+    // 断开后切换模式也应更新最近一段的游标读数，保留更早连接的时间轴。
+    if (!m_segments.isEmpty() && value > 0 && (m_gapTimer.isActive() || m_timestampChannel.isEmpty()))
         m_segments.last().step = value * 1e-6;
     emit changed();
 }
 
-void TimeWindow::setTimestampChannel(const QString &channel, double unitUs)
+void TimeWindow::setTimestampChannel(const QString &channel, double unitUs, std::optional<Timing> fallback)
 {
     const QString name = channel.trimmed();
     const double unit = std::isfinite(unitUs) && unitUs > 0.0 ? unitUs : 1000.0;
-    if (name == m_timestampChannel && unit == m_timestampUnitUs)
+    if (name.isEmpty())
+        fallback.reset();
+    const bool channelChanged = name != m_timestampChannel || unit != m_timestampUnitUs;
+    if (!channelChanged && fallback == m_timestampFallback)
         return;
-    m_segments.clear();
-    m_lastStepUs = 0;
+    if (channelChanged) {
+        m_segments.clear();
+        m_lastStepUs = 0;
+    }
+    m_timestampFallback = fallback;
+    if (!name.isEmpty() || !m_timestampChannel.isEmpty())
+        m_timing = Timing::Manual;
     m_timestampChannel = name;
     m_timestampUnitUs = unit;
     emit changed();
@@ -224,13 +310,25 @@ bool TimeWindow::hasTimestamp() const
     if (index < 0)
         return false;
     const qint64 total = m_store->totalFrames();
-    return m_store->bufferedFrames() >= 2 && std::isfinite(m_store->valueAt(index, total - 1));
+    if (m_store->bufferedFrames() < 2 || !std::isfinite(m_store->valueAt(index, total - 1)))
+        return false;
+    if (!m_timestampFallback)
+        return true;
+    // 启用显式回退时，停住或倒退的时间戳也不能当作有效时间轴。
+    const float previous = m_store->valueAt(index, total - 2);
+    return total - 2 >= m_store->sessionStart() && std::isfinite(previous)
+           && m_store->valueAt(index, total - 1) > previous;
 }
 
 double TimeWindow::frameIntervalUs() const
 {
+    if (hasReceiveTimes() && !usingMeasuredRate()) {
+        const auto &a = m_receipts.front();
+        const auto &b = m_receipts.back();
+        return (b.seconds - a.seconds) * 1e6 / (b.frame - a.frame);
+    }
     if (!hasTimestamp())
-        return !m_timestampChannel.isEmpty() && m_lastStepUs > 0 ? m_lastStepUs : m_frameIntervalUs;
+        return fixedStepUs();
     // 最近约 1000 帧的头尾时间戳：平均每帧多久。头上那一帧可能没值(NaN)，往后找一个有值的
     const int index = timestampIndex();
     const qint64 last = m_store->totalFrames() - 1;
@@ -240,10 +338,10 @@ double TimeWindow::frameIntervalUs() const
         const float start = m_store->valueAt(index, first);
         if (std::isfinite(start)) {
             const double us = (double(end) - double(start)) * m_timestampUnitUs / double(last - first);
-            return us > 0.0 ? std::min(us, kMaxFrameIntervalUs) : m_frameIntervalUs;
+            return us > 0.0 ? std::min(us, kMaxFrameIntervalUs) : fixedStepUs();
         }
     }
-    return m_lastStepUs > 0 ? m_lastStepUs : m_frameIntervalUs;
+    return m_lastStepUs > 0 ? m_lastStepUs : fixedStepUs();
 }
 
 double TimeWindow::segmentTime(qint64 frame) const
@@ -261,13 +359,17 @@ double TimeWindow::segmentTime(qint64 frame) const
 
 double TimeWindow::timeOfFrame(double frame) const
 {
+    if (hasReceiveTimes())
+        return receiveTime(frame);
+    if (m_timestampFallback && !hasTimestamp())
+        return frame * fixedStepUs() * 1e-6;
     if (!m_segments.isEmpty()) {
         const auto f = qint64(std::floor(frame));
         const double a = segmentTime(f);
         return frame == f ? a : a + (frame - f) * (segmentTime(f + 1) - a);
     }
     if (!hasTimestamp())
-        return frame * m_frameIntervalUs * 1e-6;
+        return frame * fixedStepUs() * 1e-6;
     const int index = timestampIndex();
     const double unit = m_timestampUnitUs * 1e-6;
     const qint64 below = qint64(std::floor(frame));
@@ -295,8 +397,8 @@ double TimeWindow::timeOfFrame(double frame) const
 
 double TimeWindow::frameOfTime(double seconds, qint64 firstFrame, qint64 lastFrame) const
 {
-    if (m_segments.isEmpty() && !hasTimestamp()) {
-        const double step = m_frameIntervalUs * 1e-6;
+    if (!hasReceiveTimes() && m_segments.isEmpty() && !hasTimestamp()) {
+        const double step = fixedStepUs() * 1e-6;
         return step > 0.0 ? seconds / step : 0.0;
     }
     // 二分找 seconds 落在哪两帧之间，再插值
@@ -566,7 +668,7 @@ void TimeWindow::advanceGap()
         return;
     }
     const double ms = m_sinceData.nsecsElapsed() / 1e6;
-    const double interval = m_lastStepUs > 0 ? m_lastStepUs : m_frameIntervalUs;
+    const double interval = hasTimestamp() && m_lastStepUs > 0 ? m_lastStepUs : fixedStepUs();
     const double fallback = m_observedMs > 0 ? m_observedMs : 1000.0;
     const double step = qMax(0.001, interval > 0 ? interval / 1000.0 : fallback);
     // 给低频和成批数据留出到达余量，超出后补齐缺失的时间，不按定时器次数累加。

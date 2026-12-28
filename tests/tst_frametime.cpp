@@ -12,6 +12,7 @@
 
 #include "data/channelstore.h"
 #include "data/frametime.h"
+#include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "comm/streamdecoder.h"
 #include "data/channelprofiles.h"
@@ -33,6 +34,7 @@ private slots:
     void liveScrollPauseAndClear();
     void formatPicksUnit();
     void timestampChannel();
+    void timestampFallback();
     void deviceIdProfiles();
     void automaticChannelTemplates();
     void formatFollowsResolution();
@@ -47,6 +49,9 @@ private slots:
     void playbackPauseAndResume_data();
     void playbackPauseAndResume();
     void timeWindowInterval();
+    void followMeasuredRate();
+    void cachedRateAcrossModes();
+    void receiveBatchTimes();
     void timeWindowZoomBy();
     void deviceNamesPerConnection();
     void timeWindowSmoothScroll();
@@ -558,6 +563,125 @@ void TestFrameTime::parseWindow()
     QVERIFY(!FrameTime::parseWindow("10 min", 500, &frames));
 }
 
+void TestFrameTime::receiveBatchTimes()
+{
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    window.setFrameIntervalUs(1000);
+    store.beginLiveSession({});
+    store.appendFrames({{0}, {1}, {2}});
+    window.noteReceivedBatch(1.0);
+    store.appendFrames({{3}, {4}});
+    window.noteReceivedBatch(1.004);
+    store.appendFrames({{5}, {6}});
+    window.noteReceivedBatch(1.024);
+    QCOMPARE(window.timeOfFrame(6), 0.006);
+    window.setTiming(TimeWindow::Timing::Received);
+    QVERIFY(window.hasReceiveTimes());
+    QVERIFY(std::abs(window.timeOfFrame(0)) < 1e-9);
+    QCOMPARE(window.timeOfFrame(6) - window.timeOfFrame(4), 0.020);
+    QCOMPARE(window.timeOfFrame(5) - window.timeOfFrame(4), 0.010);
+    QCOMPARE(window.frameOfTime(window.timeOfFrame(4.5), 0, 6), 4.5);
+    window.updateMeasuredRate(500);
+    QCOMPARE(window.timeOfFrame(6) - window.timeOfFrame(2), 0.024);
+    window.setPaused(true);
+    window.setTiming(TimeWindow::Timing::Measured);
+    QCOMPARE(window.timeOfFrame(6) - window.timeOfFrame(2), 0.008);
+    window.setTiming(TimeWindow::Timing::Received);
+    window.stopLiveSession();
+    QCOMPARE(window.timeOfFrame(6) - window.timeOfFrame(2), 0.024);
+    store.clear();
+    QVERIFY(!window.hasReceiveTimes());
+    QCOMPARE(window.frameIntervalUs(), 1000.0);
+}
+
+void TestFrameTime::cachedRateAcrossModes()
+{
+    using Timing = TimeWindow::Timing;
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    FrameRateMeter meter(&store);
+    connect(&meter, &FrameRateMeter::firstRateAvailable, &window, &TimeWindow::updateMeasuredRate);
+    store.beginLiveSession({});
+    store.appendFrames({{0}, {1}, {2}});
+    window.setFrameIntervalUs(1000);
+    QSignalSpy changed(&window, &TimeWindow::changed);
+    meter.addSample(0, 1);
+    meter.addSample(600, 301);
+    QCOMPARE(window.lastMeasuredIntervalUs(), 2000.0);
+    for (int i = 1; i <= 1000; ++i)
+        window.updateMeasuredRate(i);
+    QCOMPARE(changed.count(), 0);
+    QVERIFY(!window.usingMeasuredRate());
+    window.setFrameIntervalUs(3000);
+    window.setPaused(true);
+    window.updateMeasuredRate(250);
+    QCOMPARE(window.timeOfFrame(2), 0.006);
+    window.setTiming(Timing::Measured);
+    QCOMPARE(window.timeOfFrame(2), 0.002);
+    window.setPaused(false);
+    window.setTimestampChannel("CH0", 1000, Timing::Manual);
+    window.updateMeasuredRate(2000);
+    QCOMPARE(window.timeOfFrame(2), 0.002);
+    window.setPaused(true);
+    window.setTimestampChannel({}, 1000);
+    window.stopLiveSession();
+    window.setTiming(Timing::Measured);
+    QCOMPARE(window.frameIntervalUs(), 500.0);
+    QCOMPARE(window.timeOfFrame(2), 0.001);
+    window.setTiming(Timing::Manual);
+    QCOMPARE(window.timeOfFrame(2), 0.006);
+    window.setTiming(Timing::Measured);
+    store.beginLiveSession({});
+    QVERIFY(!window.usingMeasuredRate());
+    QCOMPARE(window.frameIntervalUs(), 3000.0);
+    QCOMPARE(window.timeOfFrame(2), 0.001);
+    window.setPaused(false);
+    window.updateMeasuredRate(500);
+    store.clear();
+    QCOMPARE(window.lastMeasuredIntervalUs(), 0.0);
+}
+
+void TestFrameTime::followMeasuredRate()
+{
+    ChannelStore store(2000);
+    TimeWindow window(&store);
+    window.setFrameIntervalUs(1000);
+    QVERIFY(window.timing() == TimeWindow::Timing::Manual);
+    window.setTiming(TimeWindow::Timing::Measured);
+    window.updateMeasuredRate(500);  // 没有实时连接，不能跟随回放速度
+    QCOMPARE(window.frameIntervalUs(), 1000.0);
+    store.beginLiveSession({});
+    window.updateMeasuredRate(2000);
+    QCOMPARE(window.manualFrameIntervalUs(), 1000.0);
+    QCOMPARE(window.frameIntervalUs(), 500.0);
+    QCOMPARE(window.timeOfFrame(1045) - window.timeOfFrame(100), 0.4725);
+    QCOMPARE(window.frameOfTime(0.25, 0, 999), 500.0);
+    window.updateMeasuredRate(0);
+    window.updateMeasuredRate(std::numeric_limits<double>::quiet_NaN());
+    QCOMPARE(window.frameIntervalUs(), 500.0);
+    window.setPaused(true);
+    window.updateMeasuredRate(500);
+    QCOMPARE(window.frameIntervalUs(), 500.0);
+    window.setPaused(false);
+    window.updateMeasuredRate(500);
+    QCOMPARE(window.frameIntervalUs(), 2000.0);
+    window.setExternalFrameClock(true);
+    window.updateMeasuredRate(2000);
+    QCOMPARE(window.frameIntervalUs(), 2000.0);
+    window.setExternalFrameClock(false);
+    window.setTiming(TimeWindow::Timing::Manual);
+    QCOMPARE(window.frameIntervalUs(), 1000.0);
+    window.setTiming(TimeWindow::Timing::Measured);
+    window.updateMeasuredRate(2000);
+    window.stopLiveSession();
+    window.updateMeasuredRate(500);
+    QCOMPARE(window.frameIntervalUs(), 500.0);
+    window.setTimestampChannel("t", 1000);
+    QVERIFY(window.timing() == TimeWindow::Timing::Manual);
+    QVERIFY(!window.usingMeasuredRate());
+}
+
 void TestFrameTime::timeWindowInterval()
 {
     ChannelStore store(100);
@@ -850,6 +974,52 @@ void TestFrameTime::findChannelByAddress()
 
 QTEST_GUILESS_MAIN(TestFrameTime)
 // 时间戳通道：时刻按设备给的时间算，丢帧(时间戳跳一大截)也准；没有时间戳照旧 n × Δt
+void TestFrameTime::timestampFallback()
+{
+    using Timing = TimeWindow::Timing;
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    store.beginLiveSession({});
+    window.setFrameIntervalUs(1000);
+    window.setTimestampChannel("CH0", 1000, Timing::Measured);
+    store.appendFrames({{10}, {20}});
+    window.noteReceivedBatch(1.0);
+    window.noteLiveFrames();
+    window.updateMeasuredRate(2000);
+    QVERIFY(window.hasTimestamp());
+    QCOMPARE(window.frameIntervalUs(), 10000.0);
+    QCOMPARE(window.timeOfFrame(1), 0.020);
+
+    const float missing = std::numeric_limits<float>::quiet_NaN();
+    store.appendFrames({{missing}, {missing}});
+    window.noteReceivedBatch(1.008);
+    window.noteLiveFrames();
+    QVERIFY(!window.hasTimestamp());
+    QCOMPARE(window.frameIntervalUs(), 500.0);
+    QCOMPARE(window.timeOfFrame(3) - window.timeOfFrame(1), 0.001);
+    window.setTimestampChannel("CH0", 1000, Timing::Received);
+    QVERIFY(window.hasReceiveTimes());
+    QCOMPARE(window.timeOfFrame(3) - window.timeOfFrame(1), 0.008);
+    window.setTimestampChannel("CH0", 1000, Timing::Manual);
+    QCOMPARE(window.frameIntervalUs(), 1000.0);
+    QCOMPARE(window.timeOfFrame(3) - window.timeOfFrame(1), 0.002);
+    window.setTimestampChannel("CH0", 1000);
+    QCOMPARE(window.frameIntervalUs(), 10000.0);  // 旧配置沿用上次有效间隔
+    QCOMPARE(window.timeOfFrame(3) - window.timeOfFrame(1), 0.020);
+
+    window.setTimestampChannel("CH0", 1000, Timing::Received);
+    store.appendFrames({{50}, {50}});
+    window.noteReceivedBatch(1.012);
+    QVERIFY(!window.hasTimestamp());
+    store.appendFrames({{60}, {70}});
+    window.noteReceivedBatch(1.016);
+    window.noteLiveFrames();
+    QVERIFY(window.hasTimestamp());
+    QVERIFY(!window.hasReceiveTimes());
+    QCOMPARE(window.timeOfFrame(7) - window.timeOfFrame(6), 0.010);
+    QCOMPARE(window.manualFrameIntervalUs(), 1000.0);
+}
+
 void TestFrameTime::timestampChannel()
 {
     ChannelStore store(1000);

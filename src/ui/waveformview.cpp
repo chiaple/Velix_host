@@ -486,23 +486,55 @@ QRectF WaveformView::plotRect() const
     return QRectF(rect()).adjusted(kMarginLeft, kMarginTop, -kMarginRight, -kMarginBottom);
 }
 
-// 这一段的第一帧画在绘图区最左边，最后一帧画在最右边，中间均匀分开
-double WaveformView::xOfFrame(const TimeWindow::Range &range, qint64 frame) const
+namespace {
+// 接收时间模式按批次时刻排布横坐标。画线、游标和鼠标拾取共用这一对正反变换。
+struct WaveformAxis
+{
+    const TimeWindow &window;
+    const TimeWindow::Range &range;
+    double firstTime = 0.0;
+    double framesPerSecond = 0.0;
+
+    WaveformAxis(const TimeWindow &w, const TimeWindow::Range &r) : window(w), range(r)
+    {
+        if (!window.hasReceiveTimes() || range.count < 2)
+            return;
+        firstTime = window.timeOfFrame(range.firstFrameNumber);
+        const double duration = window.timeOfFrame(range.firstFrameNumber + range.count - 1) - firstTime;
+        if (duration > 0.0)
+            framesPerSecond = (range.count - 1) / duration;
+    }
+
+    double index(double frame) const
+    {
+        return framesPerSecond > 0.0 ? (window.timeOfFrame(frame) - firstTime) * framesPerSecond
+                                    : frame - range.firstFrameNumber;
+    }
+
+    qint64 nearest(double index) const
+    {
+        const qint64 first = range.firstFrameNumber;
+        const qint64 last = first + qMax<qsizetype>(0, range.count - 1);
+        if (framesPerSecond > 0.0)
+            return std::llround(window.frameOfTime(firstTime + index / framesPerSecond, first, last));
+        return qBound(first, first + qint64(std::llround(index)), last);
+    }
+};
+}
+
+double WaveformView::xOfFrame(const TimeWindow::Range &range, double frame) const
 {
     const QRectF plot = plotRect();
-    // range.fraction：往回翻了不到一帧的零头，整体再往右挪这么多(拖动时画面跟手)
-    return plot.left() + (double(frame - range.viewFirst()) + range.fraction) * plot.width()
+    const double index = WaveformAxis(*m_window, range).index(frame);
+    return plot.left() + (index + range.lead + range.fraction) * plot.width()
                              / double(qMax<qsizetype>(1, range.span() - 1));
 }
 
-// 反过来：横坐标 x 离哪一帧最近。超出两头就算最边上那一帧
 qint64 WaveformView::frameAtX(const TimeWindow::Range &range, double x) const
 {
     const QRectF plot = plotRect();
     const double index = (x - plot.left()) * double(qMax<qsizetype>(1, range.span() - 1)) / plot.width() - range.fraction;
-    // 左边空着的地方没有数据：算最老的那一帧
-    return range.viewFirst() + qBound(qint64(range.lead), qint64(std::llround(index)),
-                                      qint64(qMax<qsizetype>(range.lead, range.span() - 1)));
+    return WaveformAxis(*m_window, range).nearest(index - range.lead);
 }
 
 double WaveformView::yOfValue(double value) const
@@ -1127,7 +1159,13 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     const double yLow = m_yMin;
     const double yHigh = m_yMax;
 
-    auto mapX = [&](double index) { return plot.left() + (index + lead + fraction) * plot.width() / double(span - 1); };
+    const WaveformAxis axis(*m_window, range);
+    const bool byTime = axis.framesPerSecond > 0.0;
+    auto mapX = [&](double index) {
+        if (byTime)
+            index = axis.index(firstFrameNumber + index);
+        return plot.left() + (index + lead + fraction) * plot.width() / double(span - 1);
+    };
     auto mapY = [&](double v) { return plot.bottom() - (v - yLow) * plot.height() / (yHigh - yLow); };
     // 高速滚动时统一吸附整个时间原点(最多半个物理像素)，避免滚动时抗锯齿覆盖率逐列闪动。
     // 组内点仍使用真实采样时刻，不再压到同一列上。
@@ -1136,7 +1174,8 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     const double denseOrigin = range.smoothLive ? rawOrigin : std::round(rawOrigin * dpr) / dpr;
 
     const bool rasterEngine = gpuLayerActive || (painter.paintEngine() && painter.paintEngine()->type() == QPaintEngine::Raster);
-    const bool columnFill = !m_pointsOnly && rasterEngine && double(span - 1) >= physicalWidth / 4.0;
+    // 列缓存按帧号平移，非等距的接收时间轴改用已有的矢量绘制路径。
+    const bool columnFill = !byTime && !m_pointsOnly && rasterEngine && double(span - 1) >= physicalWidth / 4.0;
 
     // 预先整理 Y 轴与 X 轴刻度文字（网格线和标签复用同一份列表）
     const double yStep = niceStep(yHigh - yLow, qBound(2, int(plot.height() / 28), 5));  // 矮的图上少几个刻度
@@ -1263,7 +1302,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     bool cpuBaseBuilding = false;
     QPainter cpuBasePainter;
     const QColor baseFill = background(this);
-    if (!gpu && rasterEngine && baseFill.alpha() == 255 && !property("velixExporting").toBool()) {
+    if (!byTime && !gpu && rasterEngine && baseFill.alpha() == 255 && !property("velixExporting").toBool()) {
         if (columnFill && !m_scrollState.valid) {
             // 测试通过清空 m_scrollState.valid 强制全图重画校验与滚动像素一致性，绕过静态底图缓存
             m_cpuBaseCacheValid = false;
@@ -1400,7 +1439,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
                         if (!bin.hasFinite())
                             continue;
                         const int k = int(std::clamp<qint64>(bin.number - colBase, 0, columnCount - 1));
-                        const double px = snappedColumnX0 + double(k) / dpr;
+                        const double px = byTime ? mapX(double(bin.firstFrame - firstFrameNumber)) : snappedColumnX0 + double(k) / dpr;
                         const double yLo = mapY(double(bin.low));
                         if (bin.low == bin.high)
                             m_dotPoints.append(QPointF(px, yLo));
@@ -1446,13 +1485,15 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
                     const qsizetype n = bin.pointCount();
                     for (qsizetype j = 0; j < n; ++j) {
                         const Binning::EnvelopePoint &pt = bin.pointAt(j);
-                        addPoint(denseOrigin + double(binStart + pt.offset) * xScale, pt.value);
+                        addPoint(byTime ? mapX(double(binStart + pt.offset - firstFrameNumber))
+                                        : denseOrigin + double(binStart + pt.offset) * xScale, pt.value);
                     }
                 }
             } else {
                 m_lineSegments.reserve(int(trace.lo.size()));
                 for (size_t i = 0; i < trace.lo.size(); ++i)
-                    addPoint(denseOrigin + double(firstFrameNumber - extra + qint64(i)) * xScale, trace.lo[i]);
+                    addPoint(byTime ? mapX(double(i) - extra)
+                                    : denseOrigin + double(firstFrameNumber - extra + qint64(i)) * xScale, trace.lo[i]);
             }
             targetPainter.drawLines(m_lineSegments);
         }
@@ -1931,7 +1972,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         overKey.channels = m_drawnChannels;
         overKey.revisions = currentRevisions;
         overKey.refRevision = m_reference.isEmpty() ? 0 : m_referenceRevision;
-        if (m_window->hasTimestamp())
+        if (m_window->hasTimestamp() || byTime)
             overKey.xLabels = m_xLabels;
     }
 

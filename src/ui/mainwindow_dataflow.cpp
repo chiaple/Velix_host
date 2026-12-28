@@ -9,6 +9,7 @@
 #include "ui/connection/modbuspanel.h"
 #include "ui/connection/remotevelixpanel.h"
 #include <QSettings>
+#include <chrono>
 #include "ui/stepdialog.h"
 #include "comm/replaysource.h"
 #include "comm/remotevelixsource.h"
@@ -258,6 +259,7 @@ void MainWindow::connectSources()
         connect(panel, &ConnectionPanel::summaryChanged, this, &MainWindow::updateConnectionState);
         // 数据源 -> 解码器。传文件时改交给传输协议：接收方回的 ACK、NAK、'C' 是单个字节，不是一行文字
         connect(source, &DataSource::bytesReceived, m_decoder, [this, source](const QByteArray &data) {
+            const auto received = std::chrono::steady_clock::now();
             if (!data.isEmpty())
                 m_lastReceive.start();
             const auto *replay = qobject_cast<ReplaySource *>(source);
@@ -278,7 +280,10 @@ void MainWindow::connectSources()
                     m_runner->feedBytes(rest);
                     m_ruleEngine->feedBytes(rest);  // 按字节触发的规则
                 }
+                const auto before = m_store->totalFrames();
                 m_decoder->feed(QByteArrayView(data).sliced(used));  // 剩下的(比如设备打印的结果)照常显示
+                if (!replay && m_store->totalFrames() > before)
+                    m_workspace->timeWindow()->noteReceivedBatch(std::chrono::duration<double>(received.time_since_epoch()).count());
             }
         });
 
@@ -613,7 +618,8 @@ void MainWindow::connectDecoder()
     // 设备发了 "#DT 100us"：设到所有波形图共用的横轴上。设备重发同样的值不再提示
     connect(m_decoder, &StreamDecoder::frameIntervalReceived, this, [this](double microseconds) {
         TimeWindow *window = m_workspace->timeWindow();
-        if (window->frameIntervalUs() == microseconds)
+        if (window->timestampFallback() || window->timing() != TimeWindow::Timing::Manual
+            || window->frameIntervalUs() == microseconds)
             return;
         window->setFrameIntervalUs(microseconds);
         m_console->appendInfo(microseconds > 0.0 ? tr("设备设了每帧间隔 Δt = %1，横轴按时间显示")

@@ -283,7 +283,7 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
 
     const double delta = double(frames[1] - frames[0]);
     const QString title = m_window->hasFrameInterval()
-                              ? tr("游标 A/B · Δt %1").arg(FrameTime::format(m_window->secondsOfFrame(delta), m_window->secondsOfFrame(1)))
+                              ? tr("游标 A/B · Δt %1").arg(FrameTime::format(m_window->timeOfFrame(frames[1]) - m_window->timeOfFrame(frames[0]), m_window->secondsOfFrame(1)))
                               : tr("游标 A/B · Δ %1 帧").arg(QString::number(delta, 'g', 7));
     if (m_cursorPanel.collapsed) {
         drawPanel(painter, m_cursorPanel, title, QSizeF());
@@ -314,7 +314,7 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
         const double tb = m_window->timeOfFrame(double(frames[1]));
         rows.push_back({QColor(), {tr("时间"), FrameTime::format(ta, dt), FrameTime::format(tb, dt),
                                    FrameTime::format(tb - ta, dt)}});
-        if (frames[0] != frames[1]) {
+        if (tb != ta) {
             const double hz = 1.0 / std::abs(tb - ta);
             rows.push_back({QColor(), {tr("1 / Δ"), QString(), QString(),
                                        QStringLiteral("%1 Hz").arg(QString::number(hz, 'g', 5))}});
@@ -541,8 +541,7 @@ void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range
     painter.setRenderHint(QPainter::Antialiasing);
     const double marker = m_window->triggerMarkerFrame();
     if (std::isfinite(marker)) {
-        const double x = plot.left() + (marker - double(range.viewFirst()) + range.fraction) * plot.width()
-                                           / double(qMax<qsizetype>(1, range.span() - 1));
+        const double x = xOfFrame(range, marker);
         if (x >= plot.left() - 0.5 && x <= plot.right() + 0.5) {
             painter.setPen(Qt::NoPen);
             painter.setBrush(color);

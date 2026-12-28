@@ -56,6 +56,8 @@ class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
+    void receiveTimeAxis();
+    void disconnectedTimeAxis();
     void denseWaveformAntiAliased();
     void infoAboveWaveformAndHoverReveal();
     void gpuLayersMatchCpu();
@@ -1425,6 +1427,95 @@ void TestReference::gpuLayersMatchCpu()
     }
     QVERIFY2(different < pixels.width() * pixels.height() / 100,
              qPrintable(QStringLiteral("分层合成跟 CPU 绘制差 %1 个像素").arg(different)));
+}
+
+void TestReference::disconnectedTimeAxis()
+{
+    using Timing = TimeWindow::Timing;
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    window.setSize(10);
+    window.setFrameIntervalUs(1000);
+    store.beginLiveSession({});
+    store.appendFrames({{0}, {3}});
+    window.noteReceivedBatch(10.000);
+    store.appendFrames({{6}, {9}, {12}, {15}});
+    window.noteReceivedBatch(10.004);
+    store.appendFrames({{18}, {21}, {24}, {27}});
+    window.noteReceivedBatch(10.020);
+    window.updateMeasuredRate(500);
+    window.stopLiveSession();
+    window.setPaused(true);
+    window.setCursorsShown(true);
+    window.setCursorFrame(TimeWindow::CursorA, 1);
+    window.setCursorFrame(TimeWindow::CursorB, 9);
+    WaveformView view(&store, &window);
+    view.resize(900, 500);
+    view.setShowAllChannels(true);
+    view.setMouseTracking(true);
+    view.show();
+    const auto check = [&](double hoverMs, double deltaMs) {
+        const auto range = window.currentRange();
+        const double x = view.xOfFrame(range, 5);
+        const QPoint pos(qRound(x), 270);
+        QMouseEvent move(QEvent::MouseMove, pos, view.mapToGlobal(pos), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&view, &move);
+        QVERIFY(view.m_hovering);
+        const auto image = view.grab();
+        QVERIFY(!image.isNull());
+        QVERIFY(!view.m_xLabels.empty());
+        const auto hover = view.frameAtX(range, view.m_hoverPos.x());
+        QCOMPARE(hover, 5);
+        QCOMPARE(window.timeOfFrame(hover) * 1000, hoverMs);
+        const auto a = window.cursorFrame(TimeWindow::CursorA);
+        const auto b = window.cursorFrame(TimeWindow::CursorB);
+        QCOMPARE(a, 1);
+        QCOMPARE(b, 9);
+        QCOMPARE((window.timeOfFrame(b) - window.timeOfFrame(a)) * 1000, deltaMs);
+    };
+    window.setFrameIntervalUs(4000);
+    check(20, 32);
+    window.setTiming(Timing::Measured);
+    check(10, 16);
+    window.setTiming(Timing::Received);
+    check(5, 20);
+    window.setTimestampChannel("CH0", 1000, Timing::Measured);
+    check(15, 24);
+    window.setTimestampChannel({}, 1000);
+    window.setTiming(Timing::Manual);
+    check(20, 32);
+}
+
+void TestReference::receiveTimeAxis()
+{
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    window.setSize(10);
+    window.setFrameIntervalUs(1000);
+    store.beginLiveSession({});
+    store.appendFrames({{0}, {1}});
+    window.noteReceivedBatch(10.000);
+    store.appendFrames({{2}, {3}, {4}, {5}});
+    window.noteReceivedBatch(10.004);
+    store.appendFrames({{6}, {7}, {8}, {9}});
+    window.noteReceivedBatch(10.020);
+    window.setPaused(true);
+    window.setTiming(TimeWindow::Timing::Received);
+    WaveformView view(&store, &window);
+    view.resize(900, 500);
+    view.setShowAllChannels(true);
+    view.show();
+    QVERIFY(!view.grab().isNull());
+    const auto range = window.currentRange();
+    const double a = view.xOfFrame(range, 1);
+    const double b = view.xOfFrame(range, 5);
+    const double c = view.xOfFrame(range, 9);
+    QVERIFY(b > a);
+    QVERIFY(std::abs((c - b) / (b - a) - 4.0) < 1e-6);
+    for (int i = 0; i < 10; ++i)
+        QCOMPARE(view.frameAtX(range, view.xOfFrame(range, i)), i);
+    window.setTiming(TimeWindow::Timing::Manual);
+    QCOMPARE(view.xOfFrame(range, 5), (view.xOfFrame(range, 1) + view.xOfFrame(range, 9)) / 2);
 }
 
 void TestReference::denseWaveformAntiAliased()

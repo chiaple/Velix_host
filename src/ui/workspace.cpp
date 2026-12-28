@@ -29,7 +29,6 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
-#include <QTimer>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -167,6 +166,21 @@ constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的�
 
 // "显示 N 点"下拉框里的预设值：超过缓冲区大小的不列(默认存 20 万帧，「设置」→「数据」里能改大)
 constexpr int kWindowPresets[] = {1000, 5000, 20000, 100000, 200000, 500000, 1000000, 2000000, 5000000, 10000000};
+
+QString timingKey(TimeWindow::Timing timing)
+{
+    if (timing == TimeWindow::Timing::Measured) return QStringLiteral("measured");
+    if (timing == TimeWindow::Timing::Received) return QStringLiteral("received");
+    return QStringLiteral("manual");
+}
+
+std::optional<TimeWindow::Timing> timingFromKey(const QString &key)
+{
+    if (key == QLatin1String("measured")) return TimeWindow::Timing::Measured;
+    if (key == QLatin1String("received")) return TimeWindow::Timing::Received;
+    if (key == QLatin1String("manual")) return TimeWindow::Timing::Manual;
+    return std::nullopt;
+}
 
 } // namespace
 
@@ -309,8 +323,14 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     connect(m_intervalButton, &QPushButton::clicked, this, &Workspace::editFrameInterval);
     m_intervalButton->setToolTipProvider([this] { return intervalToolTip(); });
     connect(m_window, &TimeWindow::changed, this, &Workspace::refreshIntervalLabels);
+    // 短采集可能在首次定时刷新前就暂停或断开。
+    connect(m_rateMeter, &FrameRateMeter::firstRateAvailable, m_window, &TimeWindow::updateMeasuredRate);
     auto *measureTimer = new QTimer(this);  // 实测帧率一直在变，每秒刷一次就够
-    connect(measureTimer, &QTimer::timeout, this, &Workspace::refreshIntervalLabels);
+    connect(measureTimer, &QTimer::timeout, this, [this] {
+        if (m_rateMeter->isReceiving())
+            m_window->updateMeasuredRate(m_rateMeter->rate());
+        refreshIntervalLabels();
+    });
     measureTimer->start(1000);
     refreshIntervalLabels();
 
@@ -1264,6 +1284,7 @@ QJsonObject Workspace::saveLayout() const
         {"layoutLocked", saved.value("layoutLocked")},
         {"currentPage", saved.value("currentPage")},
         {"windowFrames", saved.value("windowFrames")},
+        {"frameTiming", timingKey(m_window->timestampChannel().isEmpty() ? m_window->timing() : TimeWindow::Timing::Manual)},
         {"frameIntervalUs", m_window->manualFrameIntervalUs()},  // 0 = 没设 Δt(老布局没有这一项，也按 0 读)
         {"trigger", m_window->triggerToJson()},            // 波形触发(老布局没有这一项，读出来是没开)
         {"pages", saved.value("pages")},
@@ -1272,8 +1293,12 @@ QJsonObject Workspace::saveLayout() const
     m_profiles->capture(*m_store);
     if (!m_profiles->current().isEmpty() || !m_profiles->ids().isEmpty())
         layout.insert("channelProfiles", m_profiles->toJson());
-    if (!m_window->timestampChannel().isEmpty())
-        layout.insert("timestamp", QJsonObject{{"channel", m_window->timestampChannel()}, {"unitUs", m_window->timestampUnitUs()}});
+    if (!m_window->timestampChannel().isEmpty()) {
+        QJsonObject timestamp{{"channel", m_window->timestampChannel()}, {"unitUs", m_window->timestampUnitUs()}};
+        if (const auto fallback = m_window->timestampFallback())
+            timestamp.insert("fallback", timingKey(*fallback));
+        layout.insert("timestamp", timestamp);
+    }
     // 通道名字不归工作台管(在 ChannelStore 里)，但跟布局存在一起：分享布局时，图上显示的名字也跟着走
     const QHash<int, QString> aliases = m_store->aliases();
     if (!aliases.isEmpty()) {
@@ -1375,7 +1400,9 @@ void Workspace::restoreLayout(const QJsonObject &layout, bool restoreChannels)
     m_window->setFrameIntervalUs(layout.value("frameIntervalUs").toDouble(0.0));  // 先设 Δt，下拉框才按时间列
     // 时间戳通道(老布局没有：不用)
     const QJsonObject timestamp = layout.value("timestamp").toObject();
-    m_window->setTimestampChannel(timestamp.value("channel").toString(), timestamp.value("unitUs").toDouble(1000.0));
+    m_window->setTimestampChannel(timestamp.value("channel").toString(), timestamp.value("unitUs").toDouble(1000.0),
+                                  timingFromKey(timestamp.value("fallback").toString()));
+    m_window->setTiming(timingFromKey(layout.value("frameTiming").toString()).value_or(TimeWindow::Timing::Manual));
     m_window->setSize(layout.value("windowFrames").toInt(5000));  // 下拉框会跟着 changed 信号同步
     m_window->setTriggerFromJson(layout.value("trigger").toObject());
     setLayoutLocked(layout.value("layoutLocked").toBool(false));
@@ -1432,10 +1459,22 @@ void Workspace::syncWindowBox()
 void Workspace::refreshIntervalLabels()
 {
     const double interval = m_window->frameIntervalUs();
-    m_intervalButton->setText(m_window->hasTimestamp() ? tr("Δt 时间戳")
-                              : interval > 0.0          ? tr("Δt %1").arg(FrameTime::formatInterval(interval))
-                                                        : tr("Δt 未设"));
-    if (m_window->hasTimestamp()) {  // 时间就是设备给的，不用跟实测比
+    if (m_window->hasTimestamp())
+        m_intervalButton->setText(tr("Δt 时间戳"));
+    else if (!m_window->timestampChannel().isEmpty()) {
+        const QString source = m_window->hasReceiveTimes() ? tr("接收时间")
+                             : m_window->usingMeasuredRate() ? tr("平均帧率")
+                             : interval > 0.0 ? FrameTime::formatInterval(interval) : tr("帧号");
+        m_intervalButton->setText(tr("Δt 备用 %1").arg(source));
+    } else if (m_window->timing() == TimeWindow::Timing::Received)
+        m_intervalButton->setText(tr("Δt 接收时间"));
+    else if (m_window->usingMeasuredRate())
+        m_intervalButton->setText(tr("Δt 自动 %1").arg(FrameTime::formatInterval(interval)));
+    else if (interval > 0.0)
+        m_intervalButton->setText(tr("Δt %1").arg(FrameTime::formatInterval(interval)));
+    else
+        m_intervalButton->setText(m_window->timing() != TimeWindow::Timing::Manual ? tr("Δt 自动") : tr("Δt 未设"));
+    if (!m_window->timestampChannel().isEmpty() || m_window->timing() != TimeWindow::Timing::Manual) {
         m_intervalButton->setGlowColor(QColor());
         return;
     }
@@ -1464,6 +1503,14 @@ void Workspace::refreshIntervalLabels()
 // 设的 Δt 按钮上就写着，对不上时按钮会发光，点开对话框能看到详细对照
 QString Workspace::intervalToolTip() const
 {
+    if (!m_window->timestampChannel().isEmpty() && !m_window->hasTimestamp())
+        return tr("设备时间戳无效，正在使用备用计时方式。时间戳恢复后自动切回。");
+    if (m_window->timestampChannel().isEmpty() && m_window->timing() == TimeWindow::Timing::Received)
+        return m_window->hasReceiveTimes() ? tr("按上位机接收时间显示，同批内各帧时间按帧序估算。")
+                                           : tr("等待至少两批实时数据，暂时沿用原间隔。");
+    const double cached = m_window->lastMeasuredIntervalUs();
+    if (cached > 0 && (m_window->isPaused() || !m_rateMeter->isReceiving()))
+        return tr("已保留 %1（平均每秒 %L2 帧）").arg(FrameTime::formatInterval(cached)).arg(qRound64(1e6 / cached));
     const double rate = m_rateMeter->rate();
     if (rate <= 0.0 || !m_rateMeter->isReceiving())
         return tr("实测间隔：最近没收到数据，测不出来");
@@ -1501,22 +1548,56 @@ void Workspace::editFrameInterval()
     };
     setMicroseconds(m_window->manualFrameIntervalUs());
 
+    auto *mode = new QComboBox(&dialog);
+    mode->setObjectName(QStringLiteral("frameTiming"));
+    mode->addItem(tr("手动设置"), int(TimeWindow::Timing::Manual));
+    mode->addItem(tr("平均帧率"), int(TimeWindow::Timing::Measured));
+    mode->addItem(tr("接收时间"), int(TimeWindow::Timing::Received));
+    auto *fallback = new QComboBox(&dialog);
+    fallback->setObjectName(QStringLiteral("timestampFallback"));
+    for (int i = 0; i < mode->count(); ++i)
+        fallback->addItem(mode->itemText(i), mode->itemData(i));
+    constexpr int keepLast = -1;
+    fallback->addItem(tr("沿用上次有效间隔"), keepLast);
+    const auto savedFallback = m_window->timestampFallback();
+    const int previous = savedFallback ? int(*savedFallback) : keepLast;
+    fallback->setCurrentIndex(fallback->findData(m_window->timestampChannel().isEmpty()
+                                                ? int(TimeWindow::Timing::Measured) : previous));
+    constexpr int deviceTime = -1;
+    mode->addItem(tr("设备时间戳"), deviceTime);
+    mode->setCurrentIndex(mode->findData(m_window->timestampChannel().isEmpty() ? int(m_window->timing()) : deviceTime));
+    auto *timingHint = new QLabel(&dialog);
+    timingHint->setProperty("role", "hint");
+    timingHint->setWordWrap(true);
+    const auto deviceSelected = [mode] { return mode->currentData().toInt() == deviceTime; };
+    const auto timing = [mode, deviceSelected] {
+        return deviceSelected() ? TimeWindow::Timing::Manual : TimeWindow::Timing(mode->currentData().toInt());
+    };
+    const auto manualSelected = [=] {
+        return (deviceSelected() ? fallback : mode)->currentData().toInt() == int(TimeWindow::Timing::Manual);
+    };
     auto *measuredLabel = new QLabel(&dialog);
     auto *useMeasured = new QPushButton(tr("采用实测值"), &dialog);
     // 只刷新实测行，手动填写的间隔和单位等用户点击「采用实测值」时才更新。
-    const auto refreshMeasurement = [this, measuredLabel, useMeasured] {
+    const auto refreshMeasurement = [this, measuredLabel, useMeasured, manualSelected] {
+        const double cached = m_window->lastMeasuredIntervalUs();
+        if (cached > 0 && (m_window->isPaused() || !m_rateMeter->isReceiving())) {
+            measuredLabel->setText(tr("已保留 %1（平均每秒 %L2 帧）")
+                                       .arg(FrameTime::formatInterval(cached)).arg(qRound64(1e6 / cached)));
+            useMeasured->setEnabled(manualSelected());
+            return cached;
+        }
         const double rate = m_rateMeter->rate();
         const bool available = rate > 0.0 && m_rateMeter->isReceiving();
         measuredLabel->setText(available ? tr("实测约 %1(每秒 %L2 帧，最近 5 秒平均)")
                                                .arg(FrameTime::formatInterval(1e6 / rate))
                                                .arg(qRound(rate))
                                          : tr("最近没收到数据，无法测算"));
-        useMeasured->setEnabled(available);
+        useMeasured->setEnabled(available && manualSelected());
         return available ? 1e6 / rate : 0.0;
     };
     QTimer measurementTimer;
     connect(&measurementTimer, &QTimer::timeout, &dialog, refreshMeasurement);
-    refreshMeasurement();
     measurementTimer.start(500);
     connect(useMeasured, &QPushButton::clicked, &dialog, [setMicroseconds, refreshMeasurement] {
         const double measured = refreshMeasurement();
@@ -1541,8 +1622,7 @@ void Workspace::editFrameInterval()
     // 时间戳通道：设备每帧带一路时间，横轴的时刻按它算，丢帧也准
     auto *stampChannel = new QComboBox(&dialog);
     stampChannel->setObjectName(QStringLiteral("timestampChannel"));
-    stampChannel->addItem(tr("不使用"), QString());
-    stampChannel->setToolTip(tr("不使用时按上方采样间隔 Δt 计算横轴时间"));
+    stampChannel->addItem(tr("请选择时间戳通道"), QString());
     for (int i = 0; i < m_store->count(); ++i) {
         const QString name = m_store->channel(i).name;
         if (stampChannel->findData(name) < 0)
@@ -1557,9 +1637,6 @@ void Workspace::editFrameInterval()
     stampUnit->addItem(QStringLiteral("s"), 1e6);
     stampUnit->setToolTip(tr("时间戳通道数值 1 对应的时间单位"));
     stampUnit->setCurrentIndex(qMax(0, stampUnit->findData(m_window->timestampUnitUs())));
-    auto updateStamp = [=] { stampUnit->setEnabled(!stampChannel->currentData().toString().isEmpty()); };
-    connect(stampChannel, &QComboBox::currentIndexChanged, &dialog, updateStamp);
-    updateStamp();
     auto *stampRow = new QHBoxLayout;
     stampRow->addWidget(stampChannel, 1);
     stampRow->addWidget(stampUnit);
@@ -1572,18 +1649,47 @@ void Workspace::editFrameInterval()
 
     auto *form = new QFormLayout(&dialog);
     form->addRow(note);
+    form->addRow(tr("计时方式"), mode);
+    form->addRow(QString(), timingHint);
+    form->addRow(tr("时间戳通道"), stampRow);
+    form->addRow(tr("时间戳无效时"), fallback);
     form->addRow(tr("每帧间隔"), valueRow);
     form->addRow(tr("实测"), measuredRow);
-    form->addRow(tr("时间戳通道"), stampRow);
     form->addRow(QString(), stampHint);
     form->addRow(buttons);
+    const auto updateTiming = [=] {
+        const bool device = deviceSelected();
+        const bool manual = manualSelected();
+        form->setRowVisible(fallback, device);
+        form->setRowVisible(valueRow, manual);
+        form->setRowVisible(stampRow, device);
+        form->setRowVisible(timingHint, !manual && !device);
+        stampHint->setVisible(device && !note->isHidden());
+        useMeasured->setVisible(manual);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(!device || !stampChannel->currentData().toString().isEmpty());
+        timingHint->setText(timing() == TimeWindow::Timing::Received ? tr("按上位机接收时间显示，同批内各帧时间按帧序估算。")
+                         : tr("根据最近 5 秒的平均接收帧率自动计算 Δt，每秒更新一次。"));
+        refreshMeasurement();
+    };
+    connect(fallback, &QComboBox::currentIndexChanged, &dialog, updateTiming);
+    connect(mode, &QComboBox::currentIndexChanged, &dialog, updateTiming);
+    connect(stampChannel, &QComboBox::currentIndexChanged, &dialog, updateTiming);
+    updateTiming();
     dialog.setMinimumWidth(460);
 
     if (dialog.exec() != QDialog::Accepted)
         return;
     // 显示的点数不变：画面上还是那些数据，只是横轴刻度按新的 Δt 换算
-    m_window->setFrameIntervalUs(value->value() * unit->currentData().toDouble());
-    m_window->setTimestampChannel(stampChannel->currentData().toString(), stampUnit->currentData().toDouble());
+    if (manualSelected())
+        m_window->setFrameIntervalUs(value->value() * unit->currentData().toDouble());
+    std::optional<TimeWindow::Timing> backup;
+    if (deviceSelected() && fallback->currentData().toInt() != keepLast)
+        backup = TimeWindow::Timing(fallback->currentData().toInt());
+    m_window->setTimestampChannel(deviceSelected() ? stampChannel->currentData().toString() : QString(),
+                                  stampUnit->currentData().toDouble(), backup);
+    m_window->setTiming(timing());
+    if (m_rateMeter->isReceiving())
+        m_window->updateMeasuredRate(m_rateMeter->rate());
 }
 
 void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale, bool renameDefaults)

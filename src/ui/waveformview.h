@@ -205,7 +205,7 @@ private:
     void zoomY(double factor, double y);  // 以像素高度 y 处的值为中心缩放纵轴
 
     // 帧编号 ↔ 横坐标像素，值 ↔ 纵坐标像素。跟画曲线用的换算一样，鼠标操作和画游标都用它
-    double xOfFrame(const TimeWindow::Range &range, qint64 frame) const;
+    double xOfFrame(const TimeWindow::Range &range, double frame) const;
     qint64 frameAtX(const TimeWindow::Range &range, double x) const;
     double yOfValue(double value) const;
     double valueAtY(double y) const;
