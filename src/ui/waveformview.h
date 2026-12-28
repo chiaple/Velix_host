@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QWidget>
 
+#include <array>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -139,6 +140,8 @@ public:
     quint64 columnPointCount() const { return m_columnPointCount; }  // 按列填像素画过多少个点(测试用)
     quint64 scrolledFrames() const { return m_scrolledFrames; }      // 有多少帧是左移上一帧、只重画右边(测试用)
 
+    bool yCursorsShown() const { return m_yCursorsShown; }
+    void setYCursorsShown(bool shown);
     QJsonObject measurementPanelSettings() const;
     void setMeasurementPanelSettings(const QJsonObject &settings);
     QRectF cursorPanelRect() const { return m_cursorPanel.rect; }
@@ -211,6 +214,8 @@ private:
     double valueAtY(double y) const;
     // 横坐标 x 附近(几个像素以内)有没有测量游标：有就返回是哪条，没有返回 -1
     int cursorNear(double x) const;
+    int yCursorNear(const QPointF &pos) const;
+    void drawYCursors(QPainter &painter);
 
     void drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
     void drawHover(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
@@ -364,6 +369,13 @@ private:
     bool m_hovering = false;
     QPointF m_hoverPos;
     // 正在拖哪条测量游标(-1 = 没在拖)；← / → 挪的是最后点过的那条
+    // 各示波器的纵轴量程独立。游标固定在数据值上，缩放时随刻度移动。
+    bool m_yCursorsShown = false;
+    bool m_placeYCursors = false;
+    std::array<double, 2> m_yCursors{};
+    QRectF m_yCursorTags[2];
+    int m_activeYCursor = 1;
+    int m_dragYCursor = -1;
     int m_dragCursor = -1;
     TimeWindow::Cursor m_activeCursor = TimeWindow::CursorB;
 
@@ -479,6 +491,8 @@ private:
         double triggerMarker = 0.0;
         QRect closeRect;
         bool cursorsShown = false;
+        std::array<double, 2> yCursors{};
+        int activeYCursor = -1; // -1 表示未开启纵轴游标
         qint64 cursorA = 0;
         qint64 cursorB = 0;
         int activeCursor = 0;
@@ -516,6 +530,7 @@ private:
                 && count == other.count && triggerEnabled == other.triggerEnabled
                 && triggerChannel == other.triggerChannel && triggerLevel == other.triggerLevel
                 && triggerMarker == other.triggerMarker && closeRect == other.closeRect
+                && activeYCursor == other.activeYCursor && yCursors == other.yCursors
                 && cursorsShown == other.cursorsShown && cursorA == other.cursorA && cursorB == other.cursorB
                 && activeCursor == other.activeCursor && cursorAnchor == other.cursorAnchor
                 && cursorCollapsed == other.cursorCollapsed && measureShown == other.measureShown

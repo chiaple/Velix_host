@@ -80,7 +80,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     , m_splitter(new QSplitter(Qt::Vertical, this))
     , m_spectrumAction(new QAction(tr("频域(FFT)"), this))
     , m_harmonicsAction(new QAction(tr("谐波表(THD)"), this))
-    , m_cursorAction(new QAction(tr("测量游标 A / B"), this))
+    , m_cursorAction(new QAction(tr("时间游标 A / B"), this))
     , m_measureAction(new QAction(tr("自动测量"), this))
     , m_triggerAction(new QAction(tr("触发"), this))
     , m_window(window)
@@ -509,6 +509,11 @@ void WaveformTile::fillContextMenu(QMenu *menu)
     QMenu *measurement = menu->addMenu(tr("测量"));
     measurement->setToolTipsVisible(true);
     measurement->addAction(m_cursorAction);
+    auto *yCursors = measurement->addAction(tr("纵轴游标 A / B"));
+    yCursors->setCheckable(true);
+    yCursors->setChecked(m_view->yCursorsShown());
+    yCursors->setToolTip(tr("拖动水平线测量纵轴差值，↑ / ↓ 微调，按住 Shift 移动 10 像素"));
+    connect(yCursors, &QAction::toggled, m_view, &WaveformView::setYCursorsShown);
     measurement->addAction(m_measureAction);
     auto *measureMenu = measurement->addMenu(tr("测量项目"));
     measureMenu->setObjectName(QStringLiteral("measurementMenu"));

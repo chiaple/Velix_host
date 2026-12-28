@@ -58,6 +58,7 @@ class TestReference : public QObject
 private slots:
     void receiveTimeAxis();
     void disconnectedTimeAxis();
+    void yCursors();
     void denseWaveformAntiAliased();
     void infoAboveWaveformAndHoverReveal();
     void gpuLayersMatchCpu();
@@ -1427,6 +1428,72 @@ void TestReference::gpuLayersMatchCpu()
     }
     QVERIFY2(different < pixels.width() * pixels.height() / 100,
              qPrintable(QStringLiteral("分层合成跟 CPU 绘制差 %1 个像素").arg(different)));
+}
+
+void TestReference::yCursors()
+{
+    ChannelStore store(1000);
+    QList<QList<float>> samples;
+    for (int i = 0; i < 1000; ++i)
+        samples.append(QList<float>{float(std::sin(i * 0.02))});
+    store.appendFrames(samples);
+    TimeWindow window(&store);
+    window.setSize(1000);
+    window.setPaused(true);
+    window.setFrameIntervalUs(1000);
+    FrameRateMeter meter(&store);
+    MenuWaveformTile tile("cursors", &store, &window, &meter);
+    auto *view = tile.view();
+    view->setShowAllChannels(true);
+    view->setManualYRange(-3, 3);
+    tile.resize(900, 500);
+    tile.show();
+    QMenu menu;
+    tile.fillContextMenu(&menu);
+    QAction *toggle = nullptr;
+    for (auto *action : menu.findChildren<QAction *>())
+        if (action->text() == QStringLiteral("纵轴游标 A / B"))
+            toggle = action;
+    QVERIFY(toggle && !toggle->isChecked());
+    toggle->trigger();
+    view->grab();
+    QVERIFY(view->yCursorsShown() && !window.cursorsShown());
+    QCOMPARE(view->m_yCursors[0], -1.0);
+    QCOMPARE(view->m_yCursors[1], 1.0);
+    const double h = view->cursorPanelRect().height();
+    QVERIFY(h > 0);
+    window.setCursorsShown(true);
+    const auto a = window.cursorFrame(TimeWindow::CursorA);
+    const auto b = window.cursorFrame(TimeWindow::CursorB);
+    view->grab();
+    QVERIFY(view->cursorPanelRect().height() > h);
+    const auto drag = [&](QPoint from, int y) {
+        QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, from);
+        const QPoint to(from.x(), y);
+        QTest::mouseMove(view, to);
+        QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, to);
+        view->grab();
+    };
+    const int mid = qRound(view->yOfValue(0));
+    drag(QPoint(250, qRound(view->yOfValue(1))), mid);
+    QCOMPARE(view->m_yCursors[1], view->valueAtY(mid));
+    drag(view->m_yCursorTags[0].center().toPoint(), mid);
+    QCOMPARE(view->m_yCursors[0], view->m_yCursors[1]);
+    drag(view->m_yCursorTags[0].center().toPoint(), mid + 50);
+    QTest::keyClick(view, Qt::Key_Up, Qt::ShiftModifier);
+    QCOMPARE(view->yOfValue(view->m_yCursors[0]), double(mid + 40));
+    QCOMPARE(view->m_yCursors[1], view->valueAtY(mid));
+    const auto values = view->m_yCursors;
+    view->setManualYRange(1, 2);
+    view->grab();
+    QVERIFY(view->m_yCursors == values);
+    QVERIFY(view->plotRect().contains(view->m_yCursorTags[0]));
+    drag(view->m_yCursorTags[1].center().toPoint(), mid);
+    QCOMPARE(view->m_yCursors[1], view->valueAtY(mid));
+    toggle->trigger();
+    QVERIFY(!view->yCursorsShown() && window.cursorsShown());
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorA), a);
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorB), b);
 }
 
 void TestReference::disconnectedTimeAxis()

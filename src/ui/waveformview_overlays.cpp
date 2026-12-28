@@ -205,7 +205,7 @@ QRectF WaveformView::panelBounds() const
 WaveformView::FloatingPanel *WaveformView::panelAt(const QPointF &pos)
 {
     if (m_measureShown && m_measurePanel.rect.contains(pos)) return &m_measurePanel;
-    if (m_window->cursorsShown() && m_cursorPanel.rect.contains(pos)) return &m_cursorPanel;
+    if ((m_window->cursorsShown() || m_yCursorsShown) && m_cursorPanel.rect.contains(pos)) return &m_cursorPanel;
     return nullptr;
 }
 
@@ -214,8 +214,10 @@ QRectF WaveformView::drawPanel(QPainter &painter, FloatingPanel &panel, const QS
     const QFontMetricsF metrics(painter.font());
     const double barHeight = metrics.height() + 8;
     const QRectF bounds = panelBounds();
-    const double compactWidth = metrics.horizontalAdvance(&panel == &m_cursorPanel
+    double compactWidth = metrics.horizontalAdvance(&panel == &m_cursorPanel
                                                              ? tr("游标 A/B · Δt -99999.999 ms") : tr("自动测量 · 12 项")) + 30;
+    if (panel.collapsed && &panel == &m_cursorPanel && m_yCursorsShown)
+        compactWidth = std::max(compactWidth, metrics.horizontalAdvance(title) + 34);
     const double width = std::min(bounds.width(), panel.collapsed ? compactWidth : std::max(bodySize.width(), compactWidth));
     const double height = std::min(bounds.height(), panel.collapsed ? barHeight : bodySize.height());
     panel.rect = QRectF(bounds.left() + (bounds.width() - width) * panel.anchor.x(),
@@ -252,7 +254,41 @@ void WaveformView::movePanel(FloatingPanel &panel, const QPointF &topLeft)
     requestVisualFrame();
 }
 
-// 测量游标：两条竖线 + 底下的 A / B 小标签，右上角一张表列出两处的帧号、各通道的值和差(B - A)
+void WaveformView::drawYCursors(QPainter &painter)
+{
+    const QRectF plot = plotRect();
+    const QFontMetricsF metrics(painter.font());
+    const double h = std::min(plot.height(), metrics.height() + 4);
+    const double w = metrics.horizontalAdvance(QStringLiteral("YB↑")) + 8;
+    const double x = std::max(plot.left(), std::min(m_yAxisRight + 4, plot.right() - 2 * w - 4));
+    for (int i = 0; i < 2; ++i) {
+        const double y = yOfValue(m_yCursors[i]);
+        QColor color = measureCursor();
+        if (i != m_activeYCursor)
+            color.setAlphaF(color.alphaF() * 0.5f);
+        QString label = i == 0 ? QStringLiteral("YA") : QStringLiteral("YB");
+        if (y < plot.top())
+            label += QStringLiteral("↑");
+        else if (y > plot.bottom())
+            label += QStringLiteral("↓");
+        else {
+            painter.setPen(QPen(color, 0));
+            painter.drawLine(QPointF(x, y), QPointF(plot.right(), y));
+        }
+        // 标签错开，数值相同或超出量程时仍能分别拖回。
+        const QRectF tag(x + i * (w + 4), qBound(plot.top(), y - h / 2, plot.bottom() - h), w, h);
+        m_yCursorTags[i] = tag;
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(background(this));
+        painter.drawRoundedRect(tag, 3, 3);
+        painter.setBrush(color);
+        painter.drawRoundedRect(tag, 3, 3);
+        painter.setPen(background(this));
+        painter.drawText(tag, Qt::AlignCenter, label);
+    }
+}
+
+// 时间和纵轴游标共用读数面板。
 void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels)
 {
     const QRectF plot = plotRect();
@@ -261,9 +297,13 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
     const qint64 lastFrame = range.firstFrameNumber + range.count - 1;
     const QString names[2] = {QStringLiteral("A"), QStringLiteral("B")};
 
+    const bool showTime = m_window->cursorsShown();
+    if (m_yCursorsShown)
+        drawYCursors(painter);
+
     // 竖线：在画面里才画。最后点过的那条颜色实一点，另一条淡一点，← / → 挪的是实的那条。
     // 都画实线：鼠标十字线是虚线，两种线一眼分得开
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; showTime && i < 2; ++i) {
         if (frames[i] < range.firstFrameNumber || frames[i] > lastFrame)
             continue;
         const double x = xOfFrame(range, frames[i]);
@@ -281,17 +321,28 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
         painter.drawText(tag, Qt::AlignCenter, names[i]);
     }
 
-    const double delta = double(frames[1] - frames[0]);
-    const QString title = m_window->hasFrameInterval()
-                              ? tr("游标 A/B · Δt %1").arg(FrameTime::format(m_window->timeOfFrame(frames[1]) - m_window->timeOfFrame(frames[0]), m_window->secondsOfFrame(1)))
-                              : tr("游标 A/B · Δ %1 帧").arg(QString::number(delta, 'g', 7));
+    QString title;
     if (m_cursorPanel.collapsed) {
+        if (showTime) {
+            const double delta = double(frames[1] - frames[0]);
+            const double elapsed = m_window->timeOfFrame(frames[1]) - m_window->timeOfFrame(frames[0]);
+            title = m_window->hasFrameInterval()
+                ? tr("游标 A/B · Δt %1").arg(FrameTime::format(elapsed, m_window->secondsOfFrame(1)))
+                : tr("游标 A/B · Δ %1 帧").arg(QString::number(delta, 'g', 7));
+        }
+        if (m_yCursorsShown) {
+            if (showTime)
+                title += QStringLiteral(" · ");
+            title += QStringLiteral("ΔY ") + formatDelta(m_yCursors[0], m_yCursors[1]);
+        }
         drawPanel(painter, m_cursorPanel, title, QSizeF());
         return;
     }
 
     // 表格：第一行是表头，第二行帧号，下面每个通道一行。游标在画面外时表头加个箭头，告诉用户它在哪边
     auto header = [&](int i) {
+        if (!showTime)
+            return names[i];
         if (frames[i] < range.firstFrameNumber)
             return QStringLiteral("◀ ") + names[i];
         if (frames[i] > lastFrame)
@@ -305,37 +356,43 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
     };
     std::vector<Row> rows;
     rows.push_back({QColor(), {tr("游标"), header(0), header(1), QStringLiteral("B − A")}});
-    rows.push_back({QColor(), {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
-                               formatDelta(double(frames[0]), double(frames[1]))}});
-    if (m_window->hasFrameInterval()) {
-        // 设了 Δt：再加时间一行；B − A 那一格是两处相隔多久，再加一行换算成频率(量一个周期就知道多少 Hz)
-        const double dt = m_window->secondsOfFrame(1.0);
-        const double ta = m_window->timeOfFrame(double(frames[0]));
-        const double tb = m_window->timeOfFrame(double(frames[1]));
-        rows.push_back({QColor(), {tr("时间"), FrameTime::format(ta, dt), FrameTime::format(tb, dt),
-                                   FrameTime::format(tb - ta, dt)}});
-        if (tb != ta) {
-            const double hz = 1.0 / std::abs(tb - ta);
-            rows.push_back({QColor(), {tr("1 / Δ"), QString(), QString(),
-                                       QStringLiteral("%1 Hz").arg(QString::number(hz, 'g', 5))}});
+    if (m_yCursorsShown) {
+        const auto [a, b] = m_yCursors;
+        rows.push_back({QColor(), {tr("纵轴"), formatValue(a), formatValue(b), formatDelta(a, b)}});
+    }
+    if (showTime) {
+        rows.push_back({QColor(), {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
+                                   formatDelta(double(frames[0]), double(frames[1]))}});
+        if (m_window->hasFrameInterval()) {
+            // 设了 Δt：再加时间一行；B − A 那一格是两处相隔多久，再加一行换算成频率(量一个周期就知道多少 Hz)
+            const double dt = m_window->secondsOfFrame(1.0);
+            const double ta = m_window->timeOfFrame(double(frames[0]));
+            const double tb = m_window->timeOfFrame(double(frames[1]));
+            rows.push_back({QColor(), {tr("时间"), FrameTime::format(ta, dt), FrameTime::format(tb, dt),
+                                       FrameTime::format(tb - ta, dt)}});
+            if (tb != ta) {
+                const double hz = 1.0 / std::abs(tb - ta);
+                rows.push_back({QColor(), {tr("1 / Δ"), QString(), QString(),
+                                           QStringLiteral("%1 Hz").arg(QString::number(hz, 'g', 5))}});
+            }
         }
-    }
-    for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
-        const int c = channels[i];
-        const double a = double(m_store->valueAt(c, frames[0]));
-        const double b = double(m_store->valueAt(c, frames[1]));
-        rows.push_back({m_store->channel(c).color,
-                        {m_store->channel(c).name, formatValue(a), formatValue(b), formatDelta(a, b)}});
-    }
-    if (channels.size() > kMaxListedChannels)
-        rows.push_back({QColor(), {tr("…共 %1 个").arg(channels.size()), QString(), QString(), QString()}});
-    // 参考波形在 A、B 两处的值(画在图上的那几路)
-    if (!m_reference.isEmpty()) {
-        for (const auto &[r, color] : referencePicks(channels)) {
-            const double a = referenceValueAt(r, double(frames[0]));
-            const double b = referenceValueAt(r, double(frames[1]));
-            rows.push_back({color, {QStringLiteral("REF · ") + m_reference.names.value(r), formatValue(a), formatValue(b),
-                                    formatDelta(a, b)}});
+        for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
+            const int c = channels[i];
+            const double a = double(m_store->valueAt(c, frames[0]));
+            const double b = double(m_store->valueAt(c, frames[1]));
+            rows.push_back({m_store->channel(c).color,
+                            {m_store->channel(c).name, formatValue(a), formatValue(b), formatDelta(a, b)}});
+        }
+        if (channels.size() > kMaxListedChannels)
+            rows.push_back({QColor(), {tr("…共 %1 个").arg(channels.size()), QString(), QString(), QString()}});
+        // 参考波形在 A、B 两处的值(画在图上的那几路)
+        if (!m_reference.isEmpty()) {
+            for (const auto &[r, color] : referencePicks(channels)) {
+                const double a = referenceValueAt(r, double(frames[0]));
+                const double b = referenceValueAt(r, double(frames[1]));
+                rows.push_back({color, {QStringLiteral("REF · ") + m_reference.names.value(r), formatValue(a), formatValue(b),
+                                        formatDelta(a, b)}});
+            }
         }
     }
 

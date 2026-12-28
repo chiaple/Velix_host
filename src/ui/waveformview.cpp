@@ -549,6 +549,35 @@ double WaveformView::valueAtY(double y) const
     return m_yMin + (plot.bottom() - y) / plot.height() * (m_yMax - m_yMin);
 }
 
+void WaveformView::setYCursorsShown(bool shown)
+{
+    if (m_yCursorsShown == shown)
+        return;
+    m_yCursorsShown = shown;
+    m_placeYCursors = shown;
+    m_dragYCursor = -1;
+    m_activeYCursor = 1;
+    requestVisualFrame();
+}
+
+int WaveformView::yCursorNear(const QPointF &pos) const
+{
+    if (!m_yCursorsShown || m_placeYCursors || !plotRect().contains(pos))
+        return -1;
+    int best = -1;
+    double distance = kCursorGrab;
+    for (int i = 0; i < 2; ++i) {
+        if (m_yCursorTags[i].contains(pos))
+            return i;
+        const double dy = std::abs(yOfValue(m_yCursors[i]) - pos.y());
+        if (dy <= distance) {
+            best = i;
+            distance = dy;
+        }
+    }
+    return best;
+}
+
 int WaveformView::cursorNear(double x) const
 {
     if (!m_window->cursorsShown())
@@ -646,6 +675,12 @@ void WaveformView::mousePressEvent(QMouseEvent *event)
         return;
     }
     // 按在测量游标上：拖的是游标，不是平移波形
+    const int yCursor = yCursorNear(event->position());
+    if (yCursor >= 0) {
+        m_dragYCursor = m_activeYCursor = yCursor;
+        requestVisualFrame();
+        return;
+    }
     const int cursor = cursorNear(event->position().x());
     if (cursor >= 0) {
         m_dragCursor = cursor;
@@ -681,6 +716,10 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
         m_window->setTriggerLevel(valueAtY(qBound(plot.top() + inset, pos.y(), plot.bottom() - inset)));
         return;
     }
+    if (m_dragYCursor >= 0) {
+        m_yCursors[m_dragYCursor] = qBound(m_yMin, valueAtY(pos.y()), m_yMax);
+        return;
+    }
     if (m_dragCursor >= 0) {
         m_window->setCursorFrame(TimeWindow::Cursor(m_dragCursor), frameAtX(displayedRange(), pos.x()));
         return;
@@ -691,7 +730,7 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
             return;
         }
         // 移到测量游标上：光标变成左右箭头，提示这条线能拖
-        if (m_triggerHandle.contains(pos))
+        if (m_triggerHandle.contains(pos) || yCursorNear(pos) >= 0)
             setCursor(Qt::SizeVerCursor);
         else if (cursorNear(pos.x()) >= 0 && plotRect().contains(pos))
             setCursor(Qt::SizeHorCursor);
@@ -732,6 +771,7 @@ void WaveformView::mouseReleaseEvent(QMouseEvent *event)
     m_dragPanel = nullptr;
     m_dragAxis = DragAxis::None;
     m_dragCursor = -1;
+    m_dragYCursor = -1;
     m_dragTrigger = false;
     unsetCursor();
     if (wasVertical) requestVisualFrame(); // 暂停时也需在松手后交回滚动缓存。
@@ -764,11 +804,18 @@ void WaveformView::leaveEvent(QEvent *event)
 void WaveformView::keyPressEvent(QKeyEvent *event)
 {
     const int key = event->key();
+    const qint64 step = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+    if (m_yCursorsShown && !m_placeYCursors && (key == Qt::Key_Up || key == Qt::Key_Down)) {
+        double &value = m_yCursors[m_activeYCursor];
+        const double dy = (m_yMax - m_yMin) / qMax(1.0, plotRect().height());
+        value = qBound(m_yMin, value + (key == Qt::Key_Up ? step : -step) * dy, m_yMax);
+        requestVisualFrame();
+        return;
+    }
     if (!m_window->cursorsShown() || (key != Qt::Key_Left && key != Qt::Key_Right)) {
         QWidget::keyPressEvent(event);  // 不是我们要的键：交给父控件
         return;
     }
-    const qint64 step = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1;
     const qint64 frame = m_window->cursorFrame(m_activeCursor);
     m_window->setCursorFrame(m_activeCursor, key == Qt::Key_Left ? frame - step : frame + step);
 }
@@ -1158,6 +1205,11 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     }
     const double yLow = m_yMin;
     const double yHigh = m_yMax;
+    if (m_placeYCursors) {
+        const double third = (yHigh - yLow) / 3.0;
+        m_yCursors = {yLow + third, yHigh - third};
+        m_placeYCursors = false;
+    }
 
     const WaveformAxis axis(*m_window, range);
     const bool byTime = axis.framesPerSecond > 0.0;
@@ -1898,11 +1950,11 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         }
 
         drawTrigger(targetPainter, range, m_channelList);
-        if (m_window->cursorsShown())
+        if (m_window->cursorsShown() || m_yCursorsShown)
             drawCursors(targetPainter, range, m_channelList);
         if (m_measureShown)
             drawMeasurements(targetPainter, range, m_channelList);
-        if (m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && !m_dragPanel && !panelAt(m_hoverPos)
+        if (m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && m_dragYCursor < 0 && !m_dragPanel && !panelAt(m_hoverPos)
             && plot.contains(m_hoverPos)) {
             drawHover(targetPainter, range, m_channelList);
         }
@@ -1914,7 +1966,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     }
 
     // GPU 上层键值缓存与局部脏区更新
-    const bool hoverActive = m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && !m_dragPanel
+    const bool hoverActive = m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && m_dragYCursor < 0 && !m_dragPanel
         && !panelAt(m_hoverPos) && plot.contains(m_hoverPos);
     GpuOverKey overKey;
     overKey.pixels = m_gpuPixels;
@@ -1944,6 +1996,12 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
         overKey.cursorA = m_window->cursorFrame(TimeWindow::CursorA);
         overKey.cursorB = m_window->cursorFrame(TimeWindow::CursorB);
         overKey.activeCursor = m_activeCursor;
+    }
+    if (m_yCursorsShown) {
+        overKey.yCursors = m_yCursors;
+        overKey.activeYCursor = m_activeYCursor;
+    }
+    if (overKey.cursorsShown || m_yCursorsShown) {
         overKey.cursorAnchor = m_cursorPanel.anchor;
         overKey.cursorCollapsed = m_cursorPanel.collapsed;
     }
@@ -1990,7 +2048,7 @@ void WaveformView::paintScene(QPainter &painter, bool gpu)
     }
     m_gpuOver.setDevicePixelRatio(dpr);
 
-    const bool complexOverlay = trig.enabled || overKey.cursorsShown || m_measureShown || hoverActive;
+    const bool complexOverlay = trig.enabled || overKey.cursorsShown || m_yCursorsShown || m_measureShown || hoverActive;
     if (complexOverlay || m_gpuOverPrevFull || m_gpuOverPrevBounds.isEmpty()) {
         m_gpuOver.fill(Qt::transparent);
         QPainter op(&m_gpuOver);
