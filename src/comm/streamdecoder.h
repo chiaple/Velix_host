@@ -129,6 +129,7 @@ private:
     std::unique_ptr<ProtocolParser> m_custom;  // 选了自定义协议才有
     Mode m_mode = Mode::Auto;
     QByteArray m_buffer;  // 还没解析完的字节
+    quint64 m_bufferGeneration = 0;  // 信号槽可能同步清空缓冲区
     Stats m_stats;
     QTimer *m_idleTimer;
     QElapsedTimer m_lastFeed;  // 上次收到字节到现在多久(看定时器是不是迟到了，见 onIdle)

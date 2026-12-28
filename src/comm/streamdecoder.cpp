@@ -91,10 +91,7 @@ void StreamDecoder::passThrough(qsizetype from, qsizetype to, QByteArray &out)
 
 void StreamDecoder::reset()
 {
-    m_idleTimer->stop();
-    m_passed = 0;
-    m_buffer.clear();
-    m_lineOpen = false;
+    discardPending();
     m_justFloat.reset();
     m_textLine.reset();
     if (m_custom)
@@ -103,6 +100,7 @@ void StreamDecoder::reset()
 
 void StreamDecoder::discardPending()
 {
+    ++m_bufferGeneration;
     m_idleTimer->stop();
     m_passed = 0;
     m_buffer.clear();
@@ -183,6 +181,8 @@ void StreamDecoder::feed(QByteArrayView bytes)
 
 void StreamDecoder::process(bool settled)
 {
+    // 流程收到文字后可能立即开始传输并调用 discardPending()，旧位置和指针随即失效。
+    const auto generation = m_bufferGeneration;
     ProtocolParser *parsers[4]{};
     int parserCount = 0;
     bool hasImage = false;
@@ -239,7 +239,7 @@ void StreamDecoder::process(bool settled)
         unknownFrom = -1;
     };
 
-    while (pos < m_buffer.size()) {
+    while (generation == m_bufferGeneration && pos < m_buffer.size()) {
         // 高频 JustFloat 锁定通道数且不记日志时：整批直接拷进连续 float 缓冲区发出，免去每帧 QList 分配和逐个解析器探测
         if (m_preferFlat && !logging && (m_mode == Mode::Auto || m_mode == Mode::JustFloatOnly)) {
             const int locked = m_justFloat.lockedChannels();
@@ -277,6 +277,8 @@ void StreamDecoder::process(bool settled)
                     if (!frames.isEmpty()) {
                         emit framesDecoded(frames);
                         frames.clear();
+                        if (generation != m_bufferGeneration)
+                            break;
                     }
                     m_flatValues.resize(size_t(batchCount) * size_t(locked));
                     float *dst = m_flatValues.data();
@@ -484,15 +486,17 @@ void StreamDecoder::process(bool settled)
         pos += skip;
         m_stats.unknownBytes += skip;
     }
-    if (logging)
-        flushUnknown(pos);
+    if (generation == m_bufferGeneration) {
+        if (logging)
+            flushUnknown(pos);
 
-    // 剩下还没认出来的：看着像终端文字就先交出去(打字的回显、不换行的提示符不能等)
-    if (m_passthrough && std::all_of(m_buffer.cbegin() + qMax(pos, m_passed), m_buffer.cend(), isTerminalByte))
-        passThrough(pos, m_buffer.size(), terminal);
+        // 剩下还没认出来的：看着像终端文字就先交出去(打字的回显、不换行的提示符不能等)
+        if (m_passthrough && std::all_of(m_buffer.cbegin() + qMax(pos, m_passed), m_buffer.cend(), isTerminalByte))
+            passThrough(pos, m_buffer.size(), terminal);
 
-    m_buffer.remove(0, pos);  // 处理完的字节一次性删掉，剩下的留到下一批
-    m_passed = qMax<qsizetype>(0, m_passed - pos);
+        m_buffer.remove(0, pos);  // 处理完的字节一次性删掉，剩下的留到下一批
+        m_passed = qMax<qsizetype>(0, m_passed - pos);
+    }
 
     if (!frames.isEmpty())
         emit framesDecoded(frames);

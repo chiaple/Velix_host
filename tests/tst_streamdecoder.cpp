@@ -76,6 +76,7 @@ private slots:
     void strayFrameKeepsChannelCount();
     void justFloatOnlyIgnoresText();
     void discardPendingKeepsLock();
+    void discardPendingDuringTextReceived();
     void idleTextWithoutNewline();
     void idleFlushConfigurable();
     void junkByteDoesNotHoldText();
@@ -611,6 +612,25 @@ void TestStreamDecoder::discardPendingKeepsLock()
     QCOMPARE(text.size(), 1);
     QCOMPARE(text.first().at(0).toString(), QString("done"));  // 没跟 CCCC 粘在一起
     QCOMPARE(collectFrames(frames).size(), 4);
+}
+
+void TestStreamDecoder::discardPendingDuringTextReceived()
+{
+    StreamDecoder decoder;
+    decoder.setTerminalPassthrough(true);
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+    QSignalSpy terminal(&decoder, &StreamDecoder::terminalBytes);
+    connect(&decoder, &StreamDecoder::textReceived, &decoder, [&decoder](const QString &line) {
+        if (line == QStringLiteral("ready"))
+            decoder.discardPending();  // 模拟流程匹配后同步启动文件传输
+    });
+    decoder.feed("ready\nCCC");
+    QCOMPARE(text.size(), 1);
+    QCOMPARE(terminal.size(), 1);
+    QCOMPARE(terminal.first().first().toByteArray(), QByteArray("ready\n"));
+    decoder.feed("done\n");
+    QCOMPARE(text.size(), 2);
+    QCOMPARE(text.last().first().toString(), QStringLiteral("done"));
 }
 
 void TestStreamDecoder::justFloatOnlyIgnoresText()
