@@ -1501,16 +1501,28 @@ void Workspace::editFrameInterval()
     };
     setMicroseconds(m_window->manualFrameIntervalUs());
 
-    const double rate = m_rateMeter->rate();
-    const double measured = rate > 0.0 ? 1e6 / rate : 0.0;
-    auto *measuredLabel = new QLabel(measured > 0.0 ? tr("实测约 %1(每秒 %L2 帧，最近 5 秒平均)")
-                                                          .arg(FrameTime::formatInterval(measured))
-                                                          .arg(qRound(rate))
-                                                    : tr("尚未收到数据，无法测算"),
-                                     &dialog);
+    auto *measuredLabel = new QLabel(&dialog);
     auto *useMeasured = new QPushButton(tr("采用实测值"), &dialog);
-    useMeasured->setEnabled(measured > 0.0);
-    connect(useMeasured, &QPushButton::clicked, &dialog, [setMicroseconds, measured] { setMicroseconds(measured); });
+    // 只刷新实测行，手动填写的间隔和单位等用户点击「采用实测值」时才更新。
+    const auto refreshMeasurement = [this, measuredLabel, useMeasured] {
+        const double rate = m_rateMeter->rate();
+        const bool available = rate > 0.0 && m_rateMeter->isReceiving();
+        measuredLabel->setText(available ? tr("实测约 %1(每秒 %L2 帧，最近 5 秒平均)")
+                                               .arg(FrameTime::formatInterval(1e6 / rate))
+                                               .arg(qRound(rate))
+                                         : tr("最近没收到数据，无法测算"));
+        useMeasured->setEnabled(available);
+        return available ? 1e6 / rate : 0.0;
+    };
+    QTimer measurementTimer;
+    connect(&measurementTimer, &QTimer::timeout, &dialog, refreshMeasurement);
+    refreshMeasurement();
+    measurementTimer.start(500);
+    connect(useMeasured, &QPushButton::clicked, &dialog, [setMicroseconds, refreshMeasurement] {
+        const double measured = refreshMeasurement();
+        if (measured > 0.0)
+            setMicroseconds(measured);
+    });
 
     auto *valueRow = new QHBoxLayout;
     valueRow->addWidget(value, 1);

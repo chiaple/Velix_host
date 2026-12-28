@@ -2254,7 +2254,7 @@
  "尚未填写模板": "No template yet",
  "尚未安装信号处理插件": "No signal processing plugins installed",
  "尚未安装信号处理插件。可在插件管理中安装 .vxplugin，或使用插件模板以 C++ 编写。": "No signal processing plugins are installed. Install a .vxplugin in plugin management, or write one in C++ with the plugin template.",
- "尚未收到数据，无法测算": "No data received yet; cannot measure",
+ "最近没收到数据，无法测算": "No recent data to measure",
  "尚未收到数据：请连接设备并收到数据后再使用": "No data yet: connect the device and receive data first",
  "尚未添加文件": "No files added",
  "尚未设置动作，单击进行设置": "No action configured. Click to configure",
