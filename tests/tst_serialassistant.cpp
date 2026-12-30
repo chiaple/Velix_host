@@ -22,6 +22,9 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QLineEdit>
+#include <QMenu>
+#include <QToolButton>
+#include <QWheelEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -320,6 +323,49 @@ private slots:
         console.appendReceivedText(QStringLiteral("忽略"), true);
         QVERIFY2(shownText(&tile).endsWith(QStringLiteral("AA 55 01 ")), qPrintable(shownText(&tile)));
         QVERIFY(!console.hexMode());
+    }
+
+    void historyWheelAndQuickSend()
+    {
+        ConsolePanel console;
+        SerialAssistantTile tile(QStringLiteral("串口助手"), &console);
+        auto *input = tile.findChild<QLineEdit *>();
+        input->setText("e");
+        QTest::keyClick(input, Qt::Key_Return);
+        input->setText("draft");
+        auto wheel = [input](int delta) {
+            QWheelEvent event({}, {}, {}, QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QApplication::sendEvent(input, &event);
+        };
+        wheel(120);
+        QCOMPARE(input->text(), "e");
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(input->text(), "draft");
+        QTest::keyClick(input, Qt::Key_Up);
+        wheel(-120);
+        QCOMPARE(input->text(), "draft");
+
+        QSignalSpy sent(&console, &ConsolePanel::manualSendRequested);
+        QTimer::singleShot(0, &tile, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            QVERIFY(menu);
+            const auto close = qScopeGuard([menu] { menu->close(); });
+            auto *quick = menu->findChild<QToolButton *>();
+            QVERIFY(quick);
+            QTest::mouseClick(quick, Qt::LeftButton);
+            QTest::mouseClick(quick, Qt::LeftButton);
+            QVERIFY(menu->isVisible());
+            QCOMPARE(input->text(), "draft");
+            auto *fill = menu->findChild<QPushButton *>();
+            QVERIFY(fill);
+            QTest::mouseClick(fill, Qt::LeftButton);
+            QVERIFY(!menu->isVisible());
+        });
+        input->actions().first()->trigger();
+        QCOMPARE(sent.size(), 2);
+        QCOMPARE(sent.first().first().toByteArray(), QByteArray("e\r\n"));
+        QCOMPARE(input->text(), "e");
     }
 
     void hexAndTimedSend()

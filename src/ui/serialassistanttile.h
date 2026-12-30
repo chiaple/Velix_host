@@ -56,7 +56,8 @@ private:
     void onReceivedBytes(const QByteArray &data);
     void onSent(const QString &line);
     void onAutomation(const QString &line, const QString &level);
-    bool buildData(QByteArray *data, QString *shown, QString *error) const;
+    bool buildData(const QString &text, QByteArray *data, QString *shown, QString *error) const;
+    void sendText(const QString &text);
     void send();
     void sendTimed();
     void setTimerOn(bool on);
@@ -102,4 +103,6 @@ private:
     qint64 m_txBytes = 0;
     QStringList m_history;
     int m_historyIndex = -1;
+    int m_wheelDelta = 0;
+    QString m_draft;
 };

@@ -19,6 +19,8 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWheelEvent>
+#include <QWidgetAction>
 
 #include "data/commandstore.h"
 #include "ui/consolepanel.h"
@@ -55,7 +57,8 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
     connect(Theme::notifier(), &Theme::Notifier::changed, historyAction, [historyAction] {
         historyAction->setIcon(Theme::icon(QStringLiteral("history"), QStringLiteral("mutedText"), 14, QStringLiteral("text")));
     });
-    historyAction->setToolTip(tr("发送记录，点击一条填入输入框"));
+    historyAction->setToolTip(tr("发送记录：上下键或滚轮切换，点击指令填入，点击右侧按钮直接发送"));
+    connect(m_input, &QLineEdit::textEdited, this, [this] { m_historyIndex = -1; });
     connect(historyAction, &QAction::triggered, this, &SerialAssistantTile::showHistoryMenu);
     connect(m_input, &QLineEdit::returnPressed, this, &SerialAssistantTile::send);
 
@@ -281,9 +284,8 @@ void SerialAssistantTile::flush()
 }
 
 // 输入框的内容 → 要发的字节和终端里显示的文字
-bool SerialAssistantTile::buildData(QByteArray *data, QString *shown, QString *error) const
+bool SerialAssistantTile::buildData(const QString &text, QByteArray *data, QString *shown, QString *error) const
 {
-    const QString text = m_input->text();
     if (text.trimmed().isEmpty())
         return false;
     if (m_hexSend->isChecked()) {
@@ -304,15 +306,20 @@ bool SerialAssistantTile::buildData(QByteArray *data, QString *shown, QString *e
 
 void SerialAssistantTile::send()
 {
+    sendText(m_input->text());
+}
+
+void SerialAssistantTile::sendText(const QString &text)
+{
     QByteArray data;
     QString shown;
     QString error;
-    if (!buildData(&data, &shown, &error)) {
+    if (!buildData(text, &data, &shown, &error)) {
         if (!error.isEmpty())
             queue(Kind::Info, error, true);
         return;
     }
-    addHistory(m_input->text());
+    addHistory(text);
     m_console->sendBytes(data, shown);
 }
 
@@ -321,7 +328,7 @@ void SerialAssistantTile::sendTimed()
     QByteArray data;
     QString shown;
     QString error;
-    if (!buildData(&data, &shown, &error)) {
+    if (!buildData(m_input->text(), &data, &shown, &error)) {
         m_timerOn->setChecked(false);
         queue(Kind::Info, error.isEmpty() ? tr("输入框为空，定时发送已停止") : error, true);
         return;
@@ -416,13 +423,41 @@ void SerialAssistantTile::showHistoryMenu()
     for (const QString &text : std::as_const(m_history)) {
         QString shown = fontMetrics().elidedText(text, Qt::ElideRight, 360);
         shown.replace(QLatin1Char('&'), QStringLiteral("&&"));  // 菜单里 & 是快捷键标记
-        QAction *action = menu.addAction(shown);
-        action->setToolTip(text);
-        connect(action, &QAction::triggered, this, [this, text] { m_input->setText(text); });
+        auto *action = new QWidgetAction(&menu);
+        auto *row = new QWidget;
+        auto *layout = new QHBoxLayout(row);
+        layout->setContentsMargins(4, 1, 4, 1);
+        layout->setSpacing(4);
+        auto *fill = new QPushButton(shown, row);
+        fill->setMinimumWidth(140);
+        fill->setFlat(true);
+        fill->setStyleSheet(QStringLiteral("text-align: left; padding: 4px 8px;"));
+        fill->setToolTip(text);
+        auto *quickSend = new QToolButton(row);
+        quickSend->setAutoRaise(true);
+        quickSend->setIcon(Theme::icon(QStringLiteral("video-play"), QStringLiteral("text"), 14));
+        quickSend->setToolTip(tr("按当前发送设置直接发送，保留历史窗口"));
+        quickSend->setAccessibleName(tr("发送 %1").arg(text));
+        layout->addWidget(fill, 1);
+        layout->addWidget(quickSend);
+        action->setDefaultWidget(row);
+        action->setText(shown);
+        menu.addAction(action);
+        connect(fill, &QPushButton::clicked, action, &QAction::trigger);
+        connect(action, &QAction::triggered, this, [this, text, &menu] {
+            m_historyIndex = -1;
+            m_input->setText(text);
+            menu.close();
+            m_input->setFocus();
+        });
+        connect(quickSend, &QToolButton::clicked, this, [this, text] { sendText(text); });
     }
     if (!m_history.isEmpty()) {
         menu.addSeparator();
-        menu.addAction(tr("清空发送记录"), this, [this] { m_history.clear(); });
+        menu.addAction(tr("清空发送记录"), this, [this] {
+            m_history.clear();
+            m_historyIndex = -1;
+        });
     }
     menu.setToolTipsVisible(true);
     menu.exec(m_input->mapToGlobal(QPoint(m_input->width(), m_input->height())) - QPoint(menu.sizeHint().width(), 0));
@@ -430,14 +465,27 @@ void SerialAssistantTile::showHistoryMenu()
 
 bool SerialAssistantTile::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_input && event->type() == QEvent::KeyPress) {
-        const int key = static_cast<QKeyEvent *>(event)->key();
-        if ((key == Qt::Key_Up || key == Qt::Key_Down) && !m_history.isEmpty()) {
-            if (key == Qt::Key_Up)
-                m_historyIndex = qMin(m_historyIndex + 1, int(m_history.size()) - 1);
-            else
-                m_historyIndex = qMax(m_historyIndex - 1, -1);
-            m_input->setText(m_historyIndex >= 0 ? m_history.at(m_historyIndex) : QString());
+    if (watched == m_input && !m_history.isEmpty()) {
+        int steps = 0;
+        if (event->type() == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent *>(event)->key();
+            steps = key == Qt::Key_Up ? 1 : key == Qt::Key_Down ? -1 : 0;
+        } else if (event->type() == QEvent::Wheel) {
+            const int delta = static_cast<QWheelEvent *>(event)->angleDelta().y();
+            if (!delta)
+                return Tile::eventFilter(watched, event);
+            m_wheelDelta += delta;
+            steps = m_wheelDelta / 120;
+            m_wheelDelta %= 120;
+            event->accept();
+            if (!steps)
+                return true;
+        }
+        if (steps) {
+            if (m_historyIndex < 0)
+                m_draft = m_input->text();
+            m_historyIndex = qBound(-1, m_historyIndex + steps, int(m_history.size()) - 1);
+            m_input->setText(m_historyIndex >= 0 ? m_history.at(m_historyIndex) : m_draft);
             return true;
         }
     }
@@ -470,6 +518,7 @@ void SerialAssistantTile::loadSettings(const QJsonObject &settings)
     m_timerMs = qBound(10, settings.value("timerMs").toInt(1000), 3600000);
     m_sendTimer->setInterval(m_timerMs);
     m_input->setText(settings.value("input").toString());
+    m_historyIndex = -1;
     m_history.clear();
     for (const QJsonValue &value : settings.value("history").toArray()) {
         if (m_history.size() < kMaxHistory && !value.toString().isEmpty())
