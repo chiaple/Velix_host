@@ -97,6 +97,7 @@
 #include "ui/imageeffects.h"
 #ifdef Q_OS_MACOS
 #include "ui/macwindow.h"
+#include "ui/macaudio.h"
 #endif
 #ifdef Q_OS_WIN
 #include "ui/winwindow.h"
@@ -865,6 +866,14 @@ void MainWindow::setupToolBar()
     bar->addSeparator();
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_recordButton);
+#ifdef Q_OS_MACOS
+    auto *audioTool = new QPushButton(tr("音频处理"), bar);
+    audioTool->setToolTip(tr("预览系统声音、保存 WAV 或发送音频"));
+    connect(audioTool, &QPushButton::clicked, this, [this] {
+        showAudioProcessing(this, activeSource());
+    });
+    bar->addWidget(audioTool);
+#endif
 
     // 空闲时右边留给拖动窗口，运行流程时借这块空间显示任务。
     auto *spacer = new ToolbarTaskSpace(bar, m_winControls);

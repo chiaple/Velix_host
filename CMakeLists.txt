@@ -845,7 +845,9 @@ if(APPLE)
 
     # macOS 原生窗口设置(标题栏不画窗口名)：Objective-C++ 写的(开头打开了 OBJCXX 语言)，要链接 AppKit
     target_sources(appVelixHost PRIVATE src/ui/macwindow.h src/ui/macwindow.mm)
-    target_link_libraries(appVelixHost PRIVATE "-framework AppKit")
+    target_sources(appVelixHost PRIVATE src/ui/macaudio.mm src/ui/macaudio.h src/ui/macaudiofile.h src/ui/audiopipeline.h)
+    set_source_files_properties(src/ui/macaudio.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(appVelixHost PRIVATE "-framework AppKit" "-framework AudioToolbox" "-weak_framework ScreenCaptureKit" "-framework CoreMedia")
 endif()
 if(NOT APPLE)
     if(WIN32)
@@ -937,6 +939,13 @@ if(EMSCRIPTEN)
 endif()
 
 enable_testing()
+
+if(APPLE)
+    add_executable(tst_audiopipeline tests/tst_audiopipeline.cpp)
+    target_include_directories(tst_audiopipeline PRIVATE src)
+    target_link_libraries(tst_audiopipeline PRIVATE Qt6::Core "-framework AudioToolbox" "-framework CoreFoundation")
+    add_test(NAME tst_audiopipeline COMMAND tst_audiopipeline)
+endif()
 
 qt_add_executable(tst_streamdecoder tests/tst_streamdecoder.cpp)
 target_link_libraries(tst_streamdecoder PRIVATE velixcore Qt6::Test)
