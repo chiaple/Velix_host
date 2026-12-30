@@ -1,6 +1,10 @@
 #include "ui/audiopipeline.h"
 #include <cstdio>
+#ifdef Q_OS_MACOS
 #include "ui/macaudiofile.h"
+#elif defined(Q_OS_WIN)
+#include "ui/winaudiofile.h"
+#endif
 #include <QTemporaryDir>
 #include <QDataStream>
 

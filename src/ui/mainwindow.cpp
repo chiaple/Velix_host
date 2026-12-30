@@ -101,6 +101,7 @@
 #endif
 #ifdef Q_OS_WIN
 #include "ui/winwindow.h"
+#include "ui/winaudio.h"
 #endif
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
@@ -866,7 +867,7 @@ void MainWindow::setupToolBar()
     bar->addSeparator();
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_recordButton);
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     auto *audioTool = new QPushButton(tr("音频处理"), bar);
     audioTool->setToolTip(tr("预览系统声音、保存 WAV 或发送音频"));
     connect(audioTool, &QPushButton::clicked, this, [this] {
