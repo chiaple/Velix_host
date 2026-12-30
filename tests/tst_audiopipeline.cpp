@@ -1,4 +1,5 @@
 #include "ui/audiopipeline.h"
+#include "ui/demovoice.h"
 #include <cstdio>
 #ifdef Q_OS_MACOS
 #include "ui/macaudiofile.h"
@@ -10,6 +11,15 @@
 
 int main(int argc, char **argv)
 {
+    AudioPipeline::PlaybackStats stats;
+    stats.feed(QByteArray(99,0)+"#PCM");
+    stats.feed("R 8 0 320 276\r\n");
+    if (stats.received!=8 || stats.buffered!=320 || stats.backlog!=276) return 34;
+    AudioPipeline::PlaybackStatus report;
+    if (!report.feed(QByteArray(200,0)+"#PC").isEmpty()) return 30;
+    if (!report.feed("M CURRENT 2170 0\r").isEmpty()) return 31;
+    if (!report.feed("\n").contains("2.170 A")) return 32;
+    if (!report.feed("#PCM COOL 2170 12501\r\n#VAL PCM=0\r\n").contains("13 ")) return 33;
     QTemporaryDir dir;
     QFile f(dir.filePath("sample.wav"));
     if (!f.open(QIODevice::WriteOnly)) return 5;
@@ -73,5 +83,27 @@ int main(int argc, char **argv)
             if (argc==2 && QByteArray(argv[1])=="--frames") fwrite(frame.constData(),1,frame.size(),stdout);
         }
     }
+    float melodyPeak=0.f;
+    for (qint64 i=0;i<48000*9;i+=17) {
+        float s=AudioPipeline::demoMelodySample(i,0);
+        if (!std::isfinite(s) || s<-1.f || s>1.f) return 35;
+        melodyPeak=std::max(melodyPeak,std::abs(s));
+    }
+    if (melodyPeak<0.5f) return 36;
+    float voicePeak=0.f;
+    for (qint64 i=0;i<48000*8;i+=19) {
+        float s=AudioPipeline::demoVoiceSample(i);
+        if (!std::isfinite(s) || s<-1.f || s>1.f) return 37;
+        voicePeak=std::max(voicePeak,std::abs(s));
+    }
+    if (voicePeak<0.5f) return 38;
+    float quiet[4800];
+    for (int i=0;i<4800;i++) quiet[i]=0.1f*std::sin(6.283185307*1000*i/48000);
+    AudioPipeline::Converter boosted;
+    boosted.boost=true;
+    auto loudOut=boosted.convert(quiet,4800,0.8f);
+    int loudPeak=0;
+    for (char v:loudOut) loudPeak=std::max(loudPeak,std::abs(int(qint8(v))));
+    if (loudPeak<50) return 39;
     return 0;
 }

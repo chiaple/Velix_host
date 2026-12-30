@@ -1,5 +1,8 @@
 #include "comm/serialsource.h"
 
+#include "comm/pacedstream.h"
+#include <QTimer>
+#include <QElapsedTimer>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSerialPort>
@@ -249,6 +252,31 @@ void SerialSource::close()
 bool SerialSource::isOpen() const
 {
     return m_open;
+}
+
+void SerialSource::startPaced(std::shared_ptr<PacedStream> stream)
+{
+    auto *worker=static_cast<SerialWorker *>(m_worker);
+    QMetaObject::invokeMethod(worker,[worker,session=m_session,stream] {
+        auto *timer=new QTimer(worker);
+        timer->setTimerType(Qt::PreciseTimer);
+        QElapsedTimer clock;
+        clock.start();
+        QObject::connect(timer,&QTimer::timeout,timer,[worker,session,stream,clock,timer] {
+            auto *port=worker->port;
+            if (worker->session!=session || !port->isOpen() ||
+                !stream->pump(clock.elapsed(),[port](const QByteArray &frame) {
+                    if (port->bytesToWrite()>4*frame.size() || port->write(frame)!=frame.size())
+                        return false;
+                    port->flush();
+                    return true;
+                })) {
+                timer->stop();
+                timer->deleteLater();
+            }
+        });
+        timer->start(1);
+    },Qt::QueuedConnection);
 }
 
 qint64 SerialSource::write(const QByteArray &data)

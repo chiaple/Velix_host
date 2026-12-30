@@ -1,7 +1,9 @@
 #include "ui/winaudio.h"
 #include "ui/winaudiofile.h"
 #include "ui/audiopipeline.h"
+#include "ui/demovoice.h"
 #include "comm/serialsource.h"
+#include "comm/pacedstream.h"
 #include "ui/audiorouting.h"
 
 #include <QCheckBox>
@@ -315,19 +317,23 @@ void audioDialog(QWidget *parent, DataSource *source)
     QComboBox input, output, rate;
     input.addItems({QStringLiteral("Windows 系统声音"),
                     QStringLiteral("测试音 · 440 Hz"),
-                    QStringLiteral("本地音频文件")});
+                    QStringLiteral("本地音频文件"),
+                    QStringLiteral("内置音乐 · 欢乐颂"),
+                    QStringLiteral("内置人声 · 语音测试")});
     output.addItems({QStringLiteral("仅预览电平"),
                      QStringLiteral("保存 WAV 文件"),
                      QStringLiteral("串口 · Velix 电机 PCM（实验）")});
     rate.addItems({QStringLiteral("8 kHz"), QStringLiteral("16 kHz"), QStringLiteral("48 kHz")});
 
     QSpinBox gain;
-    gain.setRange(0, 100);
+    gain.setRange(0, 150);
     gain.setSuffix(QStringLiteral(" %"));
-    gain.setValue(30);
+    gain.setValue(100);
 
     QCheckBox hp(QStringLiteral("滤除直流和低频"));
     hp.setChecked(true);
+    QCheckBox loud(QStringLiteral("电机响度增强（悬空/人声优化）"));
+    loud.setChecked(true);
 
     QProgressBar level;
     QLabel note, status(QStringLiteral("未开始 · 单声道 8 位"));
@@ -367,6 +373,7 @@ void audioDialog(QWidget *parent, DataSource *source)
     form.addRow(QStringLiteral("采样率"), &rate);
     form.addRow(QStringLiteral("增益"), &gain);
     form.addRow(&hp);
+    form.addRow(&loud);
     form.addRow(&note);
     form.addRow(QStringLiteral("电平"), &level);
     form.addRow(&status);
@@ -378,11 +385,13 @@ void audioDialog(QWidget *parent, DataSource *source)
     auto serial = [&] { return output.currentIndex() == 2; };
     auto info = [&]{
         form.setRowVisible(&routing,serial());
+        form.setRowVisible(&loud,serial());
         if (serial())
             rate.setCurrentIndex(0);
         rate.setEnabled(!serial());
+        loud.setEnabled(true);
         note.setText(serial()
-                         ? QStringLiteral("当前设备 %1\n仅停机试播，最长 10 秒。换设备请退出后重新连接。")
+                         ? QStringLiteral("当前设备 %1\n仅停机播放，支持持续推流，点击停止结束。换设备请退出后重新连接。")
                                .arg(port ? port->description() : QStringLiteral("未连接串口"))
                          : QStringLiteral("最长 60 秒。仅采集系统播放音频，不使用麦克风，不发送设备指令。"));
     };
@@ -404,12 +413,21 @@ void audioDialog(QWidget *parent, DataSource *source)
     quint8 seq = 0;
     bool received = false;
     qint64 origin = 0;
-    qint64 sentAt = -1, ackAt = -1, next = 0, generated = 0;
+    AudioPipeline::PlaybackStatus report;
+    AudioPipeline::PlaybackStats stats;
+    std::shared_ptr<PacedStream> stream;
+    auto counters=[&]() -> QString {
+        if (!stream) return {};
+        auto [sent,failed]=stream->stats();
+        return QStringLiteral("\n")+stats.summary(sent,failed);
+    };
+    qint64 sentAt = -1, ackAt = -1, lastDisplay = -100, generated = 0;
 
     auto finish = [&](QString msg) {
         if (!tick.isActive())
             return;
         tick.stop();
+        if (stream) { stream->stop(); msg+=counters(); }
         if (q) {
             std::lock_guard guard(q->lock);
             q->closed = true;
@@ -422,6 +440,7 @@ void audioDialog(QWidget *parent, DataSource *source)
         routing.setEnabled(true); input.setEnabled(true);
         output.setEnabled(true);
         rate.setEnabled(!serial());
+        loud.setEnabled(true);
         toggle.setText(QStringLiteral("开始"));
         level.setValue(0);
         status.setText(msg);
@@ -438,9 +457,17 @@ void audioDialog(QWidget *parent, DataSource *source)
                 finish(QStringLiteral("串口已断开"));
         });
         QObject::connect(port, &DataSource::bytesReceived, &dlg, [&](const QByteArray &data) {
-            if (!tick.isActive() || !serial() || sentAt < 0)
+            if (!serial() || sentAt<0) return;
+            stats.feed(data);
+            auto detail=report.feed(data);
+            if (!detail.isEmpty()) {
+                sentAt=-1; // Device has already ended or refused this session.
+                if (tick.isActive()) finish(detail);
+                else status.setText(detail+counters());
                 return;
-            rx += data;
+            }
+            if (!tick.isActive()) return;
+            rx+=data;
             if (rx.contains(ackKey()+"0\r\n")) {
                 finish(QStringLiteral("设备拒绝播放，请检查停机状态和冷却时间"));
                 return;
@@ -448,10 +475,12 @@ void audioDialog(QWidget *parent, DataSource *source)
             if (rx.contains(ackKey()+"1\r\n")) {
                 if (ackAt < 0) {
                     pending.clear();
-                    next = clock.elapsed();
-                    origin = next;
+                    origin = clock.elapsed();
+                    lastDisplay = -100;
                     generated = 0;
                     bank={}; routing.save();
+                    stream=std::make_shared<PacedStream>();
+                    port->startPaced(stream);
                 }
                 ackAt = clock.elapsed();
                 rx.clear();
@@ -500,7 +529,7 @@ void audioDialog(QWidget *parent, DataSource *source)
                 status.setText(QStringLiteral("请另选输出文件，避免覆盖源文件"));
                 return;
             }
-            decoded = decodeAudioFile(filename, serial() ? 10 : 60, offset.value(),lanes);
+            decoded = decodeAudioFile(filename, output.currentIndex() == 1 ? 60 : 300, offset.value(),lanes);
             if (decoded.isEmpty()) {
                 status.setText(QStringLiteral("无法读取音频或声道数不匹配，请检查格式和起始位置"));
                 return;
@@ -511,6 +540,7 @@ void audioDialog(QWidget *parent, DataSource *source)
         routing.setEnabled(false); input.setEnabled(false);
         output.setEnabled(false);
         rate.setEnabled(false);
+        loud.setEnabled(false);
         toggle.setText(QStringLiteral("停止"));
         status.setText(QStringLiteral("等待音频输入…"));
         bank={};
@@ -519,6 +549,7 @@ void audioDialog(QWidget *parent, DataSource *source)
         q->channels=lanes;
         origin = 0;
         received = false;
+        stream.reset(); stats={}; report.buffer.clear();
         rx.clear();
         sentAt = ackAt = -1;
         seq = 0;
@@ -531,7 +562,7 @@ void audioDialog(QWidget *parent, DataSource *source)
 
     QObject::connect(&tick, &QTimer::timeout, &dlg, [&] {
         const qint64 ms = clock.elapsed();
-        if (ms >= 60000 || (serial() && sentAt >= 0 && ms - sentAt >= 9800)) {
+        if (output.currentIndex() == 1 && ms >= 60000) {
             finish(QStringLiteral("本次处理结束"));
             return;
         }
@@ -546,14 +577,16 @@ void audioDialog(QWidget *parent, DataSource *source)
             finish(err);
             return;
         }
+        // Files and generated tones can be prepared ahead of the worker clock.
+        const auto sourceMs=ms-origin+((serial() && ackAt>=0) ? 120 : 0);
         if (input.currentIndex() == 2) {
             if (serial() && ackAt < 0 && sentAt >= 0) {
                 if (ms - sentAt > 600)
                     finish(QStringLiteral("设备未确认，请检查固件和连接"));
                 return;
             }
-            const auto due = (ms - origin) * 48;
-            if (due - generated > 12000) {
+            const auto due = sourceMs * 48;
+            if (due - generated > 24000) {
                 finish(QStringLiteral("调度延迟过大"));
                 return;
             }
@@ -562,26 +595,29 @@ void audioDialog(QWidget *parent, DataSource *source)
                 raw = decoded.mid(static_cast<int>(generated*4*lanes), static_cast<int>(frames*4*lanes));
                 generated += frames;
             } else if (generated*4*lanes == decoded.size()) {
-                if (!serial() || due - generated >= 4800) {
+                if (!serial() || due - generated >= 9600) {
                     finish(QStringLiteral("音频处理完成"));
                     return;
                 }
                 raw=QByteArray(960*lanes,0);
             }
-        } else if (input.currentIndex() == 1) {
-            if ((ms-origin)*48 - generated > 12000) {
+        } else if (input.currentIndex() == 1 || input.currentIndex() == 3 || input.currentIndex() == 4) {
+            const int mode = input.currentIndex();
+            if (sourceMs*48 - generated > 24000) {
                 finish(QStringLiteral("调度延迟过大"));
                 return;
             }
-            while (generated<(ms-origin)*48) {
+            while (generated<sourceMs*48) {
                 for (int c=0;c<lanes;++c) {
-                    float v=std::sin(6.283185307*(440+110*c)*(generated%48000)/48000.);
+                    float v=mode==3 ? AudioPipeline::demoMelodySample(generated, c)
+                          : mode==4 ? AudioPipeline::demoVoiceSample(generated)
+                                    : float(std::sin(6.283185307*(440+110*c)*(generated%48000)/48000.));
                     raw.append(reinterpret_cast<const char*>(&v),sizeof(v));
                 }
                 ++generated;
             }
         }
-        auto block=bank.run(raw,lanes,gain.value()/100.f,hp.isChecked(),48000/hz);
+        auto block=bank.run(raw,lanes,gain.value()/100.f,hp.isChecked(),48000/hz,serial() && loud.isChecked());
         if (!received && block.isEmpty() && ms > 15000) {
             finish(QStringLiteral("没有收到系统音频，请检查系统播放设备和音频输出"));
             return;
@@ -617,25 +653,21 @@ void audioDialog(QWidget *parent, DataSource *source)
                 finish(QStringLiteral("设备未确认，请检查固件和连接"));
             return;
         }
-        if (ms - ackAt > 350) {
+        if (ms - ackAt > 500) {
             finish(QStringLiteral("设备应答超时"));
             return;
         }
-        pending += block;
-        if (pending.size() > 800*lanes || ms - next > 80) {
-            finish(QStringLiteral("音频积压，已停止"));
-            return;
-        }
-        for (int i = 0; i < (lanes>6 ? 2 : 3) && pending.size()>=40*lanes && next <= ms; ++i) {
-            auto packet = AudioPipeline::group(seq++,map,pending.left(40*lanes));
+        pending+=block;
+        if (!stream || stream->stats().second) { finish(QStringLiteral("串口发送积压或断流")); return; }
+        while (pending.size()>=40*lanes) {
+            auto packet=AudioPipeline::group(seq++,map,pending.left(40*lanes));
             pending.remove(0,40*lanes);
-            if (port->write(packet) != packet.size()) {
-                finish(QStringLiteral("串口发送失败"));
-                return;
-            }
-            next += 5;
+            if (!stream->append(std::move(packet))) { finish(QStringLiteral("音频队列异常")); return; }
         }
-        status.setText(QStringLiteral("正在发送 · %1 秒").arg((ms - sentAt) / 1000));
+        if (ms-lastDisplay>=100) {
+            lastDisplay=ms;
+            status.setText(QStringLiteral("正在发送 · %1 秒").arg((ms-sentAt)/1000)+counters());
+        }
     });
 
     dlg.exec();

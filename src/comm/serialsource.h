@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QString>
+#include <memory>
+class PacedStream;
 
 #include "comm/datasource.h"
 #include "comm/serialoptions.h"
@@ -38,6 +40,7 @@ public:
     // override：声明"这是在实现基类的虚函数"，名字或参数写错时编译器会报错
     void close() override;
     bool isOpen() const override;
+    void startPaced(std::shared_ptr<PacedStream> stream);
     qint64 write(const QByteArray &data) override;
     QString description() const override;
 

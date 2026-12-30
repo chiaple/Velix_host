@@ -15,12 +15,19 @@
 
 #include "comm/serialoptions.h"
 #include "comm/serialsource.h"
+#include "comm/pacedstream.h"
+#ifdef Q_OS_MACOS
+#include <util.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 class TestSerialOptions : public QObject
 {
     Q_OBJECT
 
 private slots:
+    void pacedWrite();
     void summary();
     void saveAndLoad();
     void unknownValuesUseDefaults();
@@ -122,6 +129,46 @@ void TestSerialOptions::readsWhileMainThreadBusy()
     QVERIFY2(deliveries < 20, qPrintable(QStringLiteral("expected coalesced batches, got %1").arg(deliveries)));
     source.close();
     ::close(master);
+#endif
+}
+
+void TestSerialOptions::pacedWrite()
+{
+#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+    int master,slave;
+    char name[256]={};
+    QVERIFY(openpty(&master,&slave,name,nullptr,nullptr)==0);
+    fcntl(master,F_SETFL,fcntl(master,F_GETFL)|O_NONBLOCK);
+    SerialSource source;
+    QVERIFY(source.open(QString::fromLocal8Bit(name),115200));
+    ::close(slave);
+    auto stream=std::make_shared<PacedStream>();
+    QByteArray expected;
+    for (int i=0;i<24;i++) {
+        QByteArray packet(92,char('A'+i));
+        QVERIFY(stream->append(packet));
+        expected+=packet;
+    }
+    QByteArray actual;
+    std::thread reader([&] {
+        char data[4096];
+        for (int i=0;i<220 && actual.size()<expected.size();i++) {
+            auto n=::read(master,data,sizeof(data));
+            if (n>0) actual.append(data,n);
+            QThread::msleep(1);
+        }
+    });
+    source.startPaced(stream);
+    QThread::msleep(100);
+    auto during=stream->stats().first;
+    reader.join();
+    stream->stop();
+    qInfo()<<during<<stream->stats().first<<stream->stats().second<<actual.size();
+    QVERIFY(during>=12);
+    QCOMPARE(stream->stats().second,0U);
+    source.close();
+    ::close(master);
+    QCOMPARE(actual,expected);
 #endif
 }
 
