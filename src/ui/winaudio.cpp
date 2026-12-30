@@ -2,6 +2,7 @@
 #include "ui/winaudiofile.h"
 #include "ui/audiopipeline.h"
 #include "comm/serialsource.h"
+#include "ui/audiorouting.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -41,6 +42,7 @@ constexpr GUID kSubtypeIeeeFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x0
 
 // 采集线程不触碰任何 Qt 控件；队列长度有上限，防止界面卡顿时内存无限增长。
 struct AudioQueue {
+    int channels=1;
     std::mutex lock;
     QByteArray floats;
     QString error;
@@ -192,9 +194,15 @@ struct WasapiCapture {
 
         const double step = static_cast<double>(sampleRate) / 48000.0;
         double resamplePos = 0.0;
-        float lastSample = 0.0f;
+        const int lanes=queue->channels;
+        if (lanes>1 && channels!=UINT32(lanes)) {
+            queue->fail(QStringLiteral("声道数和 Windows 播放设备不匹配"));
+            client->Stop();
+            return;
+        }
+        std::vector<float> lastSample(lanes);
         bool hasLastSample = false;
-        std::vector<float> monoBuf;
+        std::vector<float> inputBuf;
         std::vector<float> outBuf;
 
         while (!stopFlag.load()) {
@@ -222,56 +230,33 @@ struct WasapiCapture {
                     break;
                 }
 
-                monoBuf.resize(numFrames);
-                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) || !data) {
-                    std::fill(monoBuf.begin(), monoBuf.end(), 0.0f);
-                } else if (isFloat) {
-                    const auto *src = reinterpret_cast<const float *>(data);
-                    const float invCh = 1.0f / static_cast<float>(channels);
-                    for (UINT32 i = 0; i < numFrames; ++i) {
-                        float sum = 0.0f;
-                        for (UINT32 c = 0; c < channels; ++c)
-                            sum += src[i * channels + c];
-                        monoBuf[i] = sum * invCh;
-                    }
-                } else {
-                    const auto *src = reinterpret_cast<const qint16 *>(data);
-                    const float invScale = 1.0f / (32768.0f * static_cast<float>(channels));
-                    for (UINT32 i = 0; i < numFrames; ++i) {
-                        float sum = 0.0f;
-                        for (UINT32 c = 0; c < channels; ++c)
-                            sum += static_cast<float>(src[i * channels + c]);
-                        monoBuf[i] = sum * invScale;
+                inputBuf.assign(numFrames*lanes,0.f);
+                if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && data) {
+                    for (UINT32 i=0;i<numFrames;++i) for (UINT32 c=0;c<channels;++c) {
+                        const auto index=i*channels+c;
+                        const float sample=isFloat ? reinterpret_cast<const float*>(data)[index]
+                            : reinterpret_cast<const qint16*>(data)[index]/32768.f;
+                        if (lanes==1) inputBuf[i]+=sample/channels;
+                        else inputBuf[index]=sample;
                     }
                 }
                 capture->ReleaseBuffer(numFrames);
-
-                // 重采样至 48 kHz 单声道 float32
                 outBuf.clear();
-                if (sampleRate == 48000) {
-                    outBuf = monoBuf;
-                } else if (!monoBuf.empty()) {
-                    const auto n = static_cast<double>(monoBuf.size());
-                    while (resamplePos < n) {
-                        float s0 = 0.0f;
-                        float s1 = 0.0f;
-                        double frac = 0.0;
-                        if (resamplePos < 0.0) {
-                            s0 = hasLastSample ? lastSample : monoBuf[0];
-                            s1 = monoBuf[0];
-                            frac = resamplePos + 1.0;
-                        } else {
-                            const auto idx = static_cast<size_t>(resamplePos);
-                            frac = resamplePos - static_cast<double>(idx);
-                            s0 = monoBuf[idx];
-                            s1 = (idx + 1 < monoBuf.size()) ? monoBuf[idx + 1] : monoBuf.back();
+                if (sampleRate==48000) outBuf=inputBuf;
+                else if (numFrames) {
+                    while (resamplePos<double(numFrames)-1) {
+                        const int i=int(std::floor(resamplePos));
+                        const double f=resamplePos-i;
+                        for (int c=0;c<lanes;++c) {
+                            const float first=i<0 ? (hasLastSample ? lastSample[c] : inputBuf[c]) : inputBuf[i*lanes+c];
+                            const float second=inputBuf[(i+1)*lanes+c];
+                            outBuf.push_back(float(first+(second-first)*f));
                         }
-                        outBuf.push_back(static_cast<float>(s0 + (s1 - s0) * frac));
-                        resamplePos += step;
+                        resamplePos+=step;
                     }
-                    resamplePos -= n;
-                    lastSample = monoBuf.back();
-                    hasLastSample = true;
+                    resamplePos-=numFrames;
+                    std::copy_n(inputBuf.end()-lanes,lanes,lastSample.begin());
+                    hasLastSample=true;
                 }
 
                 if (!outBuf.empty()) {
@@ -279,7 +264,7 @@ struct WasapiCapture {
                     std::lock_guard guard(queue->lock);
                     if (queue->closed)
                         break;
-                    if (queue->floats.size() + byteCount > 48000) {
+                    if (queue->floats.size() + byteCount > 48000*lanes) {
                         queue->error = QStringLiteral("采集积压，已停止");
                         break;
                     }
@@ -326,6 +311,7 @@ void audioDialog(QWidget *parent, DataSource *source)
     dlg.setMinimumWidth(430);
     QFormLayout form(&dlg);
 
+    AudioRouting routing(source ? source->description() : QString());
     QComboBox input, output, rate;
     input.addItems({QStringLiteral("Windows 系统声音"),
                     QStringLiteral("测试音 · 440 Hz"),
@@ -377,6 +363,7 @@ void audioDialog(QWidget *parent, DataSource *source)
     fileMode();
 
     form.addRow(QStringLiteral("输出"), &output);
+    form.addRow(QStringLiteral("声道映射"),&routing);
     form.addRow(QStringLiteral("采样率"), &rate);
     form.addRow(QStringLiteral("增益"), &gain);
     form.addRow(&hp);
@@ -389,7 +376,8 @@ void audioDialog(QWidget *parent, DataSource *source)
     note.setTextFormat(Qt::PlainText);
     status.setTextFormat(Qt::PlainText);
     auto serial = [&] { return output.currentIndex() == 2; };
-    auto info = [&] {
+    auto info = [&]{
+        form.setRowVisible(&routing,serial());
         if (serial())
             rate.setCurrentIndex(0);
         rate.setEnabled(!serial());
@@ -404,7 +392,10 @@ void audioDialog(QWidget *parent, DataSource *source)
     QTimer tick;
     tick.setTimerType(Qt::PreciseTimer);
     QElapsedTimer clock;
-    AudioPipeline::Converter convert;
+    AudioPipeline::Bank bank;
+    int lanes=1;
+    QByteArray map,hello;
+    auto ackKey=[&]{return lanes==1 ? QByteArray("#VAL PCM=") : QByteArray("#VAL PCMX=");};
     QueuePtr q;
     std::unique_ptr<WasapiCapture> cap;
     QByteArray pending, wav, rx;
@@ -428,7 +419,7 @@ void audioDialog(QWidget *parent, DataSource *source)
             port->write("PCM END\r\n");
         if (output.currentIndex() == 1 && !wav.isEmpty())
             msg += saveWave(path, wav, hz) ? QStringLiteral(" · WAV 已保存") : QStringLiteral(" · 保存失败");
-        input.setEnabled(true);
+        routing.setEnabled(true); input.setEnabled(true);
         output.setEnabled(true);
         rate.setEnabled(!serial());
         toggle.setText(QStringLiteral("开始"));
@@ -450,22 +441,22 @@ void audioDialog(QWidget *parent, DataSource *source)
             if (!tick.isActive() || !serial() || sentAt < 0)
                 return;
             rx += data;
-            if (rx.contains("#VAL PCM=0\r\n")) {
+            if (rx.contains(ackKey()+"0\r\n")) {
                 finish(QStringLiteral("设备拒绝播放，请检查停机状态和冷却时间"));
                 return;
             }
-            if (rx.contains("#VAL PCM=1\r\n")) {
+            if (rx.contains(ackKey()+"1\r\n")) {
                 if (ackAt < 0) {
                     pending.clear();
                     next = clock.elapsed();
                     origin = next;
                     generated = 0;
-                    convert.phase = 0;
+                    bank={}; routing.save();
                 }
                 ackAt = clock.elapsed();
                 rx.clear();
             } else {
-                rx = rx.right(11);
+                rx = rx.right(12);
             }
         });
     }
@@ -475,6 +466,10 @@ void audioDialog(QWidget *parent, DataSource *source)
             finish(QStringLiteral("已停止"));
             return;
         }
+        lanes=serial() ? routing.channels() : 1;
+        map=serial() ? routing.mapping() : QByteArray();
+        hello=AudioPipeline::begin(map);
+        if (hello.isEmpty()) {status.setText(QStringLiteral("每个声道须选择不同的电机"));return;}
         if (serial()) {
             if (!port || !port->isOpen()) {
                 status.setText(QStringLiteral("请先连接目标串口"));
@@ -482,7 +477,7 @@ void audioDialog(QWidget *parent, DataSource *source)
             }
             if (QMessageBox::warning(
                     &dlg, QStringLiteral("电机试播"),
-                    QStringLiteral("将向当前串口发送音频，电机可能振动。确认设备支持 PCM、已停机并固定，人员远离转动部件？"),
+                    routing.summary()+QStringLiteral("将向当前串口发送音频，电机可能振动。确认设备支持 PCM、已停机并固定，人员远离转动部件？"),
                     QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
                 != QMessageBox::Yes) {
                 return;
@@ -505,23 +500,23 @@ void audioDialog(QWidget *parent, DataSource *source)
                 status.setText(QStringLiteral("请另选输出文件，避免覆盖源文件"));
                 return;
             }
-            decoded = decodeAudioFile(filename, serial() ? 10 : 60, offset.value());
+            decoded = decodeAudioFile(filename, serial() ? 10 : 60, offset.value(),lanes);
             if (decoded.isEmpty()) {
-                status.setText(QStringLiteral("无法读取单声道或立体声音频，请检查格式和起始位置"));
+                status.setText(QStringLiteral("无法读取音频或声道数不匹配，请检查格式和起始位置"));
                 return;
             }
         }
         choose.setEnabled(false);
         offset.setEnabled(false);
-        input.setEnabled(false);
+        routing.setEnabled(false); input.setEnabled(false);
         output.setEnabled(false);
         rate.setEnabled(false);
         toggle.setText(QStringLiteral("停止"));
         status.setText(QStringLiteral("等待音频输入…"));
-        convert = {};
-        convert.divisor = rate.currentIndex() == 0 ? 6 : rate.currentIndex() == 1 ? 3 : 1;
-        hz = 48000 / convert.divisor;
-        q = std::make_shared<AudioQueue>();
+        bank={};
+        hz=rate.currentIndex()==0 ? 8000 : rate.currentIndex()==1 ? 16000 : 48000;
+        q=std::make_shared<AudioQueue>();
+        q->channels=lanes;
         origin = 0;
         received = false;
         rx.clear();
@@ -562,32 +557,31 @@ void audioDialog(QWidget *parent, DataSource *source)
                 finish(QStringLiteral("调度延迟过大"));
                 return;
             }
-            const auto frames = qMin<qint64>(due - generated, decoded.size() / 4 - generated);
+            const auto frames = qMin<qint64>(due - generated, decoded.size()/(4*lanes) - generated);
             if (frames > 0) {
-                raw = decoded.mid(static_cast<int>(generated * 4), static_cast<int>(frames * 4));
+                raw = decoded.mid(static_cast<int>(generated*4*lanes), static_cast<int>(frames*4*lanes));
                 generated += frames;
-            } else if (generated * 4 == decoded.size()) {
+            } else if (generated*4*lanes == decoded.size()) {
                 if (!serial() || due - generated >= 4800) {
                     finish(QStringLiteral("音频处理完成"));
                     return;
                 }
-                raw = QByteArray(static_cast<int>((due - generated) * 4), 0).left(960);
+                raw=QByteArray(960*lanes,0);
             }
         } else if (input.currentIndex() == 1) {
-            if (ms * 48 - generated > 12000) {
+            if ((ms-origin)*48 - generated > 12000) {
                 finish(QStringLiteral("调度延迟过大"));
                 return;
             }
-            while (generated < ms * 48) {
-                const float v = std::sin(6.283185307f * 440.0f * static_cast<float>(generated++ % 48000) / 48000.0f);
-                raw.append(reinterpret_cast<const char *>(&v), sizeof(v));
+            while (generated<(ms-origin)*48) {
+                for (int c=0;c<lanes;++c) {
+                    float v=std::sin(6.283185307*(440+110*c)*(generated%48000)/48000.);
+                    raw.append(reinterpret_cast<const char*>(&v),sizeof(v));
+                }
+                ++generated;
             }
         }
-        convert.highPass = hp.isChecked();
-        auto block = convert.convert(reinterpret_cast<const float *>(raw.constData()),
-                                     raw.size() / 4, gain.value() / 100.0f);
-        if (input.currentIndex() == 2 && serial() && sentAt < 0 && !block.isEmpty())
-            convert = {};
+        auto block=bank.run(raw,lanes,gain.value()/100.f,hp.isChecked(),48000/hz);
         if (!received && block.isEmpty() && ms > 15000) {
             finish(QStringLiteral("没有收到系统音频，请检查系统播放设备和音频输出"));
             return;
@@ -614,7 +608,7 @@ void audioDialog(QWidget *parent, DataSource *source)
                 return;
             sentAt = ms;
             status.setText(QStringLiteral("等待设备确认…"));
-            if (port->write("PCM BEGIN\r\n") != 11)
+            if (port->write(hello)!=hello.size())
                 finish(QStringLiteral("握手发送失败"));
             return;
         }
@@ -628,13 +622,13 @@ void audioDialog(QWidget *parent, DataSource *source)
             return;
         }
         pending += block;
-        if (pending.size() > 800 || ms - next > 80) {
+        if (pending.size() > 800*lanes || ms - next > 80) {
             finish(QStringLiteral("音频积压，已停止"));
             return;
         }
-        for (int i = 0; i < 3 && pending.size() >= 40 && next <= ms; ++i) {
-            auto packet = AudioPipeline::motorFrame(seq++, pending.left(40));
-            pending.remove(0, 40);
+        for (int i = 0; i < (lanes>6 ? 2 : 3) && pending.size()>=40*lanes && next <= ms; ++i) {
+            auto packet = AudioPipeline::group(seq++,map,pending.left(40*lanes));
+            pending.remove(0,40*lanes);
             if (port->write(packet) != packet.size()) {
                 finish(QStringLiteral("串口发送失败"));
                 return;

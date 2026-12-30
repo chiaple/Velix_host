@@ -27,6 +27,33 @@ int main(int argc, char **argv)
     auto mono=decodeAudioFile(f.fileName(),1,1);
     if (mono.size()<47000*4 || mono.size()>48000*4) return 6;
     if (std::abs(reinterpret_cast<const float*>(mono.constData())[24000]-0.25f)>0.01f) return 7;
+    auto stereo=decodeAudioFile(f.fileName(),1,1,2);
+    if (stereo.size()!=2*mono.size() || !decodeAudioFile(f.fileName(),1,1,3).isEmpty()) return 8;
+    auto sample=reinterpret_cast<const float*>(stereo.constData());
+    if (std::abs(sample[48000]-0.5f)>0.01f || sample[48001]!=0) return 9;
+    if (!AudioPipeline::begin(QByteArray(2,0)).isEmpty() ||
+        !AudioPipeline::begin(QByteArray::fromHex("0108")).isEmpty()) return 10;
+    for (int n=2;n<=8;++n) {
+        QByteArray map,raw;
+        for (int i=0;i<n;++i) map.append(char(n-1-i));
+        for (int i=0;i<240;++i) for (int c=0;c<n;++c) {
+            float v=c==0 ? 0.5f : 0.f;
+            raw.append(reinterpret_cast<const char*>(&v),4);
+        }
+        AudioPipeline::Bank bank;
+        auto block=bank.run(raw,n,1,false,6);
+        if (block.size()!=n*40 || block[0]==0) return 11;
+        for (int i=0;i<block.size();++i) if (i%n && block[i]) return 12;
+        if (argc==3 && QByteArray(argv[1])=="--multi" && QByteArray(argv[2]).toInt()==n) {
+            auto stream=AudioPipeline::begin(map);
+            for (int j=0;j<20;++j) {
+                for (int i=0;i<40;++i) for (int c=0;c<n;++c)
+                    block[i*n+c]=char((i%2 ? 1 : -1)*(c+1)*10);
+                stream+=AudioPipeline::group(j,map,block);
+            }
+            fwrite(stream.constData(),1,stream.size(),stdout);
+        }
+    }
     float sine[4800];
     for (int i=0;i<4800;i++) sine[i]=std::sin(6.283185307*440*i/48000);
     for (int divisor : {1,3,6}) {
